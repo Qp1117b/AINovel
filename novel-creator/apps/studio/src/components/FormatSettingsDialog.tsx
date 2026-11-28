@@ -4,6 +4,7 @@ import {
   FORMAT_PROFILE_SPECS,
   QUALITY_LABELS,
   QUALITY_LEVELS,
+  applyQualityPreset,
   auditChapterFormats,
   auditStatusLabel,
   describeProfile,
@@ -41,7 +42,7 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
 
   const spec = FORMAT_PROFILE_SPECS[selected];
   const profile = draft[selected];
-  const audits = useMemo(() => auditChapterFormats(story, media ?? []), [media, story]);
+  const audits = useMemo(() => auditChapterFormats(story, media ?? [], draft), [draft, media, story]);
   const audit = audits[selected];
 
   const patchFormat = (patch: Partial<FormatProfile>): void => {
@@ -200,6 +201,10 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
                   {audit.score}/100 · {auditStatusLabel(audit.status)}
                 </span>
               </div>
+              <div className="fmt-target">
+                {audit.quality.toUpperCase()} 目标 · 正文 ≥ {audit.target.bodyChars} 字 · 素材覆盖 ≥
+                {Math.round(audit.target.mediaCoverage * 100)}% · {audit.target.width}×{audit.target.height}
+              </div>
               <div className="fmt-checks">
                 {audit.checks.map((item) => (
                   <div className={`fmt-check ${item.status}`} key={item.id}>
@@ -219,7 +224,12 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
                   <select
                     className="rp-input"
                     value={profile.quality}
-                    onChange={(event) => patchFormat({ quality: event.target.value as QualityLevel })}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        [selected]: applyQualityPreset(selected, current[selected], event.target.value as QualityLevel),
+                      }))
+                    }
                   >
                     {QUALITY_LEVELS.map((quality) => (
                       <option key={quality} value={quality}>

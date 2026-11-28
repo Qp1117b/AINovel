@@ -11,6 +11,8 @@ import {
   defaultCharacterProfile,
   type CharacterAsset,
   type CharacterCapability,
+  type CharacterFunction,
+  type CharacterInterface,
   type CharacterProfile,
   type CharacterRelation,
 } from './character-profile.ts';
@@ -57,7 +59,9 @@ const SECTION_ALIASES: Array<{ key: string; words: string[] }> = [
   { key: 'narrative', words: ['叙事', '场景', '故事', 'narrative'] },
   { key: 'knowledge', words: ['知识', '世界', '设定边界', 'knowledge'] },
   { key: 'relations', words: ['关系', '人物关系', 'relations'] },
-  { key: 'capabilities', words: ['能力', '技能', '工具', 'capabilities'] },
+  { key: 'capabilities', words: ['能力', '技能', 'capabilities'] },
+  { key: 'functions', words: ['功能', '可调用', '函数', 'functions', 'tools', '工具'] },
+  { key: 'interfaces', words: ['接口', '协议', 'interface', 'api'] },
   { key: 'production', words: ['形象', '素材', '声音', '外观', 'production'] },
   { key: 'policy', words: ['约束', '提示词', '规则', 'policy', '系统提示'] },
   { key: 'extensions', words: ['扩展', '自定义', 'extensions'] },
@@ -235,6 +239,124 @@ function parseCapabilities(text: string): CharacterCapability[] {
   }));
 }
 
+const OBJECT_SCHEMA = (): Record<string, unknown> => ({
+  type: 'object',
+  properties: {},
+  additionalProperties: true,
+});
+
+function parseFunctionDefinitions(text: string): CharacterFunction[] {
+  const raw: unknown[] = [];
+  for (const block of codeBlocks(text)) {
+    try {
+      const parsed = JSON.parse(block) as unknown;
+      if (Array.isArray(parsed)) raw.push(...parsed);
+      else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>)['functions'])) {
+        raw.push(...((parsed as Record<string, unknown>)['functions'] as unknown[]));
+      }
+    } catch {
+      // 非 JSON 块交给下面的 bullet 解析
+    }
+  }
+  if (raw.length > 0) {
+    return raw
+      .map((item) => {
+        const fn = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        const name = typeof fn['name'] === 'string' ? fn['name'] : '';
+        const schema = fn['inputSchema'];
+        const output = fn['outputSchema'];
+        return {
+          id: typeof fn['id'] === 'string' && fn['id'] ? fn['id'] : characterSlug(name),
+          name,
+          description: typeof fn['description'] === 'string' ? fn['description'] : '',
+          inputSchema:
+            schema && typeof schema === 'object' && !Array.isArray(schema)
+              ? (schema as Record<string, unknown>)
+              : OBJECT_SCHEMA(),
+          outputSchema:
+            output && typeof output === 'object' && !Array.isArray(output)
+              ? (output as Record<string, unknown>)
+              : OBJECT_SCHEMA(),
+          permissions: Array.isArray(fn['permissions'])
+            ? fn['permissions'].map(String).filter(Boolean)
+            : typeof fn['permissions'] === 'string'
+              ? fn['permissions'].split(/[,，、;；]+/).filter(Boolean)
+              : [],
+          sideEffect:
+            fn['sideEffect'] === 'read' ||
+            fn['sideEffect'] === 'write' ||
+            fn['sideEffect'] === 'external'
+              ? (fn['sideEffect'] as CharacterFunction['sideEffect'])
+              : ('none' as const),
+          tags: Array.isArray(fn['tags']) ? fn['tags'].map(String).filter(Boolean) : [],
+        };
+      })
+      .filter((item) => item.name);
+  }
+  return parseBulletKeyValue(text).map((item) => ({
+    id: characterSlug(item.key),
+    name: item.key,
+    description: item.value,
+    inputSchema: OBJECT_SCHEMA(),
+    outputSchema: OBJECT_SCHEMA(),
+    permissions: [],
+    sideEffect: 'none',
+    tags: [],
+  }));
+}
+
+function parseInterfaceDefinitions(text: string): CharacterInterface[] {
+  const raw: unknown[] = [];
+  for (const block of codeBlocks(text)) {
+    try {
+      const parsed = JSON.parse(block) as unknown;
+      if (Array.isArray(parsed)) raw.push(...parsed);
+      else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as Record<string, unknown>)['interfaces'])) {
+        raw.push(...((parsed as Record<string, unknown>)['interfaces'] as unknown[]));
+      }
+    } catch {
+      // 忽略非 JSON 块
+    }
+  }
+  if (raw.length > 0) {
+    return raw
+      .map((item) => {
+        const iface = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+        const name = typeof iface['name'] === 'string' ? iface['name'] : '';
+        const protocol = iface['protocol'];
+        return {
+          id: typeof iface['id'] === 'string' && iface['id'] ? iface['id'] : characterSlug(name),
+          name,
+          protocol:
+            protocol === 'workflow.port' ||
+            protocol === 'openai.tools' ||
+            protocol === 'a2a' ||
+            protocol === 'mcp' ||
+            protocol === 'sillytavern' ||
+            protocol === 'custom'
+              ? (protocol as CharacterInterface['protocol'])
+              : ('workflow.port' as const),
+          endpoint: typeof iface['endpoint'] === 'string' ? iface['endpoint'] : '',
+          functionIds: Array.isArray(iface['functionIds'])
+            ? iface['functionIds'].map(String).filter(Boolean)
+            : typeof iface['functionIds'] === 'string'
+              ? iface['functionIds'].split(/[,，、;；]+/).map((part) => part.trim()).filter(Boolean)
+              : [],
+          description: typeof iface['description'] === 'string' ? iface['description'] : '',
+        };
+      })
+      .filter((item) => item.name);
+  }
+  return parseBulletKeyValue(text).map((item) => ({
+    id: characterSlug(item.key),
+    name: item.key,
+    protocol: 'workflow.port' as const,
+    endpoint: '',
+    functionIds: [],
+    description: item.value,
+  }));
+}
+
 function parseAssets(text: string): CharacterAsset[] {
   const urls = [...text.matchAll(/https?:\/\/[^\s)]+/g)].map((match) => match[0]);
   return urls.map((url, index) => ({
@@ -346,6 +468,18 @@ export function compileCharacterNote(
       case 'capabilities':
         profile.capabilities = parseCapabilities(body);
         break;
+      case 'functions':
+        profile.functions = parseFunctionDefinitions(body);
+        break;
+      case 'interfaces': {
+        const interfaces = parseInterfaceDefinitions(body);
+        const fallbackIds = profile.functions.map((fn) => fn.id);
+        profile.interfaces = interfaces.map((iface) => ({
+          ...iface,
+          functionIds: iface.functionIds.length > 0 ? iface.functionIds : fallbackIds,
+        }));
+        break;
+      }
       case 'production': {
         profile.production.appearance = labelledBlock(body, ['外形', '形象', 'appearance']) || firstParagraph(body);
         profile.production.visualPrompt = labelledBlock(body, ['画面提示', '视觉提示', 'visual', 'prompt']);
@@ -390,6 +524,10 @@ export function compileCharacterNote(
   if (!profile.identity.name.trim()) {
     warnings.push('纪要没有明确姓名，identity.name 保持为空，目标契约会被阻断');
   }
+  const allFunctionIds = profile.functions.map((fn) => fn.id);
+  profile.interfaces = profile.interfaces.map((iface) =>
+    iface.functionIds.length > 0 ? iface : { ...iface, functionIds: allFunctionIds },
+  );
   if (profile.narrative.greetings.length === 0 && fmString(note, 'first_mes')) {
     profile.narrative.greetings = [fmString(note, 'first_mes')];
   }

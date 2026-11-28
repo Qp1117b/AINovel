@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { auditChapterFormats } from '../src/core/format-audit.ts';
+import { defaultFormatProfiles } from '../src/core/format-settings.ts';
 import { defaultStory, type StoryGraph } from '../src/core/story.ts';
 import type { MediaAsset } from '../src/core/media.ts';
 
@@ -64,6 +65,34 @@ test('形态审校：完整故事图在文本/互动/Galgame 上有可发布分'
   assert.equal(audited.galgame.status, 'ready');
   assert.ok(audited.interactive.score >= 80);
   assert.ok(audited.text.checks.some((item) => item.id === 'body' && item.status === 'pass'));
+});
+
+test('形态审校：同一份内容在更高画质档位下要求更严', () => {
+  const short: StoryGraph = {
+    version: '1.0',
+    entry: 's1',
+    scenes: [{ id: 's1', title: '短章', content: '墓'.repeat(200) }],
+    edges: [],
+  };
+  const draft = defaultFormatProfiles();
+  draft.text.quality = 'draft';
+  const ultra = defaultFormatProfiles();
+  ultra.text.quality = 'ultra';
+
+  const draftAudit = auditChapterFormats(short, [], draft);
+  const ultraAudit = auditChapterFormats(short, [], ultra);
+
+  assert.equal(draftAudit.text.target.bodyChars, 117);
+  assert.equal(ultraAudit.text.target.bodyChars, 360);
+  assert.equal(
+    draftAudit.text.checks.find((item) => item.id === 'body')?.status,
+    'pass',
+  );
+  assert.equal(
+    ultraAudit.text.checks.find((item) => item.id === 'body')?.status,
+    'warn',
+  );
+  assert.ok(ultraAudit.text.score < draftAudit.text.score);
 });
 
 test('形态审校：空章节明确报未成型，而不是给假高分', () => {

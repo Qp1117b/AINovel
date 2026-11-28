@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { EngineError, topologicalOrder, validateWorkflow } from '../src/core/index.ts';
-import type { Issue, Workflow } from '../src/core/index.ts';
+import { EngineError, topologicalOrder, validateWorkflow, createRegistry } from '../src/core/index.ts';
+import type { Issue, NodeImplementation, Workflow } from '../src/core/index.ts';
 import { createDefaultRegistry } from '../src/nodes/index.ts';
 import { simpleStory } from '../src/templates/simple-story.ts';
 
@@ -78,4 +78,39 @@ test('同一输入端口接多个来源时拒绝静默丢数据', () => {
   assert.equal(hit.nodeId, 'prompt');
   assert.equal(hit.portId, 'topic');
   assert.ok(hit.message.includes('topic:result') && hit.message.includes('topic2:text'));
+});
+
+test('quorum 阈值超出上游数量时静态拒绝', () => {
+  const joinSpec: NodeImplementation = {
+    spec: {
+      type: 'test.invalid_quorum',
+      category: 'utility',
+      name: '非法阈值汇合',
+      description: '',
+      inputs: [{ id: 'items', name: '上游', type: 'string', multiple: true }],
+      outputs: [{ id: 'text', name: '结果', type: 'string', required: true }],
+      params: [],
+      join: { mode: 'quorum', count: 9 },
+    },
+    async compute() {},
+  };
+  const custom = createRegistry([joinSpec]);
+  const workflow: Workflow = {
+    id: 'bad-quorum',
+    name: '非法阈值',
+    version: '2.0',
+    nodes: [
+      { id: 'a', type: 'util.constant', params: { value: 'A' } },
+      { id: 'b', type: 'util.constant', params: { value: 'B' } },
+      { id: 'sink', type: 'test.invalid_quorum', params: {} },
+    ],
+    connections: [
+      { from: 'a:text', to: 'sink:items' },
+      { from: 'b:text', to: 'sink:items' },
+    ],
+  };
+  const issues = validateWorkflow(workflow, (node) => custom.specFor(node) ?? registry.specFor(node));
+  const hit = issues.find((i) => i.code === 'NODE_JOIN_INVALID');
+  assert.ok(hit);
+  assert.equal(hit.nodeId, 'sink');
 });

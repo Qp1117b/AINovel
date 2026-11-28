@@ -1,4 +1,11 @@
 import type { MediaAsset } from './media.ts';
+import {
+  defaultFormatProfiles,
+  formatQualityTarget,
+  type FormatProfiles,
+  type FormatQualityTarget,
+  type QualityLevel,
+} from './format-settings.ts';
 import { CHAPTER_FORMATS, mainlineScenes, validateStory, type ChapterFormat, type StoryGraph, type StoryScene } from './story.ts';
 
 export type AuditCheckStatus = 'pass' | 'warn' | 'fail';
@@ -17,6 +24,8 @@ export interface FormatAudit {
   name: string;
   score: number;
   status: AuditStatus;
+  quality: QualityLevel;
+  target: FormatQualityTarget;
   checks: FormatAuditCheck[];
 }
 
@@ -72,18 +81,26 @@ function coverageCheck(
   total: number,
   weight: number,
   noun: string,
+  expected = 1,
 ): FormatAuditCheck {
   if (total === 0) return check(id, label, 'fail', '还没有场景', weight);
-  if (covered === total) return check(id, label, 'pass', `${covered}/${total} ${noun}`, weight);
-  if (covered > 0) return check(id, label, 'warn', `${covered}/${total} ${noun}`, weight);
-  return check(id, label, 'fail', `0/${total} ${noun}`, weight);
+  const target = `${Math.ceil(total * expected)}/${total} ${noun}`;
+  const ratio = covered / total;
+  if (ratio >= expected) return check(id, label, 'pass', `${covered}/${total} ${noun} · 目标 ${target}`, weight);
+  if (covered > 0) return check(id, label, 'warn', `${covered}/${total} ${noun} · 目标 ${target}`, weight);
+  return check(id, label, 'fail', `0/${total} ${noun} · 目标 ${target}`, weight);
 }
 
 function shortText(text: string, limit = 180): number {
   return text.replace(/\s/g, '').length;
 }
 
-function scoreOf(format: ChapterFormat, checks: FormatAuditCheck[]): FormatAudit {
+function scoreOf(
+  format: ChapterFormat,
+  checks: FormatAuditCheck[],
+  quality: QualityLevel,
+  target: FormatQualityTarget,
+): FormatAudit {
   const total = checks.reduce((sum, item) => sum + item.weight, 0);
   const earned = checks.reduce(
     (sum, item) => sum + item.weight * (item.status === 'pass' ? 1 : item.status === 'warn' ? 0.55 : 0),
@@ -97,6 +114,8 @@ function scoreOf(format: ChapterFormat, checks: FormatAuditCheck[]): FormatAudit
     name: spec?.short ?? format,
     score,
     status: criticalFail ? 'empty' : score >= 80 ? 'ready' : score >= 45 ? 'partial' : 'empty',
+    quality,
+    target,
     checks,
   };
 }
@@ -104,6 +123,7 @@ function scoreOf(format: ChapterFormat, checks: FormatAuditCheck[]): FormatAudit
 export function auditChapterFormats(
   graph: StoryGraph,
   chapterMedia: MediaAsset[] = [],
+  profiles: FormatProfiles = defaultFormatProfiles(),
 ): Record<ChapterFormat, FormatAudit> {
   const scenes = graph.scenes;
   const media = allAssets(scenes, chapterMedia);
@@ -112,14 +132,22 @@ export function auditChapterFormats(
   const structured = validateStory(graph).filter((issue) => issue.severity === 'error');
   const totalChars = scenes.reduce((sum, scene) => sum + shortText(scene.content), 0);
   const mainline = mainlineScenes(graph);
+  const targets = {
+    text: formatQualityTarget('text', profiles.text.quality),
+    illustrated: formatQualityTarget('illustrated', profiles.illustrated.quality),
+    interactive: formatQualityTarget('interactive', profiles.interactive.quality),
+    galgame: formatQualityTarget('galgame', profiles.galgame.quality),
+    video: formatQualityTarget('video', profiles.video.quality),
+    game: formatQualityTarget('game', profiles.game.quality),
+  };
 
   const textChecks: FormatAuditCheck[] = [
     check('scenes', '章节骨骼', scenes.length > 0 ? 'pass' : 'fail', `${scenes.length} 个场景`, 2),
     check(
       'body',
       '正文体量',
-      totalChars >= 200 ? 'pass' : totalChars > 0 ? 'warn' : 'fail',
-      `${totalChars} 字 · 建议 ≥ 200`,
+      totalChars >= targets.text.bodyChars ? 'pass' : totalChars > 0 ? 'warn' : 'fail',
+      `${totalChars} 字 · 目标 ≥ ${targets.text.bodyChars}`,
       3,
     ),
     coverageCheck('titles', '标题与正文完整', scenes.filter((scene) => scene.title.trim() && scene.content.trim()).length, scenes.length, 2, '场景完整'),
@@ -134,8 +162,24 @@ export function auditChapterFormats(
   ).length;
   const illustratedChecks: FormatAuditCheck[] = [
     check('scenes', '章节骨骼', scenes.length > 0 ? 'pass' : 'fail', `${scenes.length} 个场景`, 1),
-    coverageCheck('images', '插图覆盖', illustrationScenes, scenes.length, 3, '场景有插图'),
-    coverageCheck('captions', '图注信息', promptScenes, scenes.length, 1, '场景有图注线索'),
+    coverageCheck(
+      'images',
+      '插图覆盖',
+      illustrationScenes,
+      scenes.length,
+      3,
+      '场景有插图',
+      targets.illustrated.mediaCoverage,
+    ),
+    coverageCheck(
+      'captions',
+      '图注信息',
+      promptScenes,
+      scenes.length,
+      1,
+      '场景有图注线索',
+      targets.illustrated.mediaCoverage,
+    ),
     check('media', '媒体资产', media.length > 0 ? 'pass' : 'fail', `${media.length} 个资产`, 1),
   ];
 
@@ -157,11 +201,33 @@ export function auditChapterFormats(
   const bgmCount = countRole(media, 'bgm');
   const voiceCount = media.filter((asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(asset.role ?? '')).length;
   const galgameChecks: FormatAuditCheck[] = [
-    coverageCheck('backgrounds', '背景覆盖', backgroundScenes, scenes.length, 3, '场景有背景'),
-    coverageCheck('standings', '立绘覆盖', standingScenes, scenes.length, 2, '场景有立绘'),
+    coverageCheck(
+      'backgrounds',
+      '背景覆盖',
+      backgroundScenes,
+      scenes.length,
+      3,
+      '场景有背景',
+      targets.galgame.mediaCoverage,
+    ),
+    coverageCheck(
+      'standings',
+      '立绘覆盖',
+      standingScenes,
+      scenes.length,
+      2,
+      '场景有立绘',
+      Math.max(0.4, targets.galgame.mediaCoverage - 0.2),
+    ),
     check('bgm', 'BGM', bgmCount > 0 ? 'pass' : 'warn', `${bgmCount} 条 BGM`, 1),
     check('voice', '语音', voiceCount > 0 ? 'pass' : 'warn', `${voiceCount} 条语音`, 2),
-    check('body', '对白体量', totalChars >= 200 ? 'pass' : totalChars > 0 ? 'warn' : 'fail', `${totalChars} 字`, 2),
+    check(
+      'body',
+      '对白体量',
+      totalChars >= targets.galgame.bodyChars ? 'pass' : totalChars > 0 ? 'warn' : 'fail',
+      `${totalChars} 字 · 目标 ≥ ${targets.galgame.bodyChars}`,
+      2,
+    ),
     check('choices', '剧情分支', choices.length > 0 ? 'pass' : 'warn', `${choices.length} 条选择边`, 1),
   ];
 
@@ -170,29 +236,63 @@ export function auditChapterFormats(
   ).length;
   const subtitleScenes = scenes.filter((scene) => shortText(scene.content) > 0).length;
   const videoChecks: FormatAuditCheck[] = [
-    check('shots', '分镜数量', scenes.length >= 3 ? 'pass' : scenes.length > 0 ? 'warn' : 'fail', `${scenes.length} 个镜头`, 2),
-    coverageCheck('visuals', '镜头画面', visualShots, scenes.length, 3, '镜头有图/片段'),
+    check(
+      'shots',
+      '分镜数量',
+      scenes.length >= targets.video.shots ? 'pass' : scenes.length > 0 ? 'warn' : 'fail',
+      `${scenes.length} 个镜头 · 目标 ≥ ${targets.video.shots}`,
+      2,
+    ),
+    coverageCheck(
+      'visuals',
+      '镜头画面',
+      visualShots,
+      scenes.length,
+      3,
+      '镜头有图/片段',
+      targets.video.mediaCoverage,
+    ),
     coverageCheck('subtitles', '字幕文本', subtitleScenes, scenes.length, 2, '镜头有字幕'),
-    check('duration', '片长', totalChars >= 300 ? 'pass' : totalChars > 0 ? 'warn' : 'fail', `${totalChars} 字旁白`, 2),
+    check(
+      'duration',
+      '片长',
+      totalChars >= targets.video.bodyChars ? 'pass' : totalChars > 0 ? 'warn' : 'fail',
+      `${totalChars} 字旁白 · 目标 ≥ ${targets.video.bodyChars}`,
+      2,
+    ),
     check('audio', '声音设计', bgmCount + voiceCount > 0 ? 'pass' : 'warn', `${bgmCount} BGM / ${voiceCount} 语音`, 1),
   ];
 
   const gameMediaScenes = cover(scenes, chapterMedia, (assets) => assets.length > 0);
   const gameChecks: FormatAuditCheck[] = [
-    check('scenes', '场景规模', scenes.length >= 3 ? 'pass' : scenes.length > 0 ? 'warn' : 'fail', `${scenes.length} 个场景`, 2),
+    check(
+      'scenes',
+      '场景规模',
+      scenes.length >= targets.game.shots ? 'pass' : scenes.length > 0 ? 'warn' : 'fail',
+      `${scenes.length} 个场景 · 目标 ≥ ${targets.game.shots}`,
+      2,
+    ),
     check('choices', '可玩选择', choices.length > 0 ? 'pass' : 'fail', `${choices.length} 条选择边`, 3),
     check('variables', '状态系统', (graph.variables?.length ?? 0) > 0 ? 'pass' : 'warn', `${graph.variables?.length ?? 0} 个变量`, 1),
-    coverageCheck('media', '场景资产', gameMediaScenes, scenes.length, 2, '场景有资产'),
+    coverageCheck(
+      'media',
+      '场景资产',
+      gameMediaScenes,
+      scenes.length,
+      2,
+      '场景有资产',
+      targets.game.mediaCoverage,
+    ),
     check('endings', '结局闭环', endings.length > 0 ? 'pass' : 'fail', `${endings.length} 个结局`, 1),
     check('structure', '故事图结构', structured.length === 0 ? 'pass' : 'fail', structured.length === 0 ? '无结构错误' : `${structured.length} 个错误`, 1),
   ];
 
   return {
-    text: scoreOf('text', textChecks),
-    illustrated: scoreOf('illustrated', illustratedChecks),
-    interactive: scoreOf('interactive', interactiveChecks),
-    galgame: scoreOf('galgame', galgameChecks),
-    video: scoreOf('video', videoChecks),
-    game: scoreOf('game', gameChecks),
+    text: scoreOf('text', textChecks, profiles.text.quality, targets.text),
+    illustrated: scoreOf('illustrated', illustratedChecks, profiles.illustrated.quality, targets.illustrated),
+    interactive: scoreOf('interactive', interactiveChecks, profiles.interactive.quality, targets.interactive),
+    galgame: scoreOf('galgame', galgameChecks, profiles.galgame.quality, targets.galgame),
+    video: scoreOf('video', videoChecks, profiles.video.quality, targets.video),
+    game: scoreOf('game', gameChecks, profiles.game.quality, targets.game),
   };
 }

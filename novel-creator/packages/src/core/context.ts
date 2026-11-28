@@ -96,15 +96,13 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
       const value = resolve(portId);
       return value === undefined ? [] : [value];
     }
-    return sources.map((source) => {
+    const available = sources.flatMap((source) => {
       const sourceKey = refToString(source);
-      if (upstreamOutputs.has(sourceKey)) return upstreamOutputs.get(sourceKey);
-      throw new EngineError(
-        'missing_input',
-        `节点 ${node.id} 的输入 "${portId}" 依赖上游 ${sourceKey}，但该输出尚未产生`,
-        node.id,
-      );
+      if (upstreamOutputs.has(sourceKey)) return [upstreamOutputs.get(sourceKey)];
+      return [];
     });
+    if (available.length === 0) throw new MissingInputError(node.id, portId);
+    return available;
   };
 
   const ctx: NodeContext = {

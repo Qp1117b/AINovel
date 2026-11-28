@@ -52,6 +52,42 @@ tags: 女主, 灵魂体
 - 引路：在墓园迷雾中给出正确方向
 - 读碑：触碰墓碑即可读取死者残念
 
+## 功能
+\`\`\`json
+[
+  {
+    "id": "guide_in_graveyard",
+    "name": "墓园引路",
+    "description": "在迷雾中给出一条安全路线",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "from": { "type": "string" }, "to": { "type": "string" } },
+      "required": ["from", "to"]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": { "route": { "type": "array", "items": { "type": "string" } } }
+    },
+    "permissions": ["read:graveyard"],
+    "sideEffect": "read"
+  }
+]
+\`\`\`
+
+## 接口
+\`\`\`json
+[
+  {
+    "id": "workflow_tools",
+    "name": "工作流工具",
+    "protocol": "workflow.port",
+    "endpoint": "character://su-wanwan/tools",
+    "functionIds": ["guide_in_graveyard"],
+    "description": "供工作流节点调用"
+  }
+]
+\`\`\`
+
 ## 形象
 外形：152cm，黑长发，半透明，旧式白裙
 画面提示：写实二次元厚涂，全身立绘，透明底，冷色月光，无文字
@@ -159,6 +195,8 @@ export function CharacterPanel({ onClose }: { onClose: () => void }) {
               <div><small>语言指纹</small><b>{profile.persona.speech.tone || '—'}</b></div>
               <div><small>场景</small><b>{profile.narrative.scenario || '—'}</b></div>
               <div><small>能力</small><b>{profile.capabilities.map((item) => item.name).join('、') || '—'}</b></div>
+              <div><small>可调用功能</small><b>{profile.functions.map((item) => item.name).join('、') || '—'}</b></div>
+              <div><small>接口</small><b>{profile.interfaces.map((item) => `${item.name}(${item.protocol})`).join('、') || '—'}</b></div>
               <div><small>关系</small><b>{profile.relations.map((item) => item.label).join('、') || '—'}</b></div>
               <div><small>扩展键</small><b>{Object.keys(profile.extensions).join('、') || '—'}</b></div>
             </div>

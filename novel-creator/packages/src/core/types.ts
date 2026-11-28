@@ -29,6 +29,17 @@ export interface Port {
 
 export type CacheScope = 'none' | 'run' | 'project' | 'global';
 
+export interface NodeJoinPolicy {
+  /**
+   * all：等全部上游成功；
+   * any：任一上游成功即可提前释放；
+   * quorum：达到 count 个上游成功即释放。
+   * 注意：当前只改变“何时就绪”，不改分支失败策略。
+   */
+  mode: 'all' | 'any' | 'quorum';
+  count?: number;
+}
+
 export interface NodeCachePolicy {
   scope: CacheScope;
   /** 节点实现/提示词版本；版本变化会让旧缓存失效 */
@@ -63,6 +74,8 @@ export interface NodeSpec {
   varDeps?: string[];
   /** 内容缓存策略；不填表示不复用 */
   cache?: NodeCachePolicy;
+  /** 上游汇合策略；不填等价 all */
+  join?: NodeJoinPolicy;
   /** 节点依赖的角色槽位（用于可接入性提示，不参与端口类型校验） */
   requiresSlots?: string[];
   /** 节点产出的角色槽位；下游适配器按槽位对接，而不是猜字段名 */

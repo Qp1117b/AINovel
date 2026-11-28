@@ -235,7 +235,29 @@ export function validateWorkflow(
     });
   }
 
-  // 5. 环
+  // 5. quorum 数量必须落在真实上游节点数内
+  const upstreamCount = new Map<string, Set<string>>();
+  for (const node of workflow.nodes) upstreamCount.set(node.id, new Set());
+  for (const [from, dependents] of index.dependents) {
+    for (const to of dependents) upstreamCount.get(to)?.add(from);
+  }
+  for (const node of workflow.nodes) {
+    const spec = specForNode(node);
+    const join = spec?.join;
+    if (!join || join.mode !== 'quorum') continue;
+    const total = upstreamCount.get(node.id)?.size ?? 0;
+    const count = join.count ?? Math.ceil(total / 2);
+    if (total === 0) continue;
+    if (!Number.isFinite(count) || count < 1 || count > total) {
+      issues.push({
+        code: 'NODE_JOIN_INVALID',
+        message: `节点 ${node.id} 的 quorum 阈值 ${String(count)} 超出上游数量（1–${total}）`,
+        nodeId: node.id,
+      });
+    }
+  }
+
+  // 6. 环
   try {
     topologicalOrder(workflow);
   } catch (e) {

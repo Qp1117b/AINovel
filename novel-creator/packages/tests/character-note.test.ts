@@ -143,6 +143,69 @@ test('character contracts：V2 / V3 / Agent 契约从同一 Profile 投影', () 
   assert.ok(agent.extensions['novel_creator']);
 });
 
+test('角色功能与接口：纪要声明 JSON Schema 后进入 AgentManifest 与卡片扩展', () => {
+  const fnNote = `# 守墓人
+
+## 身份
+姓名：苏婉婉
+
+## 功能
+\`\`\`json
+[
+  {
+    "id": "recall_grave",
+    "name": "读取墓碑",
+    "description": "读取某块墓碑的死者残念",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "graveId": { "type": "string" } },
+      "required": ["graveId"]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": { "memory": { "type": "string" } }
+    },
+    "permissions": ["read:grave"],
+    "sideEffect": "read"
+  }
+]
+\`\`\`
+
+## 接口
+\`\`\`json
+[
+  {
+    "id": "workflow",
+    "name": "工作流工具",
+    "protocol": "openai.tools",
+    "endpoint": "character://su-wanwan/tools",
+    "functionIds": ["recall_grave"],
+    "description": "作为工具节点接入工作流"
+  }
+]
+\`\`\`
+`;
+  const compiled = compileCharacterNote(fnNote, { now: 1764000000000 });
+  assert.equal(compiled.profile.schema, 'novel-creator/character-profile@2');
+  assert.equal(compiled.profile.functions[0]?.id, 'recall_grave');
+  assert.equal(compiled.profile.functions[0]?.sideEffect, 'read');
+  assert.deepEqual(compiled.profile.functions[0]?.inputSchema['required'], ['graveId']);
+  assert.deepEqual(compiled.profile.interfaces[0]?.functionIds, ['recall_grave']);
+
+  const agent = compileCharacterTarget(compiled.profile, 'workflow.agent');
+  const manifest = agent.artifact as Record<string, unknown>;
+  assert.equal(manifest['schema'], 'novel-creator/agent-manifest@2');
+  assert.equal((manifest['functions'] as Array<Record<string, unknown>>)[0]?.['id'], 'recall_grave');
+  assert.equal((manifest['interfaces'] as Array<Record<string, unknown>>)[0]?.['protocol'], 'openai.tools');
+
+  const v3 = compileCharacterTarget(compiled.profile, 'sillytavern.v3');
+  const card = v3.artifact as Record<string, unknown>;
+  const data = card['data'] as Record<string, unknown>;
+  const extensions = data['extensions'] as Record<string, unknown>;
+  const nc = extensions['novel_creator'] as Record<string, unknown>;
+  assert.equal((nc['functions'] as unknown[]).length, 1);
+});
+
 test('character contracts：可接入性报告区分主契约与投影', () => {
   const profile = compileCharacterNote(note).profile;
   const report = buildCharacterCompatibilityReport(profile, { now: 1700000000000 });

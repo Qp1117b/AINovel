@@ -175,6 +175,10 @@ export class Engine {
         index,
         maxConcurrency,
         signal: controller.signal,
+        joinFor: (nodeId: string) => {
+          const node = index.nodeById.get(nodeId);
+          return node ? this.registry.specFor(node)?.join : undefined;
+        },
         execute: async (nodeId: string) => {
           await this.executeNode({
             runId,

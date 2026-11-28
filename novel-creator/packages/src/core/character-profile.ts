@@ -31,6 +31,8 @@ export const CHARACTER_SLOTS = [
   'knowledge.worldbookRefs',
   'relations',
   'capabilities.skills',
+  'functions',
+  'interfaces',
   'production.appearance',
   'production.visualPrompt',
   'production.voice',
@@ -98,6 +100,41 @@ export interface CharacterCapability {
   examples: string[];
 }
 
+export type CharacterFunctionEffect = 'none' | 'read' | 'write' | 'external';
+
+/**
+ * 可被工作流/Agent 真正调用的功能。和 capabilities 的区别：
+ * capabilities 是“角色会什么”，functions 是“外部能以什么参数调用、会有什么副作用”。
+ */
+export interface CharacterFunction {
+  id: string;
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+  permissions: string[];
+  sideEffect: CharacterFunctionEffect;
+  tags: string[];
+}
+
+export type CharacterInterfaceProtocol =
+  | 'workflow.port'
+  | 'openai.tools'
+  | 'a2a'
+  | 'mcp'
+  | 'sillytavern'
+  | 'custom';
+
+/** 功能暴露方式。接口只引用 function id，不复制 schema。 */
+export interface CharacterInterface {
+  id: string;
+  name: string;
+  protocol: CharacterInterfaceProtocol;
+  endpoint: string;
+  functionIds: string[];
+  description: string;
+}
+
 export interface CharacterVoice {
   provider: string;
   voiceId: string;
@@ -144,7 +181,7 @@ export interface CharacterProvenance {
 }
 
 export interface CharacterProfile {
-  schema: 'novel-creator/character-profile@1';
+  schema: 'novel-creator/character-profile@2';
   id: string;
   version: string;
   displayName: string;
@@ -157,6 +194,8 @@ export interface CharacterProfile {
   knowledge: CharacterKnowledge;
   relations: CharacterRelation[];
   capabilities: CharacterCapability[];
+  functions: CharacterFunction[];
+  interfaces: CharacterInterface[];
   production: CharacterProduction;
   policy: CharacterPolicy;
   extensions: Record<string, unknown>;
@@ -217,7 +256,7 @@ export function defaultCharacterProfile(overrides: CharacterProfileDraft = {}): 
   const productionVoice = overrides.production?.voice ?? {};
   const productionModel = overrides.production?.modelPolicy ?? {};
   return {
-    schema: 'novel-creator/character-profile@1',
+    schema: 'novel-creator/character-profile@2',
     id: overrides.id ?? 'character.unnamed',
     version: overrides.version ?? '1.0',
     displayName: overrides.displayName ?? '未命名角色',
@@ -263,6 +302,8 @@ export function defaultCharacterProfile(overrides: CharacterProfileDraft = {}): 
     },
     relations: overrides.relations ?? [],
     capabilities: overrides.capabilities ?? [],
+    functions: overrides.functions ?? [],
+    interfaces: overrides.interfaces ?? [],
     production: {
       appearance: '',
       visualPrompt: '',
@@ -326,6 +367,8 @@ export function normalizeCharacterProfile(input: unknown): CharacterProfile {
     'knowledge',
     'relations',
     'capabilities',
+    'functions',
+    'interfaces',
     'production',
     'policy',
     'extensions',
@@ -360,6 +403,50 @@ export function normalizeCharacterProfile(input: unknown): CharacterProfile {
           inputModes: stringArray(capability['inputModes']),
           outputModes: stringArray(capability['outputModes']),
           examples: stringArray(capability['examples']),
+        };
+      }).filter((item) => item.name)
+    : [];
+
+  const functions = Array.isArray(source['functions'])
+    ? source['functions'].map((item, index) => {
+        const fn = record(item);
+        const name = str(fn['name']) || `function-${index + 1}`;
+        const inputSchema = record(fn['inputSchema']);
+        const outputSchema = record(fn['outputSchema']);
+        return {
+          id: str(fn['id']) || characterSlug(name),
+          name,
+          description: str(fn['description']),
+          inputSchema:
+            Object.keys(inputSchema).length > 0
+              ? inputSchema
+              : { type: 'object', properties: {}, additionalProperties: true },
+          outputSchema:
+            Object.keys(outputSchema).length > 0
+              ? outputSchema
+              : { type: 'object', properties: {}, additionalProperties: true },
+          permissions: stringArray(fn['permissions']),
+          sideEffect: oneOf(fn['sideEffect'], ['none', 'read', 'write', 'external'] as const, 'none'),
+          tags: stringArray(fn['tags']),
+        };
+      }).filter((item) => item.name)
+    : [];
+
+  const interfaces = Array.isArray(source['interfaces'])
+    ? source['interfaces'].map((item, index) => {
+        const iface = record(item);
+        const name = str(iface['name']) || `interface-${index + 1}`;
+        return {
+          id: str(iface['id']) || characterSlug(name),
+          name,
+          protocol: oneOf(
+            iface['protocol'],
+            ['workflow.port', 'openai.tools', 'a2a', 'mcp', 'sillytavern', 'custom'] as const,
+            'workflow.port',
+          ),
+          endpoint: str(iface['endpoint']),
+          functionIds: stringArray(iface['functionIds']),
+          description: str(iface['description']),
         };
       }).filter((item) => item.name)
     : [];
@@ -426,6 +513,8 @@ export function normalizeCharacterProfile(input: unknown): CharacterProfile {
     },
     relations,
     capabilities,
+    functions,
+    interfaces,
     production: {
       appearance: str(production['appearance']),
       visualPrompt: str(production['visualPrompt']),

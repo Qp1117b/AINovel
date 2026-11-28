@@ -92,7 +92,11 @@ export const CHARACTER_TARGET_CONTRACTS: CharacterTargetContract[] = [
     id: 'workflow.agent',
     label: 'AgentManifest（工作流 / A2A）',
     primary: true,
-    requirements: [...CORE_REQUIREMENTS],
+    requirements: [
+      ...CORE_REQUIREMENTS,
+      { slot: 'functions', label: '可调用功能', required: false },
+      { slot: 'interfaces', label: '接口声明', required: false },
+    ],
   },
   {
     id: 'image.prompt',
@@ -146,6 +150,14 @@ function cardData(profile: CharacterProfile): Record<string, unknown> {
   const extensions = { ...profile.extensions };
   const characterBook = record(extensions['character_book']);
   const creator = str(extensions['creator']);
+  const novelCreator = record(extensions['novel_creator']);
+  if (profile.functions.length > 0 || profile.interfaces.length > 0) {
+    extensions['novel_creator'] = {
+      ...novelCreator,
+      functions: profile.functions,
+      interfaces: profile.interfaces,
+    };
+  }
   const data: Record<string, unknown> = {
     name: profile.identity.name || profile.displayName,
     description: [profile.identity.summary, profile.persona.summary].filter(Boolean).join('\n\n'),
@@ -218,7 +230,7 @@ function compileAgentManifest(profile: CharacterProfile): unknown {
     profile.persona.summary ||
     `${profile.displayName} 的角色 Agent 契约`;
   return {
-    schema: 'novel-creator/agent-manifest@1',
+    schema: 'novel-creator/agent-manifest@2',
     id: profile.id,
     name: profile.identity.name || profile.displayName,
     version: profile.version,
@@ -235,6 +247,24 @@ function compileAgentManifest(profile: CharacterProfile): unknown {
     defaultInputModes: ['text/plain'],
     defaultOutputModes: ['text/plain', 'application/json'],
     skills,
+    functions: profile.functions.map((fn) => ({
+      id: fn.id,
+      name: fn.name,
+      description: fn.description,
+      inputSchema: fn.inputSchema,
+      outputSchema: fn.outputSchema,
+      permissions: fn.permissions,
+      sideEffect: fn.sideEffect,
+      tags: fn.tags,
+    })),
+    interfaces: profile.interfaces.map((iface) => ({
+      id: iface.id,
+      name: iface.name,
+      protocol: iface.protocol,
+      endpoint: iface.endpoint,
+      functionIds: iface.functionIds,
+      description: iface.description,
+    })),
     extensions: profile.extensions,
   };
 }

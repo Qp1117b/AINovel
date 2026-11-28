@@ -3835,6 +3835,12 @@ button.ghost {
 .fmt-verdict.ready { background: #12271d; color: #78d29a; }
 .fmt-verdict.partial { background: #2a2113; color: #d9b36f; }
 .fmt-verdict.empty { background: #2a1618; color: #d98a8a; }
+.fmt-target {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
 .fmt-checks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

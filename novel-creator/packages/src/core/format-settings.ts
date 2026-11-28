@@ -379,3 +379,148 @@ export function profileBool(profile: FormatProfile, key: string, fallback: boole
 export function describeProfile(profile: FormatProfile): string {
   return `${QUALITY_LABELS[profile.quality]} · 精细 ${profile.detail} · ${profile.width}×${profile.height}`;
 }
+
+/** 质量档位对“内容是否够格”的最低要求，不是渲染参数。 */
+export interface FormatQualityTarget {
+  bodyChars: number;
+  mediaCoverage: number;
+  shots: number;
+  detail: number;
+  width: number;
+  height: number;
+}
+
+const BODY_BASE: Record<ChapterFormat, number> = {
+  text: 180,
+  illustrated: 200,
+  interactive: 260,
+  galgame: 240,
+  video: 280,
+  game: 320,
+};
+
+const QUALITY_MULTIPLIER: Record<QualityLevel, number> = {
+  draft: 0.65,
+  standard: 1,
+  high: 1.45,
+  ultra: 2,
+};
+
+const QUALITY_COVERAGE: Record<QualityLevel, number> = {
+  draft: 0.5,
+  standard: 0.75,
+  high: 0.9,
+  ultra: 1,
+};
+
+const QUALITY_SHOTS: Record<QualityLevel, number> = {
+  draft: 2,
+  standard: 3,
+  high: 4,
+  ultra: 6,
+};
+
+const QUALITY_DIMENSIONS: Record<ChapterFormat, Record<QualityLevel, { width: number; height: number }>> = {
+  text: {
+    draft: { width: 1200, height: 1800 },
+    standard: { width: 1600, height: 2400 },
+    high: { width: 2000, height: 3000 },
+    ultra: { width: 2400, height: 3600 },
+  },
+  illustrated: {
+    draft: { width: 1280, height: 720 },
+    standard: { width: 1920, height: 1080 },
+    high: { width: 2560, height: 1440 },
+    ultra: { width: 3840, height: 2160 },
+  },
+  interactive: {
+    draft: { width: 1280, height: 720 },
+    standard: { width: 1600, height: 900 },
+    high: { width: 1920, height: 1080 },
+    ultra: { width: 2560, height: 1440 },
+  },
+  galgame: {
+    draft: { width: 1280, height: 720 },
+    standard: { width: 1920, height: 1080 },
+    high: { width: 2560, height: 1440 },
+    ultra: { width: 3840, height: 2160 },
+  },
+  video: {
+    draft: { width: 1280, height: 720 },
+    standard: { width: 1920, height: 1080 },
+    high: { width: 2560, height: 1440 },
+    ultra: { width: 3840, height: 2160 },
+  },
+  game: {
+    draft: { width: 1920, height: 1080 },
+    standard: { width: 2560, height: 1440 },
+    high: { width: 3200, height: 1800 },
+    ultra: { width: 3840, height: 2160 },
+  },
+};
+
+export function formatQualityTarget(format: ChapterFormat, quality: QualityLevel): FormatQualityTarget {
+  const dimensions = QUALITY_DIMENSIONS[format][quality];
+  const baseDetail = COMMON_DEFAULTS[format].detail;
+  return {
+    bodyChars: Math.round(BODY_BASE[format] * QUALITY_MULTIPLIER[quality]),
+    mediaCoverage: QUALITY_COVERAGE[quality],
+    shots: QUALITY_SHOTS[quality],
+    detail:
+      quality === 'draft'
+        ? Math.max(20, baseDetail - 30)
+        : quality === 'standard'
+          ? baseDetail
+          : quality === 'high'
+            ? Math.min(100, baseDetail + 8)
+            : 100,
+    ...dimensions,
+  };
+}
+
+/**
+ * 切换画质档位时同步一整套“初始属性”：精细度、画布尺寸和该形态最关键的
+ * 演出参数。用户之后仍可逐项改；这里只负责给出一致起点。
+ */
+export function applyQualityPreset(
+  format: ChapterFormat,
+  profile: FormatProfile,
+  quality: QualityLevel,
+): FormatProfile {
+  const target = formatQualityTarget(format, quality);
+  const values = { ...profile.values };
+  if (format === 'text') {
+    values['fontSize'] = quality === 'draft' ? 13 : quality === 'standard' ? 15 : quality === 'high' ? 16 : 18;
+    values['lineHeight'] = quality === 'draft' ? 1.8 : quality === 'standard' ? 1.95 : quality === 'high' ? 2.1 : 2.25;
+    values['pageWidth'] = quality === 'draft' ? 680 : quality === 'standard' ? 760 : quality === 'high' ? 820 : 880;
+  } else if (format === 'illustrated') {
+    values['captionDetail'] =
+      quality === 'draft' ? 'provider' : quality === 'standard' ? 'provider' : 'prompt';
+    values['showCaption'] = true;
+  } else if (format === 'interactive') {
+    values['showConditions'] = quality !== 'draft';
+    values['choiceLayout'] = quality === 'high' || quality === 'ultra' ? 'grid' : 'stacked';
+  } else if (format === 'galgame') {
+    values['textSpeed'] = quality === 'draft' ? 34 : quality === 'standard' ? 28 : quality === 'high' ? 24 : 20;
+    values['dialogueOpacity'] =
+      quality === 'draft' ? 0.8 : quality === 'standard' ? 0.88 : quality === 'high' ? 0.92 : 0.95;
+    values['showStanding'] = true;
+  } else if (format === 'video') {
+    values['fps'] = quality === 'draft' ? '24' : quality === 'standard' ? '30' : '60';
+    values['secondsPerShot'] =
+      quality === 'draft' ? 12 : quality === 'standard' ? 8 : quality === 'high' ? 6 : 5;
+    values['subtitleSize'] =
+      quality === 'draft' ? 16 : quality === 'standard' ? 18 : quality === 'high' ? 20 : 22;
+    values['burnSubtitles'] = quality !== 'draft';
+  } else if (format === 'game') {
+    values['verticalSliceMinutes'] =
+      quality === 'draft' ? 10 : quality === 'standard' ? 15 : quality === 'high' ? 20 : 30;
+  }
+  return {
+    quality,
+    detail: target.detail,
+    width: target.width,
+    height: target.height,
+    values,
+  };
+}

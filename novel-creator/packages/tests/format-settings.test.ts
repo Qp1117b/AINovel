@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 
 import {
   QUALITY_LABELS,
+  applyQualityPreset,
   buildGameManifest,
   buildStoryboard,
+  defaultFormatProfile,
   defaultFormatProfiles,
   describeProfile,
+  formatQualityTarget,
   normalizeFormatProfiles,
   profileBool,
   profileNumber,
@@ -46,8 +49,7 @@ test('format profiles：默认对象互不共享，不会串改', () => {
   assert.equal(b.text.detail, 60);
 });
 
-test('format profiles：非法值被夹取、未知选项回退默认', () => {
-  const normalized = normalizeFormatProfiles({
+test('format profiles：非法值被夹取、未知选项回退默认', () => {  const normalized = normalizeFormatProfiles({
     text: {
       quality: 'ultra',
       detail: 200,
@@ -72,6 +74,33 @@ test('format profiles：非法值被夹取、未知选项回退默认', () => {
   const fallback = normalizeFormatProfiles(null);
   assert.equal(fallback.text.width, 1600);
   assert.equal(fallback.galgame.values['textSpeed'], 28);
+});
+
+test('format profiles：画质档位给出一套可解释的初始属性', () => {
+  const video = applyQualityPreset('video', defaultFormatProfile('video'), 'ultra');
+  assert.equal(video.quality, 'ultra');
+  assert.equal(video.width, 3840);
+  assert.equal(video.height, 2160);
+  assert.equal(video.detail, 100);
+  assert.equal(video.values['fps'], '60');
+  assert.equal(video.values['secondsPerShot'], 5);
+  assert.equal(video.values['subtitleSize'], 22);
+  assert.equal(video.values['burnSubtitles'], true);
+
+  const text = applyQualityPreset('text', defaultFormatProfile('text'), 'draft');
+  assert.equal(text.width, 1200);
+  assert.equal(text.values['fontSize'], 13);
+  assert.equal(text.values['lineHeight'], 1.8);
+});
+
+test('format profiles：质量目标随档位变严，而不是只换一个标签', () => {
+  const draft = formatQualityTarget('video', 'draft');
+  const ultra = formatQualityTarget('video', 'ultra');
+  assert.ok(draft.bodyChars < ultra.bodyChars);
+  assert.ok(draft.mediaCoverage < ultra.mediaCoverage);
+  assert.ok(draft.shots < ultra.shots);
+  assert.ok(draft.detail < ultra.detail);
+  assert.equal(ultra.width, 3840);
 });
 
 test('视频分镜与游戏 manifest 使用形态规格', () => {
