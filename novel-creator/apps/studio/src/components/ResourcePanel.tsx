@@ -142,7 +142,13 @@ function MediaPanel({
                 type="password"
                 value={value.apiKey}
                 spellCheck={false}
-                placeholder={preset.requiresKey ? 'sk-…' : '免费端点可留空'}
+                placeholder={
+                  preset.id === 'pollinations-image'
+                    ? '可选：Pollinations token'
+                    : preset.requiresKey
+                      ? 'sk-…'
+                      : '可选，留空走公共额度'
+                }
                 onChange={(e) => patch({ apiKey: e.target.value })}
               />
             </label>
