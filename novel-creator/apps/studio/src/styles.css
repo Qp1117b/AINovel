@@ -435,6 +435,9 @@ button:disabled {
 .status.running {
   color: var(--accent);
 }
+.status.pending_review {
+  color: var(--warn);
+}
 .console .log {
   flex: 1;
   overflow: auto;

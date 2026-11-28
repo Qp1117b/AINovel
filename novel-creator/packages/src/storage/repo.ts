@@ -3,6 +3,8 @@
  * 浏览器用 IndexedDB、桌面端用 SQLite/JSON 文件实现同一套接口（P3 接 UI 时补）。
  */
 
+import type { ChapterState } from '../core/chapter-state.ts';
+import type { ContextReport } from '../core/context-budget.ts';
 import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
 import type { RunStatus } from '../core/types.ts';
@@ -14,6 +16,19 @@ export interface ProjectRecord {
   createdAt: number;
 }
 
+export interface StoredConsistencyIssue {
+  severity: 'error' | 'warn';
+  entity: string;
+  message: string;
+}
+
+export interface DraftReview {
+  issues: StoredConsistencyIssue[];
+  blocking: boolean;
+  report: ContextReport | null;
+  totalCost: number | null;
+}
+
 export interface ChapterRecord {
   id: string;
   projectId: string;
@@ -22,6 +37,12 @@ export interface ChapterRecord {
   title: string;
   content: string;
   createdAt: number;
+  /** 缺省视为 approved，兼容旧数据 */
+  status?: ChapterState;
+  /** 待审草稿抽取到、但尚未并入档案的实体 */
+  pendingEntities?: EntityRecord[];
+  /** 待审草稿的审校结果，刷新后仍能还原预算账与问题列表 */
+  pendingReview?: DraftReview;
 }
 
 export interface RunRecord {

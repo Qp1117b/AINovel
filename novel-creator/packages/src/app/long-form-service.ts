@@ -6,6 +6,12 @@
  */
 
 import { Bm25Index, snippetAround } from '../core/bm25.ts';
+import {
+  isPublishedChapter,
+  isReviewableChapter,
+  normalizeChapterState,
+  transitionChapter,
+} from '../core/chapter-state.ts';
 import type { ContextReport } from '../core/context-budget.ts';
 import type { Engine, RunSummary } from '../core/engine.ts';
 import { EngineError } from '../core/errors.ts';
@@ -104,9 +110,19 @@ export class LongFormService {
 
   async init(): Promise<void> {
     if (this.loaded) return;
-    this.chapters = await this.repo.listChapters(this.options.projectId);
+    const all = await this.repo.listChapters(this.options.projectId);
+    this.chapters = all.filter((chapter) => isPublishedChapter(chapter.status));
     for (const chapter of this.chapters) {
       this.index.add({ id: `第${chapter.index}章`, text: chapter.content, meta: { index: chapter.index } });
+    }
+    const draft = all
+      .filter((chapter) => isReviewableChapter(chapter.status))
+      .sort((a, b) => b.index - a.index)[0];
+    if (draft) {
+      this.pendingChapter = {
+        chapter: { ...draft, status: 'pending_review' },
+        entities: draft.pendingEntities ?? [],
+      };
     }
     if (this.repo.loadEntities) {
       const records = await this.repo.loadEntities(this.options.projectId);
@@ -178,8 +194,10 @@ export class LongFormService {
         title: draft.title,
         content: draft.content,
         createdAt: Date.now(),
+        status: 'draft',
       };
       if (!preview) {
+        chapter.status = transitionChapter(transitionChapter('draft', 'submit'), 'approve');
         await this.repo.putChapter(chapter);
         this.chapters.push(chapter);
         this.index.add({ id: `第${index}章`, text: chapter.content, meta: { index } });
@@ -247,6 +265,15 @@ export class LongFormService {
       }
     }
     if (chapter && preview) {
+      chapter.status = transitionChapter('draft', 'submit');
+      chapter.pendingEntities = extracted;
+      chapter.pendingReview = {
+        issues: consistencyFindings,
+        blocking,
+        report: isContextReport(report) ? report : null,
+        totalCost,
+      };
+      await this.repo.putChapter(chapter);
       this.pendingChapter = { chapter, entities: extracted };
     }
 
@@ -274,12 +301,19 @@ export class LongFormService {
     const pending = this.pendingChapter;
     if (!pending) throw new EngineError('validation', '没有待审草稿');
 
-    await this.repo.putChapter(pending.chapter);
-    this.chapters.push(pending.chapter);
+    const current = normalizeChapterState(pending.chapter.status);
+    const reviewable = current === 'draft' ? transitionChapter(current, 'submit') : current;
+    const next = transitionChapter(reviewable, 'approve');
+    const chapter: ChapterRecord = { ...pending.chapter, status: next };
+    delete chapter.pendingEntities;
+    delete chapter.pendingReview;
+
+    await this.repo.putChapter(chapter);
+    this.chapters.push(chapter);
     this.index.add({
-      id: `第${pending.chapter.index}章`,
-      text: pending.chapter.content,
-      meta: { index: pending.chapter.index },
+      id: `第${chapter.index}章`,
+      text: chapter.content,
+      meta: { index: chapter.index },
     });
     for (const record of pending.entities) this.archive.upsert(record);
     if (pending.entities.length > 0 && this.repo.saveEntities) {
@@ -288,13 +322,23 @@ export class LongFormService {
     this.pendingChapter = null;
 
     return {
-      chapter: pending.chapter,
+      chapter,
       entitiesAdded: pending.entities.length,
       archiveSize: this.archive.size,
     };
   }
 
-  discardPending(): void {
+  async discardPending(): Promise<void> {
+    await this.init();
+    const pending = this.pendingChapter;
+    if (!pending) return;
+    const current = normalizeChapterState(pending.chapter.status);
+    const reviewable = current === 'draft' ? transitionChapter(current, 'submit') : current;
+    const rejected: ChapterRecord = {
+      ...pending.chapter,
+      status: transitionChapter(reviewable, 'reject'),
+    };
+    await this.repo.putChapter(rejected);
     this.pendingChapter = null;
   }
 

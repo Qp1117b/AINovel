@@ -25,6 +25,13 @@ export { Bm25Index, snippetAround, tokenize } from './bm25.ts';
 export type { Bm25Doc, Bm25Hit } from './bm25.ts';
 export { EntityArchive } from './entities.ts';
 export type { EntityRecord } from './entities.ts';
+export {
+  transitionChapter,
+  normalizeChapterState,
+  isPublishedChapter,
+  isReviewableChapter,
+} from './chapter-state.ts';
+export type { ChapterEvent, ChapterState } from './chapter-state.ts';
 export type {
   ChapterDraft,
   GenerateTextRequest,

@@ -48,7 +48,12 @@ test('半自动闸门：preview 不落章节、不并档案，approve 后才落�
   assert.ok(draft.chapter);
   assert.equal(draft.entitiesAdded, 0);
   assert.equal(draft.pendingEntities.length, 1);
-  assert.equal((await repo.listChapters('p4-gate')).length, 0);
+  const pendingRecord = await repo.listChapters('p4-gate');
+  assert.equal(pendingRecord.length, 1);
+  assert.equal(pendingRecord[0]?.status, 'pending_review');
+  assert.equal(pendingRecord[0]?.pendingReview?.issues.length, 1);
+  assert.ok(pendingRecord[0]?.pendingReview?.report);
+  assert.ok(pendingRecord[0]?.pendingReview?.totalCost !== null);
   assert.deepEqual(await repo.loadEntities('p4-gate'), []);
   assert.equal(service.hasPending, true);
 
@@ -60,10 +65,28 @@ test('半自动闸门：preview 不落章节、不并档案，approve 后才落�
   const approved = await service.approvePending();
   assert.equal(approved.chapter.index, 1);
   assert.equal(approved.entitiesAdded, 1);
-  assert.equal((await repo.listChapters('p4-gate')).length, 1);
+  const approvedRecord = await repo.listChapters('p4-gate');
+  assert.equal(approvedRecord.length, 1);
+  assert.equal(approvedRecord[0]?.status, 'approved');
+  assert.equal(approvedRecord[0]?.pendingReview, undefined);
   assert.equal((await service.entityArchive.all()).length, 1);
   assert.equal((await repo.loadEntities('p4-gate')).length, 1);
   assert.equal(service.hasPending, false);
+});
+
+test('半自动闸门：服务重启后仍能找回待审草稿并落库', async () => {
+  const repo = new MemoryRepo();
+  const first = makeService(repo);
+  await first.nextChapter({ instruction: '澪在墓碑前显形。', preview: true });
+
+  const restarted = makeService(repo);
+  await restarted.init();
+  assert.equal(restarted.hasPending, true);
+  const approved = await restarted.approvePending();
+
+  assert.equal(approved.chapter.status, 'approved');
+  assert.equal(approved.entitiesAdded, 1);
+  assert.equal((await repo.listChapters('p4-gate'))[0]?.status, 'approved');
 });
 
 test('半自动闸门：discard 丢掉草稿，章节与档案都不动', async () => {
@@ -74,10 +97,12 @@ test('半自动闸门：discard 丢掉草稿，章节与档案都不动', async 
 
   const draft = await service.nextChapter({ instruction: '澪在墓碑前显形。', preview: true });
   assert.equal(draft.pending, true);
-  service.discardPending();
+  await service.discardPending();
 
   assert.equal(service.hasPending, false);
-  assert.equal((await repo.listChapters('p4-gate')).length, 0);
+  const records = await repo.listChapters('p4-gate');
+  assert.equal(records.length, 1);
+  assert.equal(records[0]?.status, 'rejected');
   assert.equal((await service.entityArchive.all()).length, 1);
   assert.equal(archive.get('澪'), null);
 });

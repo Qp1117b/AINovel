@@ -3,7 +3,7 @@
 > **v3 重构进行中。** 旧 `src/*.js` 已冻结存档（tag `v2-freeze`）。新引擎在 `packages/`（纯 TS 内核 + 宿主 + 迁移），工作台在 `apps/studio/`（React 19 + Shadow DOM）。入口：
 > - `packages/README.md` —— 引擎用法、v2 硬伤对照、验收命令
 > - `docs/重构总纲.md` —— 决策、路线图、进度
-> - `apps/studio` —— `npm install && npm run dev` 打开五区工作台；顶栏切「长篇」或加 `?mode=long`：先审后落库、预算账、一致性面板
+> - `apps/studio` —— `npm install && npm run dev` 打开五区工作台；顶栏切「长篇」或加 `?mode=long`：先审后落库（草稿状态机）、预算账、一致性面板
 >
 > 下文为 v1 时代的说明，保留作历史参考。
 

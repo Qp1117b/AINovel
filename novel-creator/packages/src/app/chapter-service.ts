@@ -81,6 +81,7 @@ export class ChapterService {
         title,
         content: draft.content,
         createdAt: Date.now(),
+        status: 'approved',
       };
       await this.repo.putChapter(chapter);
     }
