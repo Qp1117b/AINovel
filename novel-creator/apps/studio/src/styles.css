@@ -653,3 +653,220 @@ input.num {
   color: var(--accent);
   margin-right: 6px;
 }
+
+/* ---------- 资源与模型 ---------- */
+.resource-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 250px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(122, 162, 255, 0.06);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.resource-chip:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.resource-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5b6b85;
+  flex: none;
+}
+.resource-chip.openai .resource-dot {
+  background: var(--ok);
+  box-shadow: 0 0 7px rgba(74, 222, 128, 0.55);
+}
+.resource-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(5, 8, 14, 0.62);
+  backdrop-filter: blur(3px);
+  display: flex;
+  justify-content: flex-end;
+}
+.resource-panel {
+  width: min(480px, 100vw);
+  height: 100%;
+  overflow: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 44px rgba(0, 0, 0, 0.42);
+  padding: 16px 18px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rp-head h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+}
+.rp-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.rp-close {
+  padding: 2px 9px;
+  font-size: 18px;
+  line-height: 1.2;
+}
+.rp-section {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.rp-label {
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+.rp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.rp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+.rp-field em {
+  font-style: normal;
+  color: #5d6b83;
+  margin-left: 4px;
+}
+.rp-field small {
+  color: #5d6b83;
+  font-size: 10px;
+}
+.rp-input {
+  width: 100%;
+  background: #0d1420;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 8px;
+  font: 12px/1.4 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  outline: none;
+}
+select.rp-input {
+  font-family: inherit;
+}
+.rp-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(122, 162, 255, 0.12);
+}
+.rp-field input[type='range'] {
+  accent-color: var(--accent);
+  width: 100%;
+}
+.rp-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+  padding: 7px 9px;
+  border: 1px dashed var(--line);
+  border-radius: 7px;
+  background: rgba(122, 162, 255, 0.03);
+}
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rp-status {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-all;
+}
+.rp-status.ok {
+  color: var(--ok);
+}
+.rp-status.fail {
+  color: var(--err);
+}
+.rp-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 92px;
+  overflow: auto;
+}
+.rp-model {
+  padding: 2px 7px;
+  font-size: 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-model.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.rp-foot {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 16px;
+  background: linear-gradient(180deg, rgba(18, 24, 38, 0), var(--panel) 26%);
+  border-top: 1px solid var(--line-soft);
+}
+.rp-foot .rp-row {
+  justify-content: flex-end;
+}
+.rp-warn {
+  color: #8b9bb4;
+  font-size: 10px;
+}
+.rp-checks {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--text);
+}
+.rp-checks label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.rp-checks input {
+  accent-color: var(--accent);
+}
+.rp-hint {
+  color: #5d6b83;
+  font-size: 10px;
+}

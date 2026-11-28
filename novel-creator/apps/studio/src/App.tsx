@@ -7,12 +7,14 @@ import {
   type ContextReport,
   type EngineEvent,
   type EntityRecord,
+  type HostPort,
   type NodeSpec,
   type RunSummary,
   type Workflow,
 } from '@engine/core';
 import { createDefaultRegistry } from '@engine/nodes';
 import { MockHost } from '@engine/mock';
+import { OpenAICompatHost } from '@engine/openai';
 import { migrateV1Config } from '@engine/migrate';
 import { ChapterService } from '@engine/app';
 import { LongFormService } from '@engine/long-form';
@@ -23,8 +25,20 @@ import configJson from '../../../configs/互动小说无图配置.json';
 import type { NodeStatus } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
+import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
 import { IndexedDbRepo } from './repo/indexeddb';
+import {
+  endpointLabel,
+  loadResource,
+  presetById,
+  resourceSignature,
+  sanitizeResource,
+  saveResource,
+  toPriceRules,
+  type PresetId,
+  type ResourceConfig,
+} from './resource';
 
 // 长篇模式不需要 React Flow：把画布拆成按需块，冷开少背一份依赖。
 const CanvasView = lazy(async () => {
@@ -33,8 +47,8 @@ const CanvasView = lazy(async () => {
 });
 
 const PROJECT_ID = 'novel-demo';
-const PRICES = [{ provider: 'mock', model: '*', inputPerMTok: 1, outputPerMTok: 2 }];
 const WORLDBOOK = '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。';
+const IDLE_PROBE: ProbeState = { status: 'idle', message: '尚未检测', models: [] };
 
 type Mode = 'single' | 'long';
 
@@ -76,10 +90,15 @@ export function App() {
   const [longEditText, setLongEditText] = useState('');
   const [longSaving, setLongSaving] = useState(false);
 
+  const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
+  const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
+  const [resourceOpen, setResourceOpen] = useState(false);
+  const [probe, setProbe] = useState<ProbeState>(IDLE_PROBE);
+
   const registry = useMemo(() => createDefaultRegistry(), []);
   const repo = useMemo(() => new IndexedDbRepo(), []);
   const controllerRef = useRef<AbortController | null>(null);
-  const longServiceRef = useRef<{ service: LongFormService; budget: number } | null>(null);
+  const longServiceRef = useRef<{ service: LongFormService; budget: number; signature: string } | null>(null);
 
   const applyChapterList = (all: ChapterRecord[]): void => {
     setChapters(all.filter((chapter) => isPublishedChapter(chapter.status)));
@@ -168,12 +187,55 @@ export function App() {
     }
   };
 
-  const buildEngine = (host: MockHost): Engine =>
+  const createHost = (streaming: boolean): HostPort => {
+    if (resource.kind === 'mock') {
+      return new MockHost({
+        latencyMs: 90,
+        streaming,
+        respond: (request) => {
+          if (request.prompt.includes('设定管理员')) {
+            return JSON.stringify([
+              {
+                name: '林风',
+                type: '主角',
+                facts: ['听见墓碑下的第二次敲击', '左臂旧伤在子时加重'],
+              },
+              { name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜'] },
+            ]);
+          }
+          if (request.prompt.includes('连续性审校')) {
+            return JSON.stringify({
+              issues: [{ severity: 'warn', entity: '苏婉婉', message: '她对铜镜的反应与档案记载略有出入。' }],
+            });
+          }
+          return undefined;
+        },
+      });
+    }
+
+    return new OpenAICompatHost({
+      id: resource.presetId,
+      baseUrl: resource.baseUrl,
+      model: resource.model || 'openai',
+      provider: resource.provider || 'openai-compatible',
+      temperature: resource.temperature,
+      maxTokens: resource.maxTokens,
+      ...(resource.apiKey ? { apiKey: resource.apiKey } : {}),
+      ...(resource.chatPath ? { chatPath: resource.chatPath } : {}),
+      ...(resource.modelsPath ? { modelsPath: resource.modelsPath } : {}),
+      requestInput: async () => longInstruction.trim() || '继续推进本章剧情。',
+      ...(resource.presetId === 'openrouter'
+        ? { headers: { 'HTTP-Referer': location.origin, 'X-Title': 'Novel Studio' } }
+        : {}),
+    });
+  };
+
+  const buildEngine = (host: HostPort): Engine =>
     new Engine({
       registry,
       host,
-      prices: PRICES,
-      budget: { limit: 5, warnRatio: 0.8 },
+      prices: toPriceRules(resource),
+      budget: { limit: resource.budgetCny > 0 ? resource.budgetCny : null, warnRatio: 0.8 },
       onEvent: handleEvent,
     });
 
@@ -198,43 +260,23 @@ export function App() {
     setLongEntities(entities);    setLongArchive(entities.length);
   };
 
-  // 闸门要跨“生成草稿 → 人工通过”两次点击，服务实例必须留着；预算变了才重建。
+  // 闸门要跨“生成草稿 → 人工通过”两次点击，服务实例必须留着；预算或资源变了才重建。
   const ensureLongService = (): LongFormService => {
+    const signature = resourceSignature(resource);
     const current = longServiceRef.current;
-    if (current && current.budget === longBudget) return current.service;
+    if (current && current.budget === longBudget && current.signature === signature) return current.service;
 
-    const host = new MockHost({
-      latencyMs: 90,
-      streaming: false,
-      respond: (request) => {
-        if (request.prompt.includes('设定管理员')) {
-          return JSON.stringify([
-            {
-              name: '林风',
-              type: '主角',
-              facts: ['听见墓碑下的第二次敲击', '左臂旧伤在子时加重'],
-            },
-            { name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜'] },
-          ]);
-        }
-        if (request.prompt.includes('连续性审校')) {
-          return JSON.stringify({
-            issues: [{ severity: 'warn', entity: '苏婉婉', message: '她对铜镜的反应与档案记载略有出入。' }],
-          });
-        }
-        return undefined;
-      },
-    });
+    const host = createHost(false);
     const service = new LongFormService(repo, buildEngine(host), {
       workflow: longStory,
       projectId: PROJECT_ID,
       projectTitle: '无限死亡系统',
       worldbook: WORLDBOOK,
       budgetTokens: longBudget,
-      extractEntities: true,
-      checkConsistency: true,
+      extractEntities: resource.extractEntities,
+      checkConsistency: resource.checkConsistency,
     });
-    longServiceRef.current = { service, budget: longBudget };
+    longServiceRef.current = { service, budget: longBudget, signature };
     return service;
   };
 
@@ -284,8 +326,9 @@ export function App() {
     controllerRef.current = controller;
     setRunning(true);
     resetRunState();
+    pushLog({ text: `资源：${resource.name} · ${resource.model || '未选模型'}`, tone: 'plain' });
 
-    const host = new MockHost({ latencyMs: 90, streaming: true });
+    const host = createHost(true);
     const engine = buildEngine(host);
 
     const service = new ChapterService(repo, engine);
@@ -323,6 +366,7 @@ export function App() {
     controllerRef.current = controller;
     setRunning(true);
     resetRunState();
+    pushLog({ text: `资源：${resource.name} · ${resource.model || '未选模型'}`, tone: 'plain' });
     try {
       await runLong(controller);
     } catch (e) {
@@ -405,6 +449,79 @@ export function App() {
     }
   };
 
+  const openResource = (): void => {
+    setResourceDraft(resource);
+    setProbe(IDLE_PROBE);
+    setResourceOpen(true);
+  };
+
+  const patchResourceDraft = (patch: Partial<ResourceConfig>): void => {
+    setResourceDraft((prev) => ({ ...prev, ...patch }));
+    setProbe(IDLE_PROBE);
+  };
+
+  const choosePreset = (id: PresetId): void => {
+    setResourceDraft({ ...presetById(id).config });
+    setProbe(IDLE_PROBE);
+  };
+
+  const probeResource = async (): Promise<void> => {
+    if (probe.status === 'testing') return;
+    const draft = resourceDraft;
+    if (draft.kind === 'mock') {
+      setProbe({ status: 'ok', message: 'Mock 宿主可用（本地确定性应答）', models: [{ id: 'mock-1' }] });
+      return;
+    }
+    if (!draft.baseUrl.trim() || !draft.model.trim()) {
+      setProbe({ status: 'fail', message: '先填写 API 根地址与模型', models: [] });
+      return;
+    }
+
+    setProbe({ status: 'testing', message: '正在检测…', models: [] });
+    const started = Date.now();
+    try {
+      const host = new OpenAICompatHost({
+        baseUrl: draft.baseUrl,
+        model: draft.model,
+        provider: draft.provider || 'openai-compatible',
+        ...(draft.apiKey ? { apiKey: draft.apiKey } : {}),
+        ...(draft.chatPath ? { chatPath: draft.chatPath } : {}),
+        ...(draft.modelsPath ? { modelsPath: draft.modelsPath } : {}),
+      });
+      const models = await host.listModels();
+      const latency = Date.now() - started;
+      setProbe({
+        status: 'ok',
+        message:
+          models.length > 0
+            ? `已连接 · ${models.length} 个模型 · ${latency}ms`
+            : `端点可达 · ${latency}ms（未返回模型列表）`,
+        models,
+        latencyMs: latency,
+      });
+    } catch (e) {
+      const latency = Date.now() - started;
+      setProbe({
+        status: 'fail',
+        message: `${e instanceof Error ? e.message : String(e)} · ${latency}ms`,
+        models: [],
+        latencyMs: latency,
+      });
+    }
+  };
+
+  const applyResource = (): void => {
+    const next = sanitizeResource(resourceDraft);
+    saveResource(next);
+    setResource(next);
+    setResourceOpen(false);
+    longServiceRef.current = null;
+    pushLog({
+      text: `资源已切换：${next.name} · ${next.model || '未选模型'}${longPending ? '（待审草稿仍保留）' : ''}`,
+      tone: 'ok',
+    });
+  };
+
   const applyParams = (nodeId: string, params: Record<string, unknown>): void => {
     setWorkflow((prev) => ({
       ...prev,
@@ -439,6 +556,10 @@ export function App() {
             长篇
           </button>
         </div>
+        <button className={`resource-chip ${resource.kind}`} onClick={openResource} title="资源与模型设置">
+          <span className="resource-dot" />
+          {resource.name} · {resource.model || '未选模型'}
+        </button>
         <div className="meta">
           {mode === 'single'
             ? `${migration.workflow.name} · ${workflow.nodes.length} 节点 / ${workflow.connections.length} 连线`
@@ -452,7 +573,7 @@ export function App() {
         )}
         <div className="spacer" />
         <span className="meta">预算</span>
-        <span className="budget">¥5.00</span>
+        <span className="budget">¥{resource.budgetCny.toFixed(2)}</span>
         <span className="meta">本次</span>
         <span className="budget">
           {summary === null ? '—' : runCost === null ? '待定价' : `¥${runCost.toFixed(4)}`}
@@ -578,6 +699,10 @@ export function App() {
         <aside className="inspector">
           <h3>长篇运行</h3>
           <div className="kv">
+            <span className="k">资源</span>
+            <span className="v">{resource.name} · {endpointLabel(resource)}</span>
+            <span className="k">模型</span>
+            <span className="v">{resource.model || '未选'}</span>
             <span className="k">状态</span>
             <span className="v">{status}</span>
             <span className="k">成本</span>
@@ -623,6 +748,18 @@ export function App() {
           )}
         </aside>
       )}
+
+      <ResourcePanel
+        open={resourceOpen}
+        draft={resourceDraft}
+        probe={probe}
+        running={running}
+        onChange={patchResourceDraft}
+        onPreset={choosePreset}
+        onProbe={() => void probeResource()}
+        onApply={applyResource}
+        onClose={() => setResourceOpen(false)}
+      />
 
       <RunConsole
         running={running}

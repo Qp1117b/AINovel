@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "serve": "node proxy-server.mjs",
+    "start": "npm run build && npm run serve"
   },
   "dependencies": {
     "@xyflow/react": "^12.3.5",

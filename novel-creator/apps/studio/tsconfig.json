@@ -16,6 +16,7 @@
       "@engine/core": ["../../packages/src/core/index.ts"],
       "@engine/nodes": ["../../packages/src/nodes/index.ts"],
       "@engine/mock": ["../../packages/src/host/mock.ts"],
+      "@engine/openai": ["../../packages/src/host/openai.ts"],
       "@engine/migrate": ["../../packages/src/migrate/v1-config.ts"],
       "@engine/repo": ["../../packages/src/storage/repo.ts"],
       "@engine/app": ["../../packages/src/app/chapter-service.ts"],
