@@ -6,6 +6,7 @@ import {
   auditChapterFormats,
   auditStatusLabel,
   buildFormatExport,
+  buildFormatRepairPlan,
   buildGameManifest,
   buildStoryboard,
   buildZip,
@@ -131,6 +132,10 @@ export function ChapterPreview({
   const gatePassed = gateMatrix.items.filter((item) => item.passed).length;
   const gateLowest = [...gateMatrix.items].sort((a, b) => a.score - b.score)[0];
   const gateItem = gate.items[0]!;
+  const repairPlan = useMemo(
+    () => buildFormatRepairPlan(audits[format], gateItem),
+    [audits, format, gateItem],
+  );
   const [pendingGate, setPendingGate] = useState(false);
   const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
   const shots = useMemo(
@@ -297,6 +302,16 @@ export function ChapterPreview({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const downloadRepairPlan = (): void => {
+    const blob = new Blob([JSON.stringify(repairPlan, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${chapterTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '-') || 'chapter'}-${format}-repair-plan.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
   const exportChapter = (force = false): void => {
     if (!force && !gateItem.passed) {
       setPendingGate(true);
@@ -387,6 +402,15 @@ export function ChapterPreview({
                 {spec.name} 当前 {gateItem.score} 分，门槛 ≥{gateItem.minScore}，状态
                 {auditStatusLabel(gateItem.status)}。导出仍会带上门禁快照，但只能算试玩版。
               </p>
+              <div className="cp-gate-path">
+                {repairPlan.stages.map((stage) => (
+                  <span key={stage.id}>
+                    {stage.label}
+                    {stage.mode === 'parallel' ? ' ∥' : ''}
+                    <b>{stage.tasks.length}</b>
+                  </span>
+                ))}
+              </div>
               {gate.repairs.length > 0 && (
                 <div className="cp-gate-repairs">
                   {gate.repairs.slice(0, 3).map((item) => (
@@ -398,6 +422,9 @@ export function ChapterPreview({
                 </div>
               )}
               <div className="cp-gate-actions">
+                <button className="ghost cp-gate-plan" onClick={downloadRepairPlan}>
+                  下载补齐计划
+                </button>
                 <button className="ghost" onClick={() => setPendingGate(false)}>
                   返回补齐
                 </button>

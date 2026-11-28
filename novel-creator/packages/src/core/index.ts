@@ -106,6 +106,14 @@ export type {
   FormatRepairStep,
   RepairPriority,
 } from './format-gate.ts';
+export { buildFormatRepairPlan } from './format-repair.ts';
+export type {
+  FormatRepairPlan,
+  FormatRepairStage,
+  FormatRepairTask,
+  RepairStageId,
+  RepairStageMode,
+} from './format-repair.ts';
 export { buildAllFormatExports, buildFormatExport, buildWebGalScript } from './format-export.ts';
 export type { ExportFile, FormatExportBundle, FormatExportOptions, FormatExportQuality } from './format-export.ts';
 export { buildZip } from './zip.ts';

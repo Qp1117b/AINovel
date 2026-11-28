@@ -2667,6 +2667,30 @@ button.ghost {
   font-size: 11px;
   line-height: 1.7;
 }
+.cp-gate-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+.cp-gate-path span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid #2a3342;
+  border-radius: 5px;
+  color: #8f9aab;
+  font-family: system-ui, sans-serif;
+  font-size: 9px;
+}
+.cp-gate-path span:nth-child(1) { border-color: #493627; color: #d4ad7d; }
+.cp-gate-path b {
+  color: #e4c894;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
 .cp-gate-repairs {
   display: grid;
   gap: 7px;
@@ -2705,6 +2729,11 @@ button.ghost {
   border: 1px solid #6d542f;
   background: #2a1f0f;
   color: #efd49c;
+}
+.cp-gate-actions .cp-gate-plan {
+  margin-right: auto;
+  border-color: #344153;
+  color: #aeb9c9;
 }
 .cp-export-toast {
   position: absolute;

@@ -19,6 +19,7 @@ import characterCompile from './util/character.ts';
 import functionCall from './util/function-call.ts';
 import template from './util/template.ts';
 import formatGate from './quality/format-gate.ts';
+import repairPlan from './quality/repair-plan.ts';
 
 export const implementations: NodeImplementation[] = [
   userInput,
@@ -29,6 +30,7 @@ export const implementations: NodeImplementation[] = [
   characterCompile,
   functionCall,
   formatGate,
+  repairPlan,
   assemble,
   extractEntities,
   checkConsistency,
