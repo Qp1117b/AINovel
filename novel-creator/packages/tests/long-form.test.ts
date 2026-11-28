@@ -105,3 +105,31 @@ test('断点：runId 相同但运行变量变化时不得复用旧节点', async
     '变量变了还复用会导致上下文错章',
   );
 });
+
+test('上下文节点：没有指令也没有运行变量时，运行前就明确失败', async () => {
+  const { engine } = build(1200);
+  const summary = await engine.run(longStory, { vars: { pinned: '只有设定' } });
+
+  assert.equal(summary.status, 'failed');
+  assert.equal(summary.error?.kind, 'missing_input');
+  assert.match(summary.error?.message ?? '', /本章指令/);
+});
+
+test('长篇服务：章节落盘失败时，不产生章节、不污染检索，但运行记录必须留下', async () => {
+  const repo = new MemoryRepo();
+  const host = new MockHost({ failSaveChapter: true });
+  const engine = new Engine({ registry: createDefaultRegistry(), host, prices: PRICES });
+  const service = new LongFormService(repo, engine, {
+    workflow: longStory,
+    projectId: 'p4-fail',
+    projectTitle: '失败用例',
+    budgetTokens: 900,
+  });
+
+  const result = await service.nextChapter({ instruction: '这一章会落盘失败。' });
+
+  assert.equal(result.summary.status, 'failed');
+  assert.equal(result.chapter, null);
+  assert.equal((await repo.listChapters('p4-fail')).length, 0);
+  assert.equal((await repo.listRuns('p4-fail')).length, 1);
+});

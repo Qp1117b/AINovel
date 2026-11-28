@@ -244,6 +244,10 @@
   overflow: hidden;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
+.react-flow {
+  --xy-handle-background-color-default: #2b3b57;
+  --xy-handle-border-color-default: #51648a;
+}
 .react-flow__handle {
   width: 8px;
   height: 8px;

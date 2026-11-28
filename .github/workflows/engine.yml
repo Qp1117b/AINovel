@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'novel-creator/packages/**'
+      - 'novel-creator/apps/studio/**'
       - '.github/workflows/engine.yml'
   pull_request:
     paths:
       - 'novel-creator/packages/**'
+      - 'novel-creator/apps/studio/**'
       - '.github/workflows/engine.yml'
 
 permissions:
@@ -39,3 +41,29 @@ jobs:
 
       - name: End-to-end demo (smoke)
         run: npm run demo
+
+      - name: Long-form demo (3 chapters)
+        run: npm run demo:long
+
+      - name: v1 config migration demo
+        run: npm run demo:migrate
+
+  studio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: novel-creator/apps/studio
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: novel-creator/apps/studio/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build (tsc + vite)
+        run: npm run build

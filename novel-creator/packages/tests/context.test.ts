@@ -87,3 +87,20 @@ test('EntityArchive：事实增量合并、去重、可渲染、可序列化', (
   const restored = EntityArchive.fromJSON(archive.toJSON());
   assert.equal(restored.get('苏婉婉')?.facts[0], '持有半枚铜镜');
 });
+
+test('EntityArchive：渲染超长时按实体整体丢弃，并注明数量', () => {
+  const archive = new EntityArchive();
+  for (let i = 0; i < 12; i += 1) {
+    archive.upsert({ name: `角色${i}`, type: '配角', facts: [`事实${i}`.repeat(20)] });
+  }
+  const rendered = archive.render(60);
+  assert.match(rendered, /另有 \d+ 个实体因预算未列入/);
+  assert.ok(rendered.length < 400);
+});
+
+test('预算装配：刚好等于预算时不截断', () => {
+  const content = 'A'.repeat(400); // 100 tokens
+  const { report } = assembleContext([{ id: 'x', priority: 0, required: true, content }], 100);
+  assert.equal(report.used, 100);
+  assert.equal(report.sections[0]?.truncated, false);
+});
