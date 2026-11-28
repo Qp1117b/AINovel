@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Engine, type ContextReport, type EngineEvent, type EntityRecord, type NodeSpec, type RunSummary, type Workflow } from '@engine/core';
 import { createDefaultRegistry } from '@engine/nodes';
@@ -10,11 +10,17 @@ import { longStory } from '@engine/long-story';
 import type { ChapterRecord, RunRecord } from '@engine/repo';
 import configJson from '../../../configs/互动小说无图配置.json';
 
-import { CanvasView, type NodeStatus } from './components/CanvasView';
+import type { NodeStatus } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
 import { IndexedDbRepo } from './repo/indexeddb';
+
+// 长篇模式不需要 React Flow：把画布拆成按需块，冷开少背一份依赖。
+const CanvasView = lazy(async () => {
+  const mod = await import('./components/CanvasView');
+  return { default: mod.CanvasView };
+});
 
 const PROJECT_ID = 'novel-demo';
 const PRICES = [{ provider: 'mock', model: '*', inputPerMTok: 1, outputPerMTok: 2 }];
@@ -381,13 +387,15 @@ export function App() {
       </aside>
 
       {mode === 'single' ? (
-        <CanvasView
-          workflow={workflow}
-          statuses={statuses}
-          costs={costs}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-        />
+        <Suspense fallback={<div className="empty">画布加载中…</div>}>
+          <CanvasView
+            workflow={workflow}
+            statuses={statuses}
+            costs={costs}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+          />
+        </Suspense>
       ) : (
         <LongFormPanel
           instruction={longInstruction}
