@@ -216,6 +216,13 @@ test('长篇服务：保存故事图前压入历史，可回滚且回滚本身�
   assert.equal(saved.storyRevisions?.length, 1);
   assert.equal(saved.storyRevisions?.[0]?.reason, 'merge');
   assert.equal(saved.storyRevisions?.[0]?.story.scenes.length, baseStory.scenes.length);
+  const quality = saved.storyRevisions?.[0]?.quality;
+  assert.ok(quality, '版本应冻结六形态质量快照');
+  assert.equal(quality.total, 6);
+  assert.equal(Object.keys(quality.formats).length, 6);
+  assert.ok(quality.formats.text.score > 0);
+  assert.ok(quality.formats.text.score <= 100);
+  assert.ok(quality.ready >= 0 && quality.ready <= 6);
 
   const again = await service.saveStory(1, saved.story!, { reason: 'manual' });
   assert.equal(again.storyRevisions?.length, 1, '无变化的保存不产生新版本');
@@ -223,6 +230,7 @@ test('长篇服务：保存故事图前压入历史，可回滚且回滚本身�
   const rolled = await service.restoreStoryRevision(1, saved.storyRevisions![0]!.id);
   assert.equal(rolled.story?.scenes.length, baseStory.scenes.length);
   assert.equal(rolled.storyRevisions?.[0]?.reason, 'restore');
+  assert.equal(rolled.storyRevisions?.[0]?.quality?.total, 6);
   assert.equal(rolled.storyRevisions?.length, 2);
 
   const persisted = (await repo.listChapters('p4')).find((item) => item.index === 1)!;

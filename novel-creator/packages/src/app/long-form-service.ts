@@ -23,14 +23,22 @@ import { EngineError } from '../core/errors.ts';
 import { EntityArchive, type EntityRecord } from '../core/entities.ts';
 import type { ConsistencyIssue } from '../nodes/llm/check-consistency.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
+import { auditChapterFormats } from '../core/format-audit.ts';
 import { defaultFormatProfiles, normalizeFormatProfiles, type FormatProfiles } from '../core/format-settings.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
-import { defaultStory, normalizeFormats, validateStory, type ChapterFormat, type StoryGraph } from '../core/story.ts';
+import { CHAPTER_FORMATS, defaultStory, normalizeFormats, validateStory, type ChapterFormat, type StoryGraph } from '../core/story.ts';
 import type { Workflow } from '../core/types.ts';
 import { extractEntitiesWorkflow } from '../templates/extract-entities.ts';
 import { checkConsistencyWorkflow } from '../templates/check-consistency.ts';
-import type { ChapterRecord, Repo, RunRecord, StoryRevision, StoryRevisionReason } from '../storage/repo.ts';
+import type {
+  ChapterRecord,
+  Repo,
+  RunRecord,
+  StoryRevision,
+  StoryRevisionQuality,
+  StoryRevisionReason,
+} from '../storage/repo.ts';
 
 export interface SaveStoryOptions {
   reason?: StoryRevisionReason;
@@ -96,6 +104,18 @@ export interface ApprovalResult {
   chapter: ChapterRecord;
   entitiesAdded: number;
   archiveSize: number;
+}
+
+/** 以旧故事图 + 当章媒体/形态参数冻结六形态质量，供版本列表对比 */
+function storyQualitySnapshot(story: StoryGraph, source: ChapterRecord): StoryRevisionQuality {
+  const audits = auditChapterFormats(story, source.media ?? [], source.formatProfiles);
+  const formats = {} as StoryRevisionQuality['formats'];
+  for (const spec of CHAPTER_FORMATS) {
+    const audit = audits[spec.id];
+    formats[spec.id] = { score: audit.score, status: audit.status };
+  }
+  const ready = CHAPTER_FORMATS.filter((spec) => formats[spec.id].status === 'ready').length;
+  return { formats, ready, total: CHAPTER_FORMATS.length };
 }
 
 export class LongFormService {
@@ -478,6 +498,7 @@ export class LongFormService {
       at: now,
       reason: options.reason ?? 'manual',
       ...(options.summary ? { summary: options.summary } : {}),
+      quality: storyQualitySnapshot(current, source),
       story: JSON.parse(JSON.stringify(current)) as StoryGraph,
     };
     const updated: ChapterRecord = {
@@ -508,6 +529,7 @@ export class LongFormService {
       at: now,
       reason: 'restore',
       summary: `回滚到 ${new Date(target.at).toLocaleString('zh-CN')} 的版本`,
+      quality: storyQualitySnapshot(current, source),
       story: JSON.parse(JSON.stringify(current)) as StoryGraph,
     };
     const updated: ChapterRecord = {

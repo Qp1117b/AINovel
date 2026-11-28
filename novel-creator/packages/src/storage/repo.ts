@@ -47,6 +47,18 @@ export interface ChapterRevision {
 
 export type StoryRevisionReason = 'manual' | 'merge' | 'branch' | 'restore';
 
+/** 故事版本保存时冻结的六形态质量快照 */
+export interface StoryRevisionFormatQuality {
+  score: number;
+  status: 'ready' | 'partial' | 'empty';
+}
+
+export interface StoryRevisionQuality {
+  formats: Record<ChapterFormat, StoryRevisionFormatQuality>;
+  ready: number;
+  total: number;
+}
+
 /** 故事图历史版本：每次保存前把旧图压入，最多保留 20 版 */
 export interface StoryRevision {
   id: string;
@@ -54,6 +66,8 @@ export interface StoryRevision {
   reason: StoryRevisionReason;
   /** 保存方给这次变更的摘要，例如“新增 3 场景 / 2 条边” */
   summary?: string;
+  /** 旧图六形态审校结果；旧数据可能没有 */
+  quality?: StoryRevisionQuality;
   story: StoryGraph;
 }
 

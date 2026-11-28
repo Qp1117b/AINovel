@@ -3072,6 +3072,12 @@ button.ghost {
   font-size: 9.5px;
   line-height: 1.5;
 }
+.cp-history-entry .cp-history-quality {
+  color: #a89268;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: 0.3px;
+}
 .cp-history-entry button {
   justify-self: start;
   height: 26px;

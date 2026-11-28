@@ -51,6 +51,14 @@ interface Props {
 }
 
 const IMAGE_ROLES = ['illustration', 'background', 'cg'];
+const FORMAT_SHORT: Record<ChapterFormat, string> = {
+  text: '文',
+  illustrated: '图',
+  interactive: '互',
+  galgame: 'G',
+  video: '视',
+  game: '游',
+};
 const SAVE_PREFIX = 'novel-studio.story-save.v1.';
 const TEXT_FONT_STACKS: Record<string, string> = {
   serif: "'Songti SC', 'Noto Serif SC', Georgia, serif",
@@ -525,6 +533,14 @@ export function ChapterPreview({
                       {revision.summary ?? '保存前旧图'} · {revision.story.scenes.length} 场景 /{' '}
                       {revision.story.edges.length} 条边
                     </small>
+                    {revision.quality && (
+                      <small className="cp-history-quality">
+                        六形态 {revision.quality.ready}/{revision.quality.total} 可发布 ·{' '}
+                        {CHAPTER_FORMATS.map(
+                          (item) => `${FORMAT_SHORT[item.id]} ${revision.quality!.formats[item.id].score}`,
+                        ).join(' · ')}
+                      </small>
+                    )}
                     <button
                       className="ghost"
                       disabled={!onRestoreStory || restoringId === revision.id}
