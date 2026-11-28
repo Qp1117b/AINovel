@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildCharacterFunctionFragment, buildCharacterFunctionGroupFragment } from '../src/core/character-workflow.ts';
+import {
+  buildCharacterFunctionChainFragment,
+  buildCharacterFunctionFragment,
+  buildCharacterFunctionGroupFragment,
+} from '../src/core/character-workflow.ts';
 
 const NOTE = '# 苏婉婉\n\n## 身份\n姓名：苏婉婉\n';
 
@@ -67,4 +71,30 @@ test('角色并行片段：profile 扇出到多路调用，再由 util.collect �
   assert.equal(call3.params['functionId'], 'guide_in_graveyard');
   assert.deepEqual(call3.params['input'], { from: '第七排', to: '出口' });
   assert.throws(() => buildCharacterFunctionGroupFragment({ note: NOTE, calls: [] }), /至少需要 2 个函数/);
+});
+
+test('角色串行片段：前一步 result 接下一步 input，各步仍汇入 collect', () => {
+  const fragment = buildCharacterFunctionChainFragment({
+    note: NOTE,
+    profileId: 'character.su_wanwan',
+    calls: [
+      { functionId: 'guide_in_graveyard', input: { from: '入口', to: '第七排' } },
+      { functionId: 'read_epitaph' },
+      { functionId: 'guide_in_graveyard', input: { from: '第七排', to: '出口' } },
+    ],
+    idPrefix: 'chain',
+  });
+  assert.equal(fragment.entry, 'chain_note');
+  assert.equal(fragment.exit, 'chain_collect');
+  assert.equal(fragment.nodes.length, 6);
+  const chainLinks = fragment.connections.filter((item) => item.to.endsWith(':input'));
+  assert.deepEqual(chainLinks, [
+    { from: 'chain_call_1:result', to: 'chain_call_2:input' },
+    { from: 'chain_call_2:result', to: 'chain_call_3:input' },
+  ]);
+  const collectLinks = fragment.connections.filter((item) => item.to === 'chain_collect:values');
+  assert.equal(collectLinks.length, 3);
+  assert.deepEqual(collectLinks[0], { from: 'chain_call_1:result', to: 'chain_collect:values' });
+  assert.deepEqual(collectLinks[2], { from: 'chain_call_3:result', to: 'chain_collect:values' });
+  assert.throws(() => buildCharacterFunctionChainFragment({ note: NOTE, calls: [] }), /至少需要 2 个函数/);
 });

@@ -5,6 +5,7 @@ import {
   FUNCTION_BINDING_PROTOCOLS,
   FUNCTION_BINDING_SCHEMA,
   buildCharacterCompatibilityReport,
+  buildCharacterFunctionChainFragment,
   buildCharacterFunctionFragment,
   buildCharacterFunctionGroupFragment,
   compileCharacterNote,
@@ -504,6 +505,19 @@ export function CharacterPanel({
     onClose();
   };
 
+  const insertChainWorkflow = (): void => {
+    if (!onInsertFunctionWorkflow || parallelSelected.length < 2) return;
+    const fragment = buildCharacterFunctionChainFragment({
+      note,
+      profileId: profile.id,
+      calls: parallelSelected.map((item) => ({ functionId: item.id })),
+      name: `${profile.identity.name || profile.displayName} · 串行 ${parallelSelected.length} 步`,
+      idPrefix: `${profile.id.replace(/^character\./, 'char_')}_chain`,
+    });
+    onInsertFunctionWorkflow(fragment);
+    onClose();
+  };
+
   const bindingFunction = profile.functions.find((item) => item.id === bindingTarget);
 
   return (
@@ -647,14 +661,24 @@ export function CharacterPanel({
               <span>{profile.functions.length} 个声明 / {bindings.filter((item) => item.profileId === profile.id).length} 条绑定</span>
             </div>
             <div className="character-parallel-bar">
-              <span>并行片段：已选 {parallelSelected.length} 路</span>
-              <button
-                className="ghost"
-                disabled={parallelSelected.length < 2 || !onInsertFunctionWorkflow}
-                onClick={insertParallelWorkflow}
-              >
-                生成并行片段
-              </button>
+              <span>片段编排：已选 {parallelSelected.length} 路</span>
+              <div className="character-parallel-actions">
+                <button
+                  className="ghost"
+                  disabled={parallelSelected.length < 2 || !onInsertFunctionWorkflow}
+                  onClick={insertParallelWorkflow}
+                >
+                  并行
+                </button>
+                <button
+                  className="ghost"
+                  title="前一步 result 接到下一步 input，仅适合上下游参数兼容的函数"
+                  disabled={parallelSelected.length < 2 || !onInsertFunctionWorkflow}
+                  onClick={insertChainWorkflow}
+                >
+                  串行
+                </button>
+              </div>
             </div>
             {profile.functions.length === 0 && (
               <div className="character-function-empty">

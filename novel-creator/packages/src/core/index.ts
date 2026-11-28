@@ -195,6 +195,7 @@ export type {
   HttpFunctionBridgeOptions,
 } from './function-binding.ts';
 export {
+  buildCharacterFunctionChainFragment,
   buildCharacterFunctionFragment,
   buildCharacterFunctionGroupFragment,
 } from './character-workflow.ts';

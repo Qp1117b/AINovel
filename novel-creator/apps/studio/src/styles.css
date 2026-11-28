@@ -4897,6 +4897,7 @@ button.ghost {
   font-size: 9px;
   cursor: pointer;
 }
+.character-parallel-actions { display: inline-flex; gap: 6px; }
 .character-parallel-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
 .character-function-pick {
   display: inline-flex;
