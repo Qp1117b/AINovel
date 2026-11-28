@@ -19,9 +19,12 @@ const spec: NodeSpec = {
     { id: 'raw', name: '模型原文', type: 'string' },
   ],
   params: [
+    { id: 'modelRole', name: '模型角色', type: 'select', default: '', options: ['', 'draft', 'review', 'extract'] },
     { id: 'model', name: '模型', type: 'string', default: 'mock-1' },
     { id: 'maxEntities', name: '最多实体数', type: 'number', default: 8, min: 1, max: 64 },
   ],
+  implVersion: '1',
+  varDeps: ['chapter'],
 };
 
 function parseEntities(text: string): EntityRecord[] | null {
@@ -66,6 +69,7 @@ const implementation: NodeImplementation = {
     }
 
     const model = ctx.paramOrDefault<string>('model', 'mock-1');
+    const modelRole = (ctx.paramOrDefault<string>('modelRole', '') ?? '').trim();
     const maxEntities = ctx.paramOrDefault<number>('maxEntities', 8);
     const prompt = [
       '你是设定管理员。只从下面章节正文里抽取「稳定事实」：身份、关系、持有物、永久伤痕、能力。',
@@ -79,6 +83,7 @@ const implementation: NodeImplementation = {
     const result = await ctx.host.generateText({
       prompt,
       model,
+      ...(modelRole !== '' ? { modelRole } : {}),
       temperature: 0,
       maxTokens: 800,
       signal: ctx.signal,

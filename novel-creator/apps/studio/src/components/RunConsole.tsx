@@ -57,6 +57,8 @@ export function RunConsole({
             {billableCost === undefined ? `${summary.records.length} 节点` : `主链 ${summary.records.length} 节点`} ·{' '}
             {summary.durationMs}ms · {summary.usage.inputTokens} 入 /
             {summary.usage.outputTokens} 出 ·{' '}
+            {summary.cacheHits > 0 && <span style={{ color: 'var(--cost)' }}>缓存 {summary.cacheHits} · </span>}
+            {summary.checkpointHits > 0 && <span>断点 {summary.checkpointHits} · </span>}
             <span style={{ color: 'var(--cost)' }}>
               {cost === null ? `${header}待定价` : `${header} ¥${cost.toFixed(4)}`}
             </span>

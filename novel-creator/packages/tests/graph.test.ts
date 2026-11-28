@@ -61,3 +61,21 @@ test('类型不兼容的连线被拒绝', () => {
   const issues = validateWorkflow(broken, (node) => registry.specFor(node));
   assert.ok(codes(issues).includes('CONN_TYPE_MISMATCH') || codes(issues).includes('WF_CYCLE'));
 });
+
+test('同一输入端口接多个来源时拒绝静默丢数据', () => {
+  const broken: Workflow = structuredClone(simpleStory);
+  const extra: Workflow['nodes'][number] = {
+    id: 'topic2',
+    type: 'util.constant',
+    params: { value: '第二条主题' },
+  };
+  broken.nodes.push(extra);
+  broken.connections.push({ from: 'topic2:text', to: 'prompt:topic' });
+
+  const issues = validateWorkflow(broken, (node) => registry.specFor(node));
+  const hit = issues.find((i) => i.code === 'CONN_MULTIPLE_SOURCES');
+  assert.ok(hit, '应报告多来源');
+  assert.equal(hit.nodeId, 'prompt');
+  assert.equal(hit.portId, 'topic');
+  assert.ok(hit.message.includes('topic:result') && hit.message.includes('topic2:text'));
+});

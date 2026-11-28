@@ -214,7 +214,28 @@ export function validateWorkflow(
     }
   }
 
-  // 4. 环
+  // 4. 同一输入端口多来源：默认视为静默丢数据，必须显式声明 multiple
+  for (const [key, refs] of index.incoming) {
+    if (refs.length <= 1) continue;
+    const to = parseRef(key);
+    if (!to) continue;
+    const toNode = index.nodeById.get(to.nodeId);
+    if (!toNode) continue;
+    const toSpec = specForNode(toNode);
+    if (!toSpec) continue;
+    const port = toSpec.inputs.find((p) => p.id === to.portId);
+    if (!port) continue;
+    if (port.multiple === true) continue;
+    const sources = refs.map(refToString).join('、');
+    issues.push({
+      code: 'CONN_MULTIPLE_SOURCES',
+      message: `节点 ${to.nodeId} 的输入 "${to.portId}" 接了多个来源（${sources}）；请先汇合再接入，或把该端口声明为 multiple`,
+      nodeId: to.nodeId,
+      portId: to.portId,
+    });
+  }
+
+  // 5. 环
   try {
     topologicalOrder(workflow);
   } catch (e) {

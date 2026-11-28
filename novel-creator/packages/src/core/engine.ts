@@ -4,6 +4,8 @@
  * 不碰 DOM、不碰网络、不碰任何宿主 API。
  */
 
+import type { ContentCache } from './content-cache.ts';
+import { MemoryContentCache } from './content-cache.ts';
 import type { CheckpointStore, NodeCheckpoint } from './checkpoint.ts';
 import { MemoryCheckpointStore } from './checkpoint.ts';
 import { createNodeContext } from './context.ts';
@@ -17,7 +19,16 @@ import { UsageLedger } from './ledger.ts';
 import type { NodeRegistry } from './registry.ts';
 import { schedule } from './scheduler.ts';
 import type { HostPort } from './host-port.ts';
-import type { Issue, RunStatus, UsageDraft, UsageRecord, NodeExecutionRecord, Workflow } from './types.ts';
+import type {
+  Issue,
+  NodeInstance,
+  NodeSpec,
+  RunStatus,
+  UsageDraft,
+  UsageRecord,
+  NodeExecutionRecord,
+  Workflow,
+} from './types.ts';
 import { parseWorkflow } from './schema.ts';
 
 export interface RetryPolicy {
@@ -31,6 +42,8 @@ export interface EngineOptions {
   registry: NodeRegistry;
   host: HostPort;
   checkpoint?: CheckpointStore;
+  /** 跨运行内容缓存；不填则节点缓存声明不生效，断点恢复仍可用 */
+  cache?: ContentCache;
   prices?: PriceRule[];
   budget?: BudgetConfig;
   onEvent?: EventSink;
@@ -46,6 +59,10 @@ export interface RunOptions {
   retry?: Partial<RetryPolicy>;
   /** 运行级变量：长篇上下文等由服务层注入，节点用 ctx.var() 读取 */
   vars?: Record<string, unknown>;
+  /** project 作用域缓存的命名空间（通常传项目 ID），防止不同项目串味 */
+  cacheNamespace?: string;
+  /** 强制本次运行不读内容缓存，但仍写入新结果 */
+  bypassCache?: boolean;
 }
 
 export interface RunSummary {
@@ -60,6 +77,10 @@ export interface RunSummary {
   startedAt: number;
   finishedAt: number;
   durationMs: number;
+  /** 断点恢复的节点数 */
+  checkpointHits: number;
+  /** 内容缓存命中的节点数 */
+  cacheHits: number;
 }
 
 const DEFAULT_RETRY: RetryPolicy = { attempts: 3, baseDelayMs: 120, maxDelayMs: 2000 };
@@ -86,6 +107,7 @@ export class Engine {
   private readonly registry: NodeRegistry;
   private readonly host: HostPort;
   private readonly checkpoint: CheckpointStore;
+  private readonly cache: ContentCache;
   private readonly prices: PriceRule[];
   private readonly budget: BudgetConfig;
   private readonly onEvent: EventSink;
@@ -96,6 +118,7 @@ export class Engine {
     this.registry = options.registry;
     this.host = options.host;
     this.checkpoint = options.checkpoint ?? new MemoryCheckpointStore();
+    this.cache = options.cache ?? new MemoryContentCache({ maxEntries: 0 });
     this.prices = options.prices ?? [];
     this.budget = options.budget ?? { limit: null, warnRatio: 0.8 };
     this.onEvent = options.onEvent ?? (() => {});
@@ -140,6 +163,7 @@ export class Engine {
     }
 
     const startedAt = this.now();
+    const reuse = { checkpoint: 0, cache: 0 };
     this.onEvent({ type: 'run.start', runId, nodeCount: workflow.nodes.length });
 
     let status: RunStatus = 'completed';
@@ -166,6 +190,9 @@ export class Engine {
             runSignal: controller.signal,
             emit: this.onEvent,
             vars,
+            cacheNamespace: options.cacheNamespace,
+            bypassCache: options.bypassCache === true,
+            reuse,
           });
         },
       });
@@ -194,6 +221,8 @@ export class Engine {
       startedAt,
       finishedAt,
       durationMs,
+      checkpointHits: reuse.checkpoint,
+      cacheHits: reuse.cache,
     };
   }
 
@@ -211,6 +240,9 @@ export class Engine {
     runSignal: AbortSignal;
     emit: EventSink;
     vars: Record<string, unknown>;
+    cacheNamespace: string | undefined;
+    bypassCache: boolean;
+    reuse: { checkpoint: number; cache: number };
   }): Promise<void> {
     const { nodeId, index, outputs, records, ledger, runSignal, emit, retry, nodeTimeoutMs } = args;
     const node = index.nodeById.get(nodeId);
@@ -220,6 +252,10 @@ export class Engine {
     const spec = this.registry.specFor(node);
     if (!impl || !spec) throw new EngineError('validation', `未注册的节点类型：${node.type}`, nodeId);
 
+    const varsForHash = spec.varDeps
+      ? Object.fromEntries(spec.varDeps.map((key) => [key, args.vars[key]]))
+      : args.vars;
+
     const inputHash = this.fingerprint(
       node.id,
       node.type,
@@ -227,8 +263,18 @@ export class Engine {
       spec.inputs.map((p) => p.id),
       index,
       outputs,
-      args.vars,
+      varsForHash,
+      spec.implVersion,
     );
+    const cacheKey = this.contentCacheKey({
+      node,
+      spec,
+      index,
+      outputs,
+      vars: varsForHash,
+      runId: args.runId,
+      namespace: args.cacheNamespace,
+    });
     const startedAt = this.now();
 
     if (args.resume) {
@@ -239,6 +285,7 @@ export class Engine {
           nodeId: node.id,
           nodeType: node.type,
           status: 'reused',
+          reuse: 'checkpoint',
           attempts: 0,
           startedAt,
           endedAt: this.now(),
@@ -246,7 +293,35 @@ export class Engine {
           usage: null,
           error: null,
         });
-        emit({ type: 'node.reuse', nodeId: node.id });
+        args.reuse.checkpoint += 1;
+        emit({ type: 'node.reuse', nodeId: node.id, source: 'checkpoint' });
+        return;
+      }
+    }
+
+    if (!args.bypassCache && cacheKey) {
+      const hit = await this.cache.get(cacheKey);
+      if (hit) {
+        // 缓存存端口相对值，命中后按当前节点 id 重新挂载，跨节点复用不会串 key。
+        for (const [portId, value] of Object.entries(hit.outputs)) {
+          outputs.set(`${node.id}:${portId}`, value);
+        }
+        const endedAt = this.now();
+        records.push({
+          nodeId: node.id,
+          nodeType: node.type,
+          status: 'reused',
+          reuse: 'cache',
+          attempts: 0,
+          startedAt,
+          endedAt,
+          inputHash,
+          cacheKey,
+          usage: null,
+          error: null,
+        });
+        args.reuse.cache += 1;
+        emit({ type: 'node.reuse', nodeId: node.id, source: 'cache', cacheKey });
         return;
       }
     }
@@ -301,6 +376,27 @@ export class Engine {
         };
         await this.checkpoint.set(args.runId, checkpoint);
 
+        if (cacheKey) {
+          const ttl = spec.cache?.ttlMs;
+          const portOutputs = Object.fromEntries(
+            [...handle.localOutputs].map(([key, value]) => [key.slice(key.indexOf(':') + 1), value]),
+          );
+          await this.cache.set({
+            key: cacheKey,
+            nodeType: node.type,
+            outputs: portOutputs,
+            usage: usage ?? null,
+            createdAt: endedAt,
+            expiresAt: typeof ttl === 'number' && ttl > 0 ? endedAt + ttl : null,
+            meta: {
+              implVersion: spec.implVersion ?? null,
+              cacheVersion: spec.cache?.version ?? null,
+              runId: args.runId,
+              scope: spec.cache?.scope ?? 'none',
+            },
+          });
+        }
+
         records.push({
           nodeId: node.id,
           nodeType: node.type,
@@ -309,6 +405,7 @@ export class Engine {
           startedAt,
           endedAt,
           inputHash,
+          ...(cacheKey ? { cacheKey } : {}),
           usage: usageRecord,
           error: null,
         });
@@ -379,8 +476,67 @@ export class Engine {
     index: GraphIndex,
     outputs: Map<string, unknown>,
     vars: Record<string, unknown>,
+    implVersion?: string,
   ): string {
-    const inbound = portIds.map((portId) => {
+    return hashOf({
+      type: nodeType,
+      params,
+      inbound: this.inboundFingerprint(nodeId, portIds, index, outputs),
+      vars,
+      implVersion: implVersion ?? null,
+    });
+  }
+
+  /**
+   * 内容缓存 key 与断点指纹分开：
+   * - 断点看“整颗节点 + 全部参数”，代码/参数一变就重跑；
+   * - 缓存允许 keyFields 只盯真正影响产出的参数，并显式带 scope/version/namespace。
+   */
+  private contentCacheKey(args: {
+    node: NodeInstance;
+    spec: NodeSpec;
+    index: GraphIndex;
+    outputs: Map<string, unknown>;
+    vars: Record<string, unknown>;
+    runId: string;
+    namespace: string | undefined;
+  }): string {
+    const policy = args.spec.cache;
+    if (!policy || policy.scope === 'none') return '';
+
+    const params = policy.keyFields
+      ? Object.fromEntries(policy.keyFields.map((key) => [key, args.node.params[key]]))
+      : args.node.params;
+
+    return hashOf({
+      type: args.node.type,
+      implVersion: args.spec.implVersion ?? null,
+      cacheVersion: policy.version ?? null,
+      scope: policy.scope,
+      namespace:
+        policy.scope === 'project'
+          ? (args.namespace ?? 'project:default')
+          : policy.scope === 'run'
+            ? args.runId
+            : 'global',
+      params,
+      inbound: this.inboundFingerprint(
+        args.node.id,
+        args.spec.inputs.map((p) => p.id),
+        args.index,
+        args.outputs,
+      ),
+      vars: args.vars,
+    });
+  }
+
+  private inboundFingerprint(
+    nodeId: string,
+    portIds: string[],
+    index: GraphIndex,
+    outputs: Map<string, unknown>,
+  ): Array<{ port: string; from: Array<{ ref: string; hash: string }> }> {
+    return portIds.map((portId) => {
       const refs = index.incoming.get(`${nodeId}:${portId}`) ?? [];
       return {
         port: portId,
@@ -390,8 +546,6 @@ export class Engine {
         }),
       };
     });
-
-    return hashOf({ type: nodeType, params, inbound, vars });
   }
 }
 

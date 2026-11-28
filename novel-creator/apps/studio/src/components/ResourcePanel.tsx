@@ -393,6 +393,28 @@ export function ResourcePanel({
                       ))}
                     </datalist>
                   </label>
+                  <div className="rp-grid">
+                    {[
+                      ['draft', '草稿角色'],
+                      ['review', '审校角色'],
+                      ['extract', '抽取角色'],
+                    ].map(([role, label]) => (
+                      <label className="rp-field" key={role}>
+                        <span>{label}</span>
+                        <input
+                          className="rp-input"
+                          value={draft.modelRoles[role] ?? ''}
+                          placeholder="留空用默认模型"
+                          spellCheck={false}
+                          onChange={(e) =>
+                            onChange({
+                              modelRoles: { ...draft.modelRoles, [role]: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
                   <div className="rp-row">
                     <button className="ghost" onClick={onProbe} disabled={probe.status === 'testing' || !draft.baseUrl}>
                       {probe.status === 'testing' ? '检测中…' : '检测连接 / 拉模型'}

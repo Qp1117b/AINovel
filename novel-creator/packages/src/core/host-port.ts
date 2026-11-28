@@ -18,6 +18,8 @@ export interface HostCapabilities {
 export interface GenerateTextRequest {
   prompt: string;
   model: string;
+  /** 逻辑模型角色（draft/review/vision…）；由宿主映射到具体部署，优先于 model */
+  modelRole?: string;
   system?: string;
   temperature?: number;
   maxTokens?: number;

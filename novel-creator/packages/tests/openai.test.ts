@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { OpenAICompatHost } from '../src/host/openai.ts';
+import { Engine } from '../src/core/engine.ts';
+import type { Workflow } from '../src/core/types.ts';
+import { MockHost } from '../src/host/mock.ts';
+import { createDefaultRegistry } from '../src/nodes/index.ts';
 
 test('OpenAI 兼容宿主：鉴权、系统消息、usage 与模型名', async () => {
   let seenUrl = '';
@@ -41,6 +45,62 @@ test('OpenAI 兼容宿主：鉴权、系统消息、usage 与模型名', async (
   assert.equal(result.usage.outputTokens, 30);
   assert.equal(result.usage.model, 'gpt-test-2026');
   assert.equal(result.usage.provider, 'example');
+});
+
+test('OpenAI 兼容宿主：请求模型覆盖默认模型，角色映射优先', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const host = new OpenAICompatHost({
+    baseUrl: 'https://api.example.com/v1',
+    model: 'default-model',
+    modelRoles: { draft: 'role-draft', review: 'role-review' },
+    fetchImpl: async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  await host.generateText({ prompt: 'a', model: 'explicit-model' });
+  await host.generateText({ prompt: 'b', model: 'mock-1', modelRole: 'review' });
+  await host.generateText({ prompt: 'c', model: 'mock-1' });
+
+  assert.equal(bodies[0]?.model, 'explicit-model');
+  assert.equal(bodies[1]?.model, 'role-review');
+  assert.equal(bodies[2]?.model, 'default-model');
+});
+
+test('节点级模型：同一张图里的两个 LLM 节点各自带模型名到宿主', async () => {
+  const seen: string[] = [];
+  const host = new MockHost({
+    respond: (request) => {
+      seen.push(request.model);
+      return `模型 ${request.model} 的正文`;
+    },
+  });
+  const engine = new Engine({ registry: createDefaultRegistry(), host });
+  const workflow: Workflow = {
+    id: 'model-split',
+    name: '模型分流',
+    version: '2.0',
+    nodes: [
+      { id: 'a0', type: 'util.constant', params: { value: 'A' } },
+      { id: 'a1', type: 'util.constant', params: { value: 'B' } },
+      { id: 'draft', type: 'llm.generate', params: { model: 'fast-model', maxTokens: 20 } },
+      { id: 'review', type: 'llm.generate', params: { model: 'deep-model', maxTokens: 20 } },
+    ],
+    connections: [
+      { from: 'a0:text', to: 'draft:prompt' },
+      { from: 'a1:text', to: 'review:prompt' },
+    ],
+  };
+
+  const summary = await engine.run(workflow, { runId: 'model-split' });
+  assert.equal(summary.status, 'completed');
+  assert.deepEqual(seen.sort(), ['deep-model', 'fast-model']);
+  assert.equal(String(summary.outputs.draft?.['text']), '模型 fast-model 的正文');
+  assert.equal(String(summary.outputs.review?.['text']), '模型 deep-model 的正文');
 });
 
 test('OpenAI 兼容宿主：Pollinations 的 /openai 路由、数组 content、无 usage 时估算', async () => {

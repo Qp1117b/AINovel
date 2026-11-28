@@ -22,11 +22,19 @@ const spec: NodeSpec = {
     { id: 'usage', name: '用量', type: 'object' },
   ],
   params: [
+    {
+      id: 'modelRole',
+      name: '模型角色',
+      type: 'select',
+      default: '',
+      options: ['', 'draft', 'review', 'extract'],
+    },
     { id: 'model', name: '模型', type: 'string', default: 'mock-1' },
     { id: 'temperature', name: '温度', type: 'number', default: 0.7, min: 0, max: 2 },
     { id: 'maxTokens', name: '最大 Token', type: 'number', default: 2000, min: 1, max: 32000 },
     { id: 'system', name: '系统提示', type: 'string', default: '' },
   ],
+  implVersion: '2',
 };
 
 const implementation: NodeImplementation = {
@@ -40,6 +48,7 @@ const implementation: NodeImplementation = {
     const system =
       ctx.inputOptional<string>('system') ?? ctx.paramOrDefault<string>('system', '') ?? '';
     const model = ctx.paramOrDefault<string>('model', 'mock-1');
+    const modelRole = (ctx.paramOrDefault<string>('modelRole', '') ?? '').trim();
     const temperature = ctx.paramOrDefault<number>('temperature', 0.7);
     const maxTokens = ctx.paramOrDefault<number>('maxTokens', 2000);
 
@@ -51,6 +60,7 @@ const implementation: NodeImplementation = {
       signal: ctx.signal,
       onToken: (delta) => ctx.stream(delta),
     };
+    if (modelRole !== '') request.modelRole = modelRole;
     if (system !== undefined && system !== '') request.system = system;
 
     const result = await ctx.host.generateText(request);

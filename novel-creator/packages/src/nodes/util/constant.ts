@@ -14,6 +14,8 @@ const spec: NodeSpec = {
   inputs: [],
   outputs: [{ id: 'text', name: '值', type: 'string', required: true }],
   params: [{ id: 'value', name: '内容', type: 'text', default: '' }],
+  implVersion: '1',
+  cache: { scope: 'global', version: '1' },
 };
 
 const implementation: NodeImplementation = {

@@ -13,7 +13,7 @@ export const checkConsistencyWorkflow: Workflow = {
     {
       id: 'check',
       type: 'llm.check_consistency',
-      params: { model: 'mock-1', maxIssues: 10 },
+      params: { modelRole: 'review', model: 'mock-1', maxIssues: 10 },
       position: { x: 0, y: 0 },
     },
   ],

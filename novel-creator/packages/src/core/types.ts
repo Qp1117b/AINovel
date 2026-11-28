@@ -23,6 +23,20 @@ export interface Port {
   name: string;
   type: PortType;
   required?: boolean;
+  /** 允许一个输入端口接多个来源；多个来源必须由 join/merge 节点显式消费 */
+  multiple?: boolean;
+}
+
+export type CacheScope = 'none' | 'run' | 'project' | 'global';
+
+export interface NodeCachePolicy {
+  scope: CacheScope;
+  /** 节点实现/提示词版本；版本变化会让旧缓存失效 */
+  version?: string;
+  /** 缓存有效期；不填则由 cache 实现决定 */
+  ttlMs?: number;
+  /** 只把这些参数纳入缓存 key；不填表示全部参数 */
+  keyFields?: string[];
 }
 
 export interface ParamSpec {
@@ -43,6 +57,12 @@ export interface NodeSpec {
   inputs: Port[];
   outputs: Port[];
   params: ParamSpec[];
+  /** 节点实现版本；进入断点/缓存指纹，避免代码改了还复用旧结果 */
+  implVersion?: string;
+  /** 节点真正读取的运行变量；不填表示对所有 vars 敏感（兼容旧节点） */
+  varDeps?: string[];
+  /** 内容缓存策略；不填表示不复用 */
+  cache?: NodeCachePolicy;
   /** 节点依赖的角色槽位（用于可接入性提示，不参与端口类型校验） */
   requiresSlots?: string[];
   /** 节点产出的角色槽位；下游适配器按槽位对接，而不是猜字段名 */
@@ -108,10 +128,13 @@ export interface NodeExecutionRecord {
   nodeId: string;
   nodeType: string;
   status: 'completed' | 'reused' | 'failed' | 'skipped';
+  /** 复用来历：断点恢复 / 内容缓存 */
+  reuse?: 'checkpoint' | 'cache';
   attempts: number;
   startedAt: number;
   endedAt: number;
   inputHash: string;
+  cacheKey?: string;
   usage: UsageRecord | null;
   error: { kind: string; message: string } | null;
 }

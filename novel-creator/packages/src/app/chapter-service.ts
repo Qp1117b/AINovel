@@ -22,6 +22,8 @@ export interface RunChapterOptions {
   resume?: boolean;
   signal?: AbortSignal;
   maxConcurrency?: number;
+  /** 忽略内容缓存，强制重新生成 */
+  bypassCache?: boolean;
 }
 
 export interface RunChapterResult {
@@ -72,6 +74,8 @@ export class ChapterService {
       ...(options.resume !== undefined ? { resume: options.resume } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.maxConcurrency !== undefined ? { maxConcurrency: options.maxConcurrency } : {}),
+      cacheNamespace: options.projectId,
+      ...(options.bypassCache === true ? { bypassCache: true } : {}),
     });
 
     const chapterNode = summary.records.find((r) => r.nodeType === 'io.chapter' && r.status !== 'failed');

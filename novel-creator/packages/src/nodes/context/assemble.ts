@@ -22,6 +22,9 @@ const spec: NodeSpec = {
   params: [
     { id: 'budgetTokens', name: '上下文预算', type: 'number', default: 8000, min: 200, max: 60000 },
   ],
+  implVersion: '1',
+  varDeps: ['instruction', 'pinned', 'memory', 'recent', 'retrieved'],
+  cache: { scope: 'project', version: '1' },
 };
 
 const implementation: NodeImplementation = {

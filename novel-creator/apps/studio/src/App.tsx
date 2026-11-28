@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Engine,
+  MemoryContentCache,
   ensureStory,
   isPublishedChapter,
   isReviewableChapter,
@@ -82,6 +83,9 @@ function loadSavedWorkflow(fallback: Workflow): Workflow {
 }
 
 type Mode = 'single' | 'long';
+
+/** 页面会话级内容缓存：重跑时命中确定性节点，刷新页面即失效。 */
+const STUDIO_CACHE = new MemoryContentCache({ maxEntries: 200, defaultTtlMs: 6 * 60 * 60 * 1000 });
 
 function clock(): string {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -209,7 +213,13 @@ export function App() {
         break;
       case 'node.reuse':
         setStatuses((prev) => ({ ...prev, [event.nodeId]: 'reused' }));
-        pushLog({ text: `↺ ${event.nodeId} 命中断点，跳过调用`, tone: 'warn' });
+        pushLog({
+          text:
+            event.source === 'cache'
+              ? `↺ ${event.nodeId} 命中内容缓存，跳过调用`
+              : `↺ ${event.nodeId} 命中断点，跳过调用`,
+          tone: 'warn',
+        });
         break;
       case 'node.retry':
         pushLog({ text: `↻ ${event.nodeId} 第 ${event.attempt} 次重试（${event.reason}）`, tone: 'warn' });
@@ -268,6 +278,7 @@ export function App() {
         id: resource.presetId,
         baseUrl: resource.baseUrl,
         model: resource.model || 'openai',
+        modelRoles: resource.modelRoles,
         provider: resource.provider || 'openai-compatible',
         temperature: resource.temperature,
         maxTokens: resource.maxTokens,
@@ -290,6 +301,7 @@ export function App() {
       host,
       prices: toPriceRules(resource),
       budget: { limit: resource.budgetCny > 0 ? resource.budgetCny : null, warnRatio: 0.8 },
+      cache: STUDIO_CACHE,
       onEvent: handleEvent,
     });
 

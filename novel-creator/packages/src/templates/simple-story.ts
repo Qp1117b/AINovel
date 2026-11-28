@@ -25,7 +25,7 @@ export const simpleStory: Workflow = {
     {
       id: 'draft',
       type: 'llm.generate',
-      params: { model: 'mock-1', temperature: 0.8, maxTokens: 400 },
+      params: { modelRole: 'draft', model: 'mock-1', temperature: 0.8, maxTokens: 400 },
       position: { x: 560, y: 0 },
     },
     {

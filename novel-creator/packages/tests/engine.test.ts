@@ -172,3 +172,56 @@ test('同一毫秒连跑两次也生成不同 runId（辅助运行不覆盖运�
   assert.match(first.runId, /^run-rs-/);
   assert.match(second.runId, /^run-rs-/);
 });
+
+test('指纹：只对 varDeps 声明过的变量敏感，噪声变量变化仍可续跑', async () => {
+  let calls = 0;
+  const node: NodeImplementation = {
+    spec: {
+      type: 'test.var_echo',
+      category: 'utility',
+      name: '变量节点',
+      description: '读取 used 变量',
+      inputs: [],
+      outputs: [{ id: 'text', name: '值', type: 'string', required: true }],
+      params: [],
+      varDeps: ['used'],
+      implVersion: '1',
+    },
+    async compute(_node, ctx) {
+      calls += 1;
+      ctx.output('text', `${ctx.var<string>('used') ?? ''}-${calls}`);
+    },
+  };
+  const store = new MemoryCheckpointStore();
+  const engine = new Engine({
+    registry: createRegistry([node]),
+    host: new MockHost(),
+    checkpoint: store,
+  });
+  const workflow = {
+    id: 'var-fingerprint',
+    name: '变量指纹',
+    version: '2.0' as const,
+    nodes: [{ id: 'v', type: 'test.var_echo', params: {} }],
+    connections: [],
+  };
+
+  const first = await engine.run(workflow, { runId: 'vf', vars: { used: 'A', noise: 'x' } });
+  const noiseChanged = await engine.run(workflow, {
+    runId: 'vf',
+    resume: true,
+    vars: { used: 'A', noise: 'y' },
+  });
+  const usedChanged = await engine.run(workflow, {
+    runId: 'vf',
+    resume: true,
+    vars: { used: 'B', noise: 'y' },
+  });
+
+  assert.equal(first.status, 'completed');
+  assert.equal(noiseChanged.records[0]?.reuse, 'checkpoint', '噪声变量不应让节点失效');
+  assert.equal(noiseChanged.checkpointHits, 1);
+  assert.equal(usedChanged.records[0]?.status, 'completed');
+  assert.equal(calls, 2);
+  assert.equal(String(usedChanged.outputs.v?.['text']), 'B-2');
+});

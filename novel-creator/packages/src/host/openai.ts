@@ -21,6 +21,8 @@ export interface OpenAICompatOptions {
   baseUrl: string;
   /** 默认模型；单次请求可通过 GenerateTextRequest.model 覆盖 */
   model: string;
+  /** 逻辑角色 → 具体模型；让节点写 draft/review，换供应商只改这里 */
+  modelRoles?: Record<string, string>;
   apiKey?: string;
   /** 记账/成本用的供应商标识，默认 openai-compatible */
   provider?: string;
@@ -134,8 +136,10 @@ export class OpenAICompatHost implements HostPort {
   }
 
   async generateText(req: GenerateTextRequest): Promise<GenerateTextResult> {
-    // 资源面板里选的模型优先于工作流里可能残留的 mock 模型名。
-    const model = this.options.model;
+    const roleModel = req.modelRole ? this.options.modelRoles?.[req.modelRole] : undefined;
+    const requested = req.model?.trim();
+    // mock-1 是早期模板的占位符，不能盖掉资源面板选的真实模型。
+    const model = roleModel ?? (requested && requested !== 'mock-1' ? requested : this.options.model);
     const provider = this.options.provider ?? 'openai-compatible';
     const messages: ChatMessage[] = [];
     if (req.system) messages.push({ role: 'system', content: req.system });

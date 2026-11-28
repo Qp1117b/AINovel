@@ -53,6 +53,8 @@ export interface NextChapterOptions {
   signal?: AbortSignal;
   /** 只生成草稿，不写章节、不合并实体；审过后调用 approvePending() */
   preview?: boolean;
+  /** 忽略内容缓存，强制重新生成 */
+  bypassCache?: boolean;
 }
 
 export interface NextChapterResult {
@@ -180,6 +182,8 @@ export class LongFormService {
         recent,
         retrieved,
       },
+      cacheNamespace: this.options.projectId,
+      ...(options.bypassCache === true ? { bypassCache: true } : {}),
     });
 
     const preview = options.preview === true;

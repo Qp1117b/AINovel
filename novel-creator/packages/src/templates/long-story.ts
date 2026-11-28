@@ -21,6 +21,7 @@ export const longStory: Workflow = {
       id: 'draft',
       type: 'llm.generate',
       params: {
+        modelRole: 'draft',
         model: 'mock-1',
         temperature: 0.8,
         maxTokens: 900,

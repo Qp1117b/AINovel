@@ -13,7 +13,7 @@ export const extractEntitiesWorkflow: Workflow = {
     {
       id: 'extract',
       type: 'llm.extract_entities',
-      params: { model: 'mock-1', maxEntities: 8 },
+      params: { modelRole: 'extract', model: 'mock-1', maxEntities: 8 },
       position: { x: 0, y: 0 },
     },
   ],

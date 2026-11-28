@@ -54,6 +54,8 @@ export interface ResourceConfig {
   chatPath: string;
   modelsPath: string;
   model: string;
+  /** 逻辑角色 → 具体模型；节点写 draft/review/extract，换模型不用改图 */
+  modelRoles: Record<string, string>;
   provider: string;
   apiKey: string;
   temperature: number;
@@ -116,6 +118,7 @@ const defaultMedia: Pick<ResourceConfig, 'image' | 'audio' | 'video'> = {
 
 const base: Omit<ResourceConfig, 'presetId' | 'name' | 'kind' | 'baseUrl' | 'chatPath' | 'modelsPath' | 'model' | 'provider'> = {
   apiKey: '',
+  modelRoles: {},
   temperature: 0.8,
   maxTokens: 700,
   inputPerMTok: 0,
@@ -349,6 +352,14 @@ export function loadResource(): ResourceConfig {
       maxTokens: Math.round(clampNumber(rec.maxTokens, 16, 32768, 700)),
       inputPerMTok: clampNumber(rec.inputPerMTok, 0, 10000, 0),
       outputPerMTok: clampNumber(rec.outputPerMTok, 0, 10000, 0),
+      modelRoles:
+        typeof rec.modelRoles === 'object' && rec.modelRoles !== null && !Array.isArray(rec.modelRoles)
+          ? Object.fromEntries(
+              Object.entries(rec.modelRoles).filter(
+                (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== '',
+              ),
+            )
+          : {},
       budgetCny: clampNumber(rec.budgetCny, 0, 10000, 5),
       extractEntities: rec.extractEntities !== false,
       checkConsistency: rec.checkConsistency !== false,

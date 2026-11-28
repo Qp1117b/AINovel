@@ -10,6 +10,8 @@ export { NodeRegistry, createRegistry } from './registry.ts';
 export type { NodeImplementation } from './registry.ts';
 export { MemoryCheckpointStore } from './checkpoint.ts';
 export type { CheckpointStore, NodeCheckpoint } from './checkpoint.ts';
+export { MemoryContentCache } from './content-cache.ts';
+export type { ContentCache, ContentCacheEntry, ContentCacheStats, MemoryContentCacheOptions } from './content-cache.ts';
 export { UsageLedger } from './ledger.ts';
 export type { BudgetConfig, LedgerSnapshot, PriceRule } from './ledger.ts';
 export { buildIndex, parseRef, refToString, topologicalOrder, validateWorkflow } from './graph.ts';
@@ -161,8 +163,10 @@ export type {
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export type {
+  CacheScope,
   Connection,
   Issue,
+  NodeCachePolicy,
   NodeCategory,
   NodeExecutionRecord,
   NodeInstance,

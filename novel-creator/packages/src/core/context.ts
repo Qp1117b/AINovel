@@ -18,6 +18,8 @@ export interface NodeContext {
   readonly nodeType: string;
   /** 按连线取上游输出；没有连线时回落到参数默认值；都没有且必填 → MissingInputError */
   input<T>(portId: string): T;
+  /** multiple 端口专用：按连线顺序取全部来源 */
+  inputs<T>(portId: string): T[];
   inputOptional<T>(portId: string): T | undefined;
   /** 写输出时会校验端口是否在 NodeSpec.outputs 中，端口拼错立刻失败 */
   output(portId: string, value: unknown): void;
@@ -87,6 +89,24 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
     return undefined;
   };
 
+  const resolveMany = (portId: string): unknown[] => {
+    const key = `${node.id}:${portId}`;
+    const sources = index.incoming.get(key) ?? [];
+    if (sources.length === 0) {
+      const value = resolve(portId);
+      return value === undefined ? [] : [value];
+    }
+    return sources.map((source) => {
+      const sourceKey = refToString(source);
+      if (upstreamOutputs.has(sourceKey)) return upstreamOutputs.get(sourceKey);
+      throw new EngineError(
+        'missing_input',
+        `节点 ${node.id} 的输入 "${portId}" 依赖上游 ${sourceKey}，但该输出尚未产生`,
+        node.id,
+      );
+    });
+  };
+
   const ctx: NodeContext = {
     runId,
     nodeId: node.id,
@@ -96,9 +116,22 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
     log: (level, message, data) => logger(level, `[${node.id}] ${message}`, data),
 
     input<T>(portId: string): T {
+      const port = spec.inputs.find((p) => p.id === portId);
+      const sources = index.incoming.get(`${node.id}:${portId}`) ?? [];
+      if (port?.multiple === true && sources.length > 1) {
+        throw new EngineError(
+          'validation',
+          `节点 ${node.id} 的输入 "${portId}" 是多来源端口，请用 ctx.inputs() 读取全部来源，避免静默丢数据`,
+          node.id,
+        );
+      }
       const value = resolve(portId);
       if (value === undefined) throw new MissingInputError(node.id, portId);
       return value as T;
+    },
+
+    inputs<T>(portId: string): T[] {
+      return resolveMany(portId) as T[];
     },
 
     inputOptional<T>(portId: string): T | undefined {

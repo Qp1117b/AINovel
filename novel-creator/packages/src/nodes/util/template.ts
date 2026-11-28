@@ -30,6 +30,8 @@ const spec: NodeSpec = {
       default: '请围绕「{{topic}}」写一段小说正文。',
     },
   ],
+  implVersion: '1',
+  cache: { scope: 'global', version: '1' },
   deriveInputs(node: { params: Record<string, unknown> }): Port[] {
     const template = typeof node.params['template'] === 'string' ? node.params['template'] : '';
     return placeholderNames(template).map((name) => ({ id: name, name, type: 'string', required: false }));
