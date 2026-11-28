@@ -43,6 +43,10 @@ export interface NodeSpec {
   inputs: Port[];
   outputs: Port[];
   params: ParamSpec[];
+  /** 节点依赖的角色槽位（用于可接入性提示，不参与端口类型校验） */
+  requiresSlots?: string[];
+  /** 节点产出的角色槽位；下游适配器按槽位对接，而不是猜字段名 */
+  providesSlots?: string[];
   /**
    * 由节点参数派生输入端口（例如模板按 {{占位符}} 生成端口）。
    * 端口仍然只从 spec 来，只是这份 spec 与节点实例相关。

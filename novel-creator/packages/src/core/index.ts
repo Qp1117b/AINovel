@@ -74,6 +74,58 @@ export type { ExportFile, FormatExportBundle, FormatExportOptions } from './form
 export { buildZip } from './zip.ts';
 export type { ZipEntry } from './zip.ts';
 export {
+  CHARACTER_SLOTS,
+  characterSlug,
+  defaultCharacterProfile,
+  importCharacterCard,
+  normalizeCharacterProfile,
+  readCharacterSlot,
+  slotIsEmpty,
+} from './character-profile.ts';
+export type {
+  CharacterAsset,
+  CharacterCapability,
+  CharacterIdentity,
+  CharacterImportResult,
+  CharacterKind,
+  CharacterKnowledge,
+  CharacterNarrative,
+  CharacterPersona,
+  CharacterPolicy,
+  CharacterProduction,
+  CharacterProfile,
+  CharacterProfileDraft,
+  CharacterProvenance,
+  CharacterRelation,
+  CharacterSlot,
+  CharacterSpeech,
+  CharacterStatus,
+  CharacterVoice,
+} from './character-profile.ts';
+export { compileCharacterNote, parseCharacterNote } from './character-note.ts';
+export type {
+  CharacterNote,
+  CharacterNoteCompileOptions,
+  CharacterNoteCompileReport,
+  CharacterNoteCompileResult,
+  CharacterNoteSection,
+} from './character-note.ts';
+export {
+  CHARACTER_TARGET_CONTRACTS,
+  buildCharacterCompatibilityReport,
+  checkCharacterTarget,
+  compileCharacterTarget,
+} from './character-contracts.ts';
+export type {
+  CharacterCompatibilityReport,
+  CharacterContractOptions,
+  CharacterSlotRequirement,
+  CharacterTargetCompatibility,
+  CharacterTargetContract,
+  CharacterTargetId,
+  CompiledCharacterTarget,
+} from './character-contracts.ts';
+export {
   CHAPTER_FORMATS,
   chapterFormatSpec,
   defaultStory,

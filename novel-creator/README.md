@@ -12,6 +12,7 @@
 > - 六形态预览 —— 章节面板「预览六形态」直接切换：主线阅读、场景插图、可玩互动（存读档）、Galgame 舞台、视频分镜预演、Godot 游戏数据桥；截图 `docs/studio-preview-text.png`、`docs/studio-preview-illustrated.png`、`docs/studio-preview-interactive.png`、`docs/studio-preview-galgame.png`、`docs/studio-preview-video.png`、`docs/studio-preview-game.png`
 > - 形态规格与质量审校 —— 每章每个形态独立保存画质、精细度、渲染尺寸与专属参数（字号/版心、插图比例/图注、变量/回退、打字速度/音量、帧率/字幕、Godot settings）；按形态检查插图、背景、立绘、语音、字幕、分支与结局，输出 0–100 与可发布/待补齐/未成型；截图 `docs/studio-format-settings.png`
 > - 六形态成品导出 —— 预览右上角“导出 ZIP”：文本 TXT/Markdown/HTML、有图单文件 HTML、互动离线 HTML、WebGAL 剧本、视频 SRT/分镜 CSV/渲染清单、Godot 4 工程骨架；每个 ZIP 附 `export.json` 记录规格；截图 `docs/studio-format-export.png`
+> - 角色卡契约 —— 设计纪要（自由 Markdown）→ `CharacterProfile`（固定槽位 + `extensions`）→ SillyTavern V2/V3、AgentManifest、生图/配音/Godot 投影；工作流节点 `util.character_compile` 输出 profile、兼容性报告与各目标契约；顶栏“角色卡”打开设计/可接入性面板；截图 `docs/studio-character-contracts.png`、说明 `docs/角色卡设计纪要与工作流对接.md`
 > - 本地一体化启动：`cd apps/studio && npm start`（构建 + 静态服务 + `/api/llm`、`/api/media` 反代，默认 http://localhost:4173）
 >
 > 下文为 v1 时代的说明，保留作历史参考。

@@ -39,6 +39,7 @@ import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
 import { ChapterFormsPanel } from './components/ChapterFormsPanel';
 import { ChapterPreview } from './components/ChapterPreview';
+import { CharacterPanel } from './components/CharacterPanel';
 import { FormatSettingsDialog } from './components/FormatSettingsDialog';
 import { BranchEditor } from './components/BranchEditor';
 import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
@@ -129,6 +130,7 @@ export function App() {
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
   const [resourceOpen, setResourceOpen] = useState(false);
+  const [characterOpen, setCharacterOpen] = useState(false);
   const [probe, setProbe] = useState<ProbeState>(IDLE_PROBE);
 
   const registry = useMemo(() => createDefaultRegistry(), []);
@@ -813,6 +815,13 @@ export function App() {
           <span className="resource-dot" />
           {resource.name}
         </button>
+        <button
+          className="character-chip"
+          onClick={() => setCharacterOpen(true)}
+          title="角色卡设计纪要与工作流对接"
+        >
+          角色卡
+        </button>
         <div className="meta">
           {mode === 'single'
             ? `可编辑工作流 · ${workflow.nodes.length} 节点 / ${workflow.connections.length} 连线`
@@ -1111,6 +1120,8 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+
+      {characterOpen && <CharacterPanel onClose={() => setCharacterOpen(false)} />}
 
       <ResourcePanel
         open={resourceOpen}
