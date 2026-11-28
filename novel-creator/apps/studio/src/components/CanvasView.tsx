@@ -22,6 +22,7 @@ export type NodeStatus = 'idle' | 'running' | 'done' | 'failed' | 'reused';
 interface NodeData extends Record<string, unknown> {
   label: string;
   type: string;
+  category: string;
   status: NodeStatus;
   cost: number | null;
   inputs: Port[];
@@ -52,7 +53,7 @@ function handleTop(index: number, count: number): string {
 function StudioNodeView({ data, selected }: NodeProps) {
   const d = data as NodeData;
   return (
-    <div className={`node ${d.status}${selected ? ' selected' : ''}`}>
+    <div className={`node ${d.status}${selected ? ' selected' : ''}`} data-category={d.category}>
       {d.inputs.map((port, index) => (
         <Handle
           key={port.id}
@@ -181,8 +182,9 @@ export function CanvasView({
           position: positions[node.id] ?? { x: 0, y: 0 },
           selected: node.id === selectedId,
           data: {
-            label: node.params['__label'] ? String(node.params['__label']) : node.id,
+            label: node.params['__label'] ? String(node.params['__label']) : (spec?.name ?? node.id),
             type: node.type,
+            category: spec?.category ?? 'utility',
             status: statuses[node.id] ?? 'idle',
             cost: costs[node.id] ?? null,
             inputs: spec?.inputs ?? [],

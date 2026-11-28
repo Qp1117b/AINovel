@@ -1697,14 +1697,21 @@ button.ghost {
     linear-gradient(180deg, #0a0d14 0%, #080a0f 100%);
 }
 .node {
+  --node-accent: #5a6a86;
   width: 212px;
   padding: 10px 13px 9px;
   border-radius: 12px;
   border: 1px solid #2a3446;
-  border-left: 2px solid #3d4d68;
+  border-left: 2px solid var(--node-accent);
   background: linear-gradient(180deg, #141b29 0%, #101622 100%);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.025);
 }
+.node[data-category='llm'] { --node-accent: #7aa2ff; }
+.node[data-category='image'] { --node-accent: #e8bf7a; }
+.node[data-category='audio'] { --node-accent: #b48df0; }
+.node[data-category='video'] { --node-accent: #5ec6d9; }
+.node[data-category='io'] { --node-accent: #69d39a; }
+.node[data-category='control'] { --node-accent: #ef8b8b; }
 .node.running {
   border-left-color: #93a9ff;
 }
@@ -1732,7 +1739,8 @@ button.ghost {
   font-size: 9px;
   letter-spacing: 0.7px;
   text-transform: uppercase;
-  color: #7f889d;
+  color: var(--node-accent);
+  opacity: 0.92;
 }
 .node .name {
   margin-top: 4px;
