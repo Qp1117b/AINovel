@@ -210,6 +210,7 @@ export {
 } from './galgame-stage.ts';
 export {
   buildGalgameTimeline,
+  resolveGalgameSfx,
   resolveTimelineIndex,
   timelineEntry,
 } from './galgame-timeline.ts';

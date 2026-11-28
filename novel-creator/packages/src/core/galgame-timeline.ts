@@ -48,7 +48,8 @@ interface StageState {
   bgm: boolean;
 }
 
-function resolveSfx(sfx: MediaAsset[], value: string): MediaAsset | undefined {
+/** 按序号、id、prompt 或 URL 尾匹配场景音效；导出与预览共用 */
+export function resolveGalgameSfx(sfx: MediaAsset[], value: string): MediaAsset | undefined {
   const token = value.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
   if (!token) return sfx[0];
   const index = Number.parseInt(token, 10);
@@ -67,7 +68,7 @@ function directiveSfx(
   warnings: string[],
 ): MediaAsset | undefined {
   if (directive.type !== 'se') return undefined;
-  const asset = resolveSfx(scene.sfx, directive.value ?? '');
+  const asset = resolveGalgameSfx(scene.sfx, directive.value ?? '');
   if (!asset) {
     warnings.push(`场景 ${scene.sceneId}: ${directive.raw} 没有匹配的音效素材`);
   }

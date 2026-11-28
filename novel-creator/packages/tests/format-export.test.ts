@@ -167,8 +167,8 @@ test('galgame 演出指令：背景、CG、立绘、等待、语音按正文顺�
         ? {
             ...scene,
             content:
-              '[bg]\n苏婉婉：「你终于来了。」\n[cg]\n[立绘:1]\n[等待:900]\n[语音]\n[隐藏立绘]\n林风：听见了吗？',
-            media: [...(scene.media ?? []), image('cg1', 'cg', '苏婉婉回眸 CG')],
+              '[bg]\n苏婉婉：「你终于来了。」\n[cg]\n[立绘:1]\n[等待:900]\n[语音]\n[音效:door]\n[隐藏立绘]\n林风：听见了吗？',
+            media: [...(scene.media ?? []), image('cg1', 'cg', '苏婉婉回眸 CG'), audio('door', 'sfx')],
           }
         : scene,
     ),
@@ -179,6 +179,7 @@ test('galgame 演出指令：背景、CG、立绘、等待、语音按正文顺�
   assert.match(script, /changeFigure:fig_s1_1\.png -left -next;/);
   assert.match(script, /wait:900;/);
   assert.match(script, /playVoice:voice_s1_1\.mp3;/);
+  assert.match(script, /playEffect:sfx_s1_1\.mp3;/);
   assert.match(script, /changeFigure:none -next;/);
   assert.match(script, /苏婉婉:你终于来了。;/);
   assert.match(script, /林风:听见了吗？;/);
@@ -187,6 +188,8 @@ test('galgame 演出指令：背景、CG、立绘、等待、语音按正文顺�
   assert.match(script, /; ENDING 1: 门后/);
   assert.match(script, /end;/);
   const bundle = buildFormatExport(directed, '第 6 章', 'galgame', { profiles, generatedAt });
+  const assets = JSON.parse(bundle.files.find((file) => file.name === 'assets.json')!.content);
+  assert.ok(assets.assets.some((item: { role: string; file: string }) => item.role === 'sfx' && item.file === 'sfx_s1_1.mp3'));
   const layout = JSON.parse(bundle.files.find((file) => file.name === 'layout.json')!.content);
   assert.equal(layout.schema, 'novel-creator/galgame-layout@1');
   assert.equal(layout.fontPx, 12.5);

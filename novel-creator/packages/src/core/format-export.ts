@@ -15,6 +15,7 @@ import {
   type FormatProfiles,
 } from './format-settings.ts';
 import { parseGalgameBeats } from './galgame-stage.ts';
+import { resolveGalgameSfx } from './galgame-timeline.ts';
 import { buildGalgameLayout } from './galgame-layout.ts';
 import {
   mainlineScenes,
@@ -696,8 +697,8 @@ function webGalEffects(effects: StoryEffect[] | undefined): string[] {
 function buildWebGalAssets(
   graph: StoryGraph,
   chapterMedia: MediaAsset[],
-): { assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }>; byScene: Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined; voice: MediaAsset | undefined }> } {
-  const byScene = new Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined; voice: MediaAsset | undefined }>();
+): { assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }>; byScene: Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined; voice: MediaAsset | undefined; sfx: MediaAsset[] }> } {
+  const byScene = new Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined; voice: MediaAsset | undefined; sfx: MediaAsset[] }>();
   const assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }> = [];
   const bgm = chapterMedia.find((asset) => asset.kind === 'audio' && asset.role === 'bgm');
   const voice = chapterMedia.find((asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(asset.role ?? ''));
@@ -707,7 +708,8 @@ function buildWebGalAssets(
     const figures = standingsOf(scene, chapterMedia);
     const sceneBgm = audioOf(scene, chapterMedia, ['bgm']) ?? bgm;
     const sceneVoice = audioOf(scene, chapterMedia, ['voice', 'voiceover']) ?? voice;
-    byScene.set(scene.id, { bg, cg, figures, bgm: sceneBgm, voice: sceneVoice });
+    const sceneSfx = assetsOf(scene, chapterMedia).filter((asset) => asset.kind === 'audio' && asset.role === 'sfx');
+    byScene.set(scene.id, { bg, cg, figures, bgm: sceneBgm, voice: sceneVoice, sfx: sceneSfx });
     if (bg) assets.push({ file: assetFileName('bg', scene, bg, 0), url: bg.url, kind: bg.kind, role: bg.role ?? 'background', sceneId: scene.id });
     if (cg) assets.push({ file: assetFileName('cg', scene, cg, 0), url: cg.url, kind: cg.kind, role: 'cg', sceneId: scene.id });
     figures.forEach((figure, index) => {
@@ -717,6 +719,9 @@ function buildWebGalAssets(
     if (sceneVoice) {
       assets.push({ file: assetFileName('voice', scene, sceneVoice, 0), url: sceneVoice.url, kind: sceneVoice.kind, role: sceneVoice.role ?? 'voice', sceneId: scene.id });
     }
+    sceneSfx.forEach((asset, index) => {
+      assets.push({ file: assetFileName('sfx', scene, asset, index), url: asset.url, kind: asset.kind, role: 'sfx', sceneId: scene.id });
+    });
   });
   return { assets, byScene };
 }
@@ -802,6 +807,16 @@ export function buildWebGalScript(graph: StoryGraph, chapterTitle: string, chapt
       if (directive.type === 'voice') {
         if (media?.voice) lines.push(`playVoice:${assetFileName('voice', scene, media.voice, 0)};`);
         else lines.push('// [语音] 当前章节没有语音资产');
+        continue;
+      }
+      if (directive.type === 'se') {
+        const asset = media ? resolveGalgameSfx(media.sfx, directive.value ?? '') : undefined;
+        if (asset) {
+          const index = media!.sfx.indexOf(asset);
+          lines.push(`playEffect:${assetFileName('sfx', scene, asset, index)};`);
+        } else {
+          lines.push(`// ${directive.raw} 没有匹配的音效资产`);
+        }
         continue;
       }
       if (directive.type === 'wait') {

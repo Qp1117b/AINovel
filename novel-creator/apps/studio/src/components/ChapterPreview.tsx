@@ -252,6 +252,7 @@ export function ChapterPreview({
   const galLastLineRef = useRef(new Map<string, number>());
   const galPendingLineRef = useRef<number | null>(null);
   const galLineSceneRef = useRef<string | null>(null);
+  const videoBgmRef = useRef<HTMLAudioElement | null>(null);
   const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
   const [runtimeError, setRuntimeError] = useState('');
   const [notice, setNotice] = useState('');
@@ -432,6 +433,17 @@ export function ChapterPreview({
     }
     return { shot: shots[0], start: 0, elapsed: 0 };
   }, [shots, videoTick]);
+  const videoSegments = useMemo(() => {
+    let start = 0;
+    return shots.map((shot) => {
+      const segment = { shot, start, width: totalVideo > 0 ? (shot.duration / totalVideo) * 100 : 0 };
+      start += shot.duration;
+      return segment;
+    });
+  }, [shots, totalVideo]);
+  const videoCue = videoCursor.shot
+    ? videoAudioPlan.cues.find((cue) => cue.index === videoCursor.shot!.index + 1) ?? null
+    : null;
 
   useEffect(() => () => {
     if (exportTimer.current) window.clearTimeout(exportTimer.current);
@@ -503,6 +515,52 @@ export function ChapterPreview({
   useEffect(() => {
     if (format === 'video' && videoPlaying && videoTick >= totalVideo) setVideoPlaying(false);
   }, [format, totalVideo, videoPlaying, videoTick]);
+
+  useEffect(() => {
+    const url = videoCue?.bgm?.url;
+    if (format !== 'video' || !videoPlaying || !url) {
+      videoBgmRef.current?.pause();
+      videoBgmRef.current = null;
+      return;
+    }
+    let audio = videoBgmRef.current;
+    if (!audio || audio.src !== url) {
+      audio?.pause();
+      audio = new Audio(url);
+      audio.loop = true;
+      audio.volume = 0.55;
+      videoBgmRef.current = audio;
+    }
+    void audio.play().catch(() => undefined);
+    return () => {
+      audio.pause();
+      videoBgmRef.current = null;
+    };
+  }, [format, videoPlaying, videoCue?.bgm?.url]);
+
+  useEffect(() => {
+    if (format !== 'video' || !videoPlaying || !videoCursor.shot) return;
+    const players: HTMLAudioElement[] = [];
+    if (videoCue?.voice) {
+      const audio = new Audio(videoCue.voice.url);
+      audio.volume = 0.9;
+      audio.currentTime = Math.min(videoCursor.elapsed, Math.max(0, videoCursor.shot.duration - 0.2));
+      void audio.play().catch(() => undefined);
+      players.push(audio);
+    }
+    for (const sfx of videoCue?.sfx ?? []) {
+      const audio = new Audio(sfx.url);
+      audio.volume = 0.75;
+      void audio.play().catch(() => undefined);
+      players.push(audio);
+    }
+    return () => {
+      players.forEach((audio) => {
+        audio.pause();
+        audio.currentTime = 0;
+      });
+    };
+  }, [format, videoPlaying, videoCursor.shot?.id]);
 
   useEffect(() => {
     if (format !== 'galgame' || !scene) {
@@ -1800,17 +1858,22 @@ export function ChapterPreview({
                     className={`cp-video-stage${letterbox ? ' letterbox' : ''}`}
                     style={{ aspectRatio: `${profiles.video.width} / ${profiles.video.height}` }}
                   >
-                    {videoCursor.shot?.image ? (
-                      <img src={videoCursor.shot.image.url} alt={videoCursor.shot.title} />
-                    ) : videoCursor.shot?.clip ? (
-                      <video src={videoCursor.shot.clip.url} muted autoPlay loop playsInline />
-                    ) : (
-                      <div className="cp-video-empty">
-                        <span>SHOT {String((videoCursor.shot?.index ?? 0) + 1).padStart(2, '0')}</span>
-                        <b>{videoCursor.shot?.title}</b>
-                        <small>分镜图待生成 · 当前按场景时长预演</small>
-                      </div>
-                    )}
+                    <div
+                      key={videoCursor.shot?.id ?? 'empty'}
+                      className={`cp-video-frame is-${videoCursor.shot?.transition ?? 'cut'}`}
+                    >
+                      {videoCursor.shot?.image ? (
+                        <img src={videoCursor.shot.image.url} alt={videoCursor.shot.title} />
+                      ) : videoCursor.shot?.clip ? (
+                        <video src={videoCursor.shot.clip.url} muted autoPlay loop playsInline />
+                      ) : (
+                        <div className="cp-video-empty">
+                          <span>SHOT {String((videoCursor.shot?.index ?? 0) + 1).padStart(2, '0')}</span>
+                          <b>{videoCursor.shot?.title}</b>
+                          <small>分镜图待生成 · 当前按场景时长预演</small>
+                        </div>
+                      )}
+                    </div>
                     <div className="cp-video-shade" />
                     <div className="cp-video-top">
                       <span>{chapterTitle}</span>
@@ -1818,6 +1881,16 @@ export function ChapterPreview({
                         {videoFps}fps · {clock(videoTick)} / {clock(totalVideo)}
                       </small>
                     </div>
+                    {videoCursor.shot && (
+                      <div className="cp-video-spec">
+                        <b>{String(videoCursor.shot.index + 1).padStart(2, '0')}</b>
+                        <span>{videoCursor.shot.title}</span>
+                        <small>
+                          {SHOT_SIZE_LABELS[videoCursor.shot.size]} · {CAMERA_MOVE_LABELS[videoCursor.shot.move]} ·{' '}
+                          {SHOT_TRANSITION_LABELS[videoCursor.shot.transition]}
+                        </small>
+                      </div>
+                    )}
                     {burnSubtitles && (
                       <div className="cp-video-subtitle" style={{ fontSize: `${subtitleSize}px` }}>
                         {videoCursor.shot?.text.slice(0, 90) || '旁白待生成'}
@@ -1845,6 +1918,27 @@ export function ChapterPreview({
                     </button>
                     <div className="cp-video-progress">
                       <i style={{ width: `${totalVideo > 0 ? (videoTick / totalVideo) * 100 : 0}%` }} />
+                    </div>
+                  </div>
+                  <div className="cp-video-ruler">
+                    <div className="cp-video-ruler-track">
+                      {videoSegments.map(({ shot, start, width }) => (
+                        <button
+                          key={shot.id}
+                          className={`cp-video-segment${videoCursor.shot?.id === shot.id ? ' active' : ''}`}
+                          style={{ width: `${width}%` }}
+                          title={`${shot.title} · ${shot.duration}s`}
+                          onClick={() => seekShot(shot.index)}
+                        >
+                          <b>{String(shot.index + 1).padStart(2, '0')}</b>
+                          <span>{clock(start)}</span>
+                          <em>{shot.duration}s</em>
+                        </button>
+                      ))}
+                      <i
+                        className="cp-video-playhead"
+                        style={{ left: `${totalVideo > 0 ? Math.min(100, (videoTick / totalVideo) * 100) : 0}%` }}
+                      />
                     </div>
                   </div>
                   <div className="cp-shots">
