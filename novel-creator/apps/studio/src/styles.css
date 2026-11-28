@@ -4999,6 +4999,23 @@ button.ghost {
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 9.5px;
 }
+.character-function-field select,
+.character-function-field textarea {
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid #2c394c;
+  background: #070c13;
+  color: #c9d3e1;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 9.5px;
+  resize: vertical;
+}
+.character-function-field select { height: 28px; padding: 0 6px; }
+.character-function-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
 .character-function-effects {
   display: flex;
   align-items: center;

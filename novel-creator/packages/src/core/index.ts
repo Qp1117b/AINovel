@@ -182,6 +182,7 @@ export {
 export type { CharacterCard, CreateCharacterCardOptions } from './character-card.ts';
 export {
   FUNCTION_BINDING_PROTOCOL,
+  FUNCTION_BINDING_PROTOCOLS,
   FUNCTION_BINDING_SCHEMA,
   buildFunctionAccess,
   buildHttpFunctionHandler,
@@ -190,6 +191,7 @@ export {
 } from './function-binding.ts';
 export type {
   CharacterFunctionBinding,
+  FunctionBindingProtocol,
   HttpFunctionBridgeOptions,
 } from './function-binding.ts';
 export {

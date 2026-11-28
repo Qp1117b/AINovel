@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   CHARACTER_CARD_SCHEMA,
+  FUNCTION_BINDING_PROTOCOLS,
   FUNCTION_BINDING_SCHEMA,
   buildCharacterCompatibilityReport,
   buildCharacterFunctionFragment,
@@ -15,6 +16,7 @@ import {
   type CharacterFunctionBinding,
   type CharacterFunctionEffect,
   type CharacterWorkflowFragment,
+  type FunctionBindingProtocol,
 } from '@engine/core';
 
 const BLANK_NOTE = `---
@@ -198,6 +200,24 @@ const EFFECT_LABELS: Record<CharacterFunctionEffect, string> = {
   external: 'external · 外部',
 };
 
+function headersToText(headers: Record<string, string>): string {
+  return Object.entries(headers)
+    .map(([key, value]) => `${key}: ${value}`)
+    .join('\n');
+}
+
+function textToHeaders(raw: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const line of raw.split('\n')) {
+    const item = line.trim();
+    if (!item) continue;
+    const at = item.indexOf(':');
+    if (at <= 0) throw new Error(`请求头格式应为 Key: Value：${item}`);
+    headers[item.slice(0, at).trim()] = item.slice(at + 1).trim();
+  }
+  return headers;
+}
+
 interface CharacterPanelProps {
   onClose: () => void;
   loadCards?: () => Promise<CharacterCard[]>;
@@ -229,6 +249,9 @@ export function CharacterPanel({
   const [bindingTarget, setBindingTarget] = useState<string | null>(null);
   const [bindingEnabled, setBindingEnabled] = useState(true);
   const [bindingEndpoint, setBindingEndpoint] = useState('');
+  const [bindingProtocol, setBindingProtocol] = useState<FunctionBindingProtocol>('http');
+  const [bindingHeaders, setBindingHeaders] = useState('');
+  const [bindingTimeout, setBindingTimeout] = useState(20000);
   const [bindingEffects, setBindingEffects] = useState<CharacterFunctionEffect[]>(['none', 'read']);
   const [bindingGrants, setBindingGrants] = useState<string[]>([]);
   const [bindingSaving, setBindingSaving] = useState(false);
@@ -253,6 +276,9 @@ export function CharacterPanel({
     setBindingTarget(functionId);
     setBindingEnabled(existing?.enabled ?? true);
     setBindingEndpoint(existing?.endpoint ?? '');
+    setBindingProtocol(existing?.protocol ?? 'http');
+    setBindingHeaders(existing ? headersToText(existing.headers) : '');
+    setBindingTimeout(existing?.timeoutMs ?? 20000);
     setBindingEffects(existing?.allowSideEffects ?? ['none', 'read']);
     setBindingGrants(existing?.grantedPermissions ?? []);
     setBindingMessage('');
@@ -278,12 +304,16 @@ export function CharacterPanel({
     setBindingSaving(true);
     setBindingMessage('');
     try {
+      const headers = textToHeaders(bindingHeaders);
       const saved = await onSaveBinding({
         schema: FUNCTION_BINDING_SCHEMA,
         profileId: profile.id,
         functionId: target.id,
         enabled: bindingEnabled,
         endpoint: bindingEndpoint.trim(),
+        protocol: bindingProtocol,
+        headers,
+        timeoutMs: bindingTimeout,
         allowSideEffects: bindingEffects,
         grantedPermissions: bindingGrants,
         updatedAt: Date.now(),
@@ -657,7 +687,7 @@ export function CharacterPanel({
                     />
                   </label>
                   <span className={`character-function-state ${binding?.enabled ? 'on' : binding ? 'off' : 'none'}`}>
-                    {binding?.enabled ? '已接入' : binding ? '已停用' : '未接入'}
+                    {binding?.enabled ? `已接入 · ${binding.protocol}` : binding ? '已停用' : '未接入'}
                   </span>
                   <button className="ghost" onClick={() => openBinding(fn.id)}>
                     {binding ? '编辑' : '配置'}
@@ -673,12 +703,48 @@ export function CharacterPanel({
                   <span>{bindingFunction.permissions.join(' / ') || '无需权限'}</span>
                 </div>
                 <label className="character-function-field">
-                  <span>HTTP 端点（POST JSON，返回 {'{ value }'} 或原始 JSON）</span>
+                  <span>HTTP 端点（POST JSON / JSON-RPC 2.0）</span>
                   <input
                     value={bindingEndpoint}
                     placeholder="http://127.0.0.1:4319/tools/guide"
                     spellCheck={false}
                     onChange={(event) => setBindingEndpoint(event.target.value)}
+                  />
+                </label>
+                <div className="character-function-grid">
+                  <label className="character-function-field">
+                    <span>协议</span>
+                    <select
+                      value={bindingProtocol}
+                      onChange={(event) => setBindingProtocol(event.target.value as FunctionBindingProtocol)}
+                    >
+                      {FUNCTION_BINDING_PROTOCOLS.map((protocol) => (
+                        <option key={protocol} value={protocol}>
+                          {protocol}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="character-function-field">
+                    <span>超时 ms</span>
+                    <input
+                      type="number"
+                      min={1000}
+                      max={120000}
+                      step={500}
+                      value={bindingTimeout}
+                      onChange={(event) => setBindingTimeout(Number(event.target.value) || 0)}
+                    />
+                  </label>
+                </div>
+                <label className="character-function-field">
+                  <span>自定义请求头（每行 Key: Value；content-type 由宿主管理）</span>
+                  <textarea
+                    rows={2}
+                    value={bindingHeaders}
+                    placeholder="x-project: graveyard"
+                    spellCheck={false}
+                    onChange={(event) => setBindingHeaders(event.target.value)}
                   />
                 </label>
                 <div className="character-function-effects">
