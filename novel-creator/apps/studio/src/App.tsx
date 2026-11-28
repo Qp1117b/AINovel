@@ -52,6 +52,7 @@ import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
 import { ChapterFormsPanel } from './components/ChapterFormsPanel';
 import { ChapterPreview } from './components/ChapterPreview';
+import { LongReader } from './components/LongReader';
 import { CharacterPanel } from './components/CharacterPanel';
 import { FormatSettingsDialog } from './components/FormatSettingsDialog';
 import { BranchEditor } from './components/BranchEditor';
@@ -172,6 +173,7 @@ export function App() {
   const [formatBusy, setFormatBusy] = useState(false);
   const [branchOpen, setBranchOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [formatDefaults, setFormatDefaults] = useState<FormatProfiles>(() => loadFormatDefaults());
   const [templates, setTemplates] = useState<WorkflowTemplate[]>(() => loadWorkflowTemplates());
@@ -1112,7 +1114,12 @@ export function App() {
           </div>
         </div>
 
-        <h3>章节</h3>
+        <div className="rail-head">
+          <h3>章节</h3>
+          <button className="ghost rail-reader" disabled={chapters.length === 0} onClick={() => setReaderOpen(true)}>
+            连续阅读
+          </button>
+        </div>
         {chapters.length === 0 && <div className="empty">还没有章节。运行一章，正文会自动落库。</div>}
         {chapters.map((c) => (
           <div className="chapter" key={c.id}>
@@ -1348,6 +1355,14 @@ export function App() {
             </div>
           )}
         </aside>
+      )}
+
+      {readerOpen && chapters.length > 0 && (
+        <LongReader
+          chapters={chapters}
+          bookTitle="无限死亡系统"
+          onClose={() => setReaderOpen(false)}
+        />
       )}
 
       {branchOpen && displayChapter && displayStory && (

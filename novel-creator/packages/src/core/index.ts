@@ -310,6 +310,20 @@ export {
   storyEndingCollectionKey,
 } from './story-collection.ts';
 export type { StoryEndingCollection } from './story-collection.ts';
+export {
+  buildReaderDocument,
+  longReaderProgressKey,
+  normalizeLongReaderProgress,
+  readerParagraphs,
+  stripReaderDirectives,
+} from './long-reader.ts';
+export type {
+  LongReaderProgress,
+  ReaderChapter,
+  ReaderChapterSource,
+  ReaderDocument,
+  ReaderSection,
+} from './long-reader.ts';
 export type {
   CacheScope,
   Connection,
