@@ -1,12 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   CHAPTER_FORMATS,
+  QUALITY_LABELS,
   StoryPlayer,
   buildGameManifest,
   buildStoryboard,
+  describeProfile,
   mainlineScenes,
   normalizeFormats,
+  profileBool,
+  profileNumber,
+  profileText,
   type ChapterFormat,
+  type FormatProfiles,
+  type FormatProfile,
   type GameManifest,
   type MediaAsset,
   type StoryChoice,
@@ -20,12 +27,18 @@ interface Props {
   chapterIndex: number;
   chapterMedia?: MediaAsset[];
   formats: ChapterFormat[] | undefined;
+  profiles: FormatProfiles;
   story: StoryGraph;
   onClose: () => void;
 }
 
 const IMAGE_ROLES = ['illustration', 'background', 'cg'];
 const SAVE_PREFIX = 'novel-studio.story-save.v1.';
+const TEXT_FONT_STACKS: Record<string, string> = {
+  serif: "'Songti SC', 'Noto Serif SC', Georgia, serif",
+  sans: "'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
+  kai: "'Kaiti SC', 'STKaiti', 'KaiTi', serif",
+};
 
 function assetsFor(scene: StoryScene, chapterMedia: MediaAsset[] | undefined): MediaAsset[] {
   return [...(scene.media ?? []), ...(chapterMedia ?? [])];
@@ -53,13 +66,21 @@ function Artwork({
   asset,
   label,
   compact = false,
+  fit,
 }: {
   asset?: MediaAsset;
   label: string;
   compact?: boolean;
+  fit?: string;
 }) {
   return asset ? (
-    <img className={compact ? 'cp-art compact' : 'cp-art'} src={asset.url} alt={asset.prompt ?? label} loading="lazy" />
+    <img
+      className={compact ? 'cp-art compact' : 'cp-art'}
+      src={asset.url}
+      alt={asset.prompt ?? label}
+      loading="lazy"
+      style={fit ? { objectFit: fit as CSSProperties['objectFit'] } : undefined}
+    />
   ) : (
     <div className={`cp-art-empty${compact ? ' compact' : ''}`}>
       <b>{label}</b>
@@ -73,14 +94,20 @@ export function ChapterPreview({
   chapterIndex,
   chapterMedia,
   formats,
+  profiles,
   story,
   onClose,
 }: Props) {
   const available = normalizeFormats(formats);
   const [format, setFormat] = useState<ChapterFormat>(available[0] ?? 'text');
   const spec = CHAPTER_FORMATS.find((item) => item.id === format) ?? CHAPTER_FORMATS[0]!;
+  const currentProfile = profiles[format];
   const mainline = useMemo(() => mainlineScenes(story), [story]);
-  const shots = useMemo(() => buildStoryboard(story), [story]);
+  const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
+  const shots = useMemo(
+    () => buildStoryboard(story, { secondsPerShot: videoSeconds }),
+    [story, videoSeconds],
+  );
   const playerRef = useRef<StoryPlayer>(new StoryPlayer(story));
   const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
   const [runtimeError, setRuntimeError] = useState('');
@@ -95,11 +122,37 @@ export function ChapterPreview({
   });
   const [videoTick, setVideoTick] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
+  const [typedChars, setTypedChars] = useState(0);
 
   const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
   const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
+  const galgameSpeed = profileNumber(profiles.galgame, 'textSpeed', 28);
+  const galgameDialogueOpacity = profileNumber(profiles.galgame, 'dialogueOpacity', 0.88);
+  const showStanding = profileBool(profiles.galgame, 'showStanding', true);
+  const bgmVolume = profileNumber(profiles.galgame, 'bgmVolume', 0.65);
+  const voiceVolume = profileNumber(profiles.galgame, 'voiceVolume', 0.9);
+  const showVariables = profileBool(profiles.interactive, 'showVariables', true);
+  const showConditions = profileBool(profiles.interactive, 'showConditions', true);
+  const allowBack = profileBool(profiles.interactive, 'allowBack', true);
+  const choiceLayout = profileText(profiles.interactive, 'choiceLayout', 'stacked');
+  const showCaption = profileBool(profiles.illustrated, 'showCaption', true);
+  const textFontSize = profileNumber(profiles.text, 'fontSize', 15);
+  const textLineHeight = profileNumber(profiles.text, 'lineHeight', 1.95);
+  const textPageWidth = profileNumber(profiles.text, 'pageWidth', 760);
+  const textIndent = profileNumber(profiles.text, 'paragraphIndent', 2);
+  const textFont = profileText(profiles.text, 'fontFamily', 'serif');
+  const textAlign = profileText(profiles.text, 'align', 'justify');
+  const illustratedLayout = profileText(profiles.illustrated, 'layout', 'alternate');
+  const illustratedAspect = profileText(profiles.illustrated, 'imageAspect', '16 / 9');
+  const illustratedFit = profileText(profiles.illustrated, 'imageFit', 'cover');
+  const videoFps = profileText(profiles.video, 'fps', '30');
+  const subtitleSize = profileNumber(profiles.video, 'subtitleSize', 18);
+  const burnSubtitles = profileBool(profiles.video, 'burnSubtitles', true);
+  const letterbox = profileBool(profiles.video, 'letterbox', false);
   const ending = choices.length === 0;
   const locked = choices.length > 0 && choices.every((choice) => !choice.enabled);
+  const typingDone = !scene || typedChars >= scene.content.length;
+  const visibleText = scene ? scene.content.slice(0, Math.min(typedChars, scene.content.length)) : '';
   const totalVideo = shots.reduce((sum, shot) => sum + shot.duration, 0);
   const videoCursor = useMemo(() => {
     let start = 0;
@@ -121,6 +174,25 @@ export function ChapterPreview({
   useEffect(() => {
     if (format === 'video' && videoPlaying && videoTick >= totalVideo) setVideoPlaying(false);
   }, [format, totalVideo, videoPlaying, videoTick]);
+
+  useEffect(() => {
+    if (format !== 'galgame' || !scene) {
+      setTypedChars(0);
+      return;
+    }
+    const total = scene.content.length;
+    setTypedChars(0);
+    const timer = setInterval(() => {
+      setTypedChars((current) => {
+        if (current >= total) {
+          clearInterval(timer);
+          return total;
+        }
+        return current + 1;
+      });
+    }, Math.max(8, galgameSpeed));
+    return () => clearInterval(timer);
+  }, [format, galgameSpeed, runtime.sceneId, scene?.content.length]);
 
   const choose = (edgeId: string): void => {
     try {
@@ -200,7 +272,7 @@ export function ChapterPreview({
             <span className="eyebrow">CHAPTER {String(chapterIndex).padStart(2, '0')} · RUNTIME PREVIEW</span>
             <b>{chapterTitle}</b>
             <small>
-              {spec.name} · {story.scenes.length} 场景 / {story.edges.length} 条边 · 六形态共用同一张故事图
+              {spec.name} · {story.scenes.length} 场景 / {story.edges.length} 条边 · {describeProfile(currentProfile)}
             </small>
           </div>
           <button className="ghost cp-close" onClick={onClose} title="关闭预览">
@@ -229,7 +301,20 @@ export function ChapterPreview({
 
         <div className="cp-body">
           {format === 'text' && (
-            <div className="cp-reader">
+            <div
+              className="cp-reader"
+              style={
+                {
+                  maxWidth: `${textPageWidth}px`,
+                  width: '100%',
+                  fontFamily: TEXT_FONT_STACKS[textFont] ?? TEXT_FONT_STACKS['serif'],
+                  fontSize: `${textFontSize}px`,
+                  lineHeight: textLineHeight,
+                  '--cp-indent': `${textIndent}em`,
+                  '--cp-align': textAlign,
+                } as CSSProperties
+              }
+            >
               <div className="cp-reader-meta">
                 <span>主线阅读</span>
                 <small>{mainline.length} 场景 · 只走一条路线</small>
@@ -250,14 +335,28 @@ export function ChapterPreview({
           )}
 
           {format === 'illustrated' && (
-            <div className="cp-illustrated">
+            <div className={`cp-illustrated${illustratedLayout === 'stacked' ? ' stacked' : ''}`}>
               {mainline.map((item, index) => {
-                const image = pickImage(assetsFor(item, chapterMedia));
+                const assets = assetsFor(item, chapterMedia);
+                const image = pickImage(assets);
+                const captionMode = profileText(profiles.illustrated, 'captionDetail', 'provider');
                 return (
                   <article className={`illustrated-scene${index % 2 === 1 ? ' alt' : ''}`} key={item.id}>
-                    <div className="illustrated-art">
-                      <Artwork asset={image} label={`场景 ${index + 1} · ${item.title}`} />
-                    </div>
+                    <figure className="illustrated-art" style={{ aspectRatio: illustratedAspect }}>
+                      <Artwork asset={image} label={`场景 ${index + 1} · ${item.title}`} fit={illustratedFit} />
+                      {showCaption && image && (
+                        <figcaption>
+                          <b>{item.title}</b>
+                          {captionMode !== 'none' && (
+                            <small>
+                              {captionMode === 'prompt'
+                                ? image.prompt ?? `${image.provider} · ${image.model}`
+                                : `${image.provider} · ${image.model}`}
+                            </small>
+                          )}
+                        </figcaption>
+                      )}
+                    </figure>
                     <div className="illustrated-copy">
                       <span className="cp-kicker">SCENE {String(index + 1).padStart(2, '0')}</span>
                       <h2>{item.title}</h2>
@@ -280,9 +379,11 @@ export function ChapterPreview({
                     <h2>{scene.title}</h2>
                   </div>
                   <div className="cp-play-tools">
-                    <button className="ghost" onClick={back} disabled={runtime.history.length === 0}>
-                      回退
-                    </button>
+                    {allowBack && (
+                      <button className="ghost" onClick={back} disabled={runtime.history.length === 0}>
+                        回退
+                      </button>
+                    )}
                     <button className="ghost" onClick={restart}>
                       重开
                     </button>
@@ -302,7 +403,7 @@ export function ChapterPreview({
                     </button>
                   </div>
                 ) : (
-                  <div className="cp-choices">
+                  <div className={`cp-choices ${choiceLayout}`}>
                     <div className="cp-choices-head">
                       <span>选择出口</span>
                       {locked && <small>条件都不满足，检查变量或分支</small>}
@@ -317,7 +418,7 @@ export function ChapterPreview({
                         <span>{choice.label || '继续'}</span>
                         <small>
                           → {choice.edge.to}
-                          {choice.edge.condition ? ` · 条件 ${choice.edge.condition}` : ''}
+                          {showConditions && choice.edge.condition ? ` · 条件 ${choice.edge.condition}` : ''}
                         </small>
                       </button>
                     ))}
@@ -328,18 +429,20 @@ export function ChapterPreview({
                 )}
               </main>
               <aside className="cp-play-rail">
-                <section>
-                  <span className="cp-rail-label">变量</span>
-                  <div className="cp-vars">
-                    {Object.entries(runtime.variables).length === 0 && <small>本章没有变量</small>}
-                    {Object.entries(runtime.variables).map(([key, value]) => (
-                      <div className="cp-var" key={key}>
-                        <span>{key}</span>
-                        <b>{String(value)}</b>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                {showVariables && (
+                  <section>
+                    <span className="cp-rail-label">变量</span>
+                    <div className="cp-vars">
+                      {Object.entries(runtime.variables).length === 0 && <small>本章没有变量</small>}
+                      {Object.entries(runtime.variables).map(([key, value]) => (
+                        <div className="cp-var" key={key}>
+                          <span>{key}</span>
+                          <b>{String(value)}</b>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
                 <section>
                   <span className="cp-rail-label">运行时</span>
                   <div className="cp-runtime-facts">
@@ -366,7 +469,10 @@ export function ChapterPreview({
 
           {format === 'galgame' && scene && (
             <div className="gal-wrap">
-              <div className="gal-stage">
+              <div
+                className="gal-stage"
+                style={{ aspectRatio: `${profiles.galgame.width} / ${profiles.galgame.height}` }}
+              >
                 {(() => {
                   const assets = assetsFor(scene, chapterMedia);
                   const background = pickImage(assets);
@@ -386,9 +492,10 @@ export function ChapterPreview({
                         )}
                       </div>
                       <div className="gal-standings">
-                        {standings.map((asset) => (
-                          <img key={asset.id} src={asset.url} alt={asset.prompt ?? '角色立绘'} />
-                        ))}
+                        {showStanding &&
+                          standings.map((asset) => (
+                            <img key={asset.id} src={asset.url} alt={asset.prompt ?? '角色立绘'} />
+                          ))}
                       </div>
                       <div className="gal-topline">
                         <span>CH.{String(chapterIndex).padStart(2, '0')}</span>
@@ -407,16 +514,43 @@ export function ChapterPreview({
                       </div>
                       {(bgm || voice) && (
                         <div className="gal-audio">
-                          {bgm && <audio controls preload="metadata" src={bgm.url} />}
-                          {voice && <audio controls preload="metadata" src={voice.url} />}
+                          {bgm && (
+                            <audio
+                              ref={(element) => {
+                                if (element) element.volume = bgmVolume;
+                              }}
+                              controls
+                              preload="metadata"
+                              src={bgm.url}
+                            />
+                          )}
+                          {voice && (
+                            <audio
+                              ref={(element) => {
+                                if (element) element.volume = voiceVolume;
+                              }}
+                              controls
+                              preload="metadata"
+                              src={voice.url}
+                            />
+                          )}
                         </div>
                       )}
-                      <div className="gal-dialogue">
+                      <div
+                        className="gal-dialogue"
+                        style={{ backgroundColor: `rgba(9, 11, 16, ${galgameDialogueOpacity})` }}
+                      >
                         <div className="gal-speaker">{scene.title}</div>
-                        <div className="gal-lines">
-                          {paragraphs(scene.content).map((part, index) => (
+                        <div
+                          className="gal-lines"
+                          onClick={() => {
+                            if (!typingDone && scene) setTypedChars(scene.content.length);
+                          }}
+                        >
+                          {visibleText.trim() && paragraphs(visibleText).map((part, index) => (
                             <p key={`${scene.id}-${index}`}>{part}</p>
                           ))}
+                          {!typingDone && <span className="gal-caret" />}
                         </div>
                         {ending ? (
                           <div className="gal-ending">
@@ -448,8 +582,11 @@ export function ChapterPreview({
                 })()}
               </div>
               <div className="gal-caption">
-                <span>演出预览：背景 / 立绘 / CG / BGM / 语音 / 选项 / 存档</span>
-                <small>当前是最小可玩舞台；演出指令层、CG 鉴赏与多结局在 V4 接。</small>
+                <span>
+                  演出预览：{galgameSpeed}ms/字 · 对话框 {Math.round(galgameDialogueOpacity * 100)}% · BGM{' '}
+                  {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}%
+                </span>
+                <small>点击正文可立即显示全文；演出指令层、CG 鉴赏与多结局在 V4 接。</small>
               </div>
             </div>
           )}
@@ -460,7 +597,10 @@ export function ChapterPreview({
                 <div className="empty">没有分镜。先在本章添加场景。</div>
               ) : (
                 <>
-                  <div className="cp-video-stage">
+                  <div
+                    className={`cp-video-stage${letterbox ? ' letterbox' : ''}`}
+                    style={{ aspectRatio: `${profiles.video.width} / ${profiles.video.height}` }}
+                  >
                     {videoCursor.shot?.image ? (
                       <img src={videoCursor.shot.image.url} alt={videoCursor.shot.title} />
                     ) : videoCursor.shot?.clip ? (
@@ -476,10 +616,14 @@ export function ChapterPreview({
                     <div className="cp-video-top">
                       <span>{chapterTitle}</span>
                       <small>
-                        {clock(videoTick)} / {clock(totalVideo)}
+                        {videoFps}fps · {clock(videoTick)} / {clock(totalVideo)}
                       </small>
                     </div>
-                    <div className="cp-video-subtitle">{videoCursor.shot?.text.slice(0, 90) || '旁白待生成'}</div>
+                    {burnSubtitles && (
+                      <div className="cp-video-subtitle" style={{ fontSize: `${subtitleSize}px` }}>
+                        {videoCursor.shot?.text.slice(0, 90) || '旁白待生成'}
+                      </div>
+                    )}
                   </div>
                   <div className="cp-video-controls">
                     <button className="primary" onClick={() => {
@@ -518,8 +662,11 @@ export function ChapterPreview({
                     ))}
                   </div>
                   <div className="cp-video-note">
-                    <span>分镜预演不是最终成片</span>
-                    <small>镜头时长、旁白、字幕、转场与合成在 V5 接时间线与渲染器。</small>
+                    <span>
+                      {profiles.video.width}×{profiles.video.height} · {videoFps}fps · 单镜 {videoSeconds}s ·{' '}
+                      {burnSubtitles ? '烧录字幕' : '软字幕'} {subtitleSize}px
+                    </span>
+                    <small>分镜预演不是最终成片；镜头时长、旁白、字幕、转场与合成在 V5 接时间线与渲染器。</small>
                   </div>
                 </>
               )}
@@ -527,7 +674,12 @@ export function ChapterPreview({
           )}
 
           {format === 'game' && (
-            <GameBridge chapterTitle={chapterTitle} story={story} onDownload={downloadManifest} />
+            <GameBridge
+              chapterTitle={chapterTitle}
+              story={story}
+              profile={profiles.game}
+              onDownload={downloadManifest}
+            />
           )}
         </div>
       </div>
@@ -538,13 +690,29 @@ export function ChapterPreview({
 function GameBridge({
   chapterTitle,
   story,
+  profile,
   onDownload,
 }: {
   chapterTitle: string;
   story: StoryGraph;
+  profile: FormatProfile;
   onDownload: (manifest: GameManifest) => void;
 }) {
-  const manifest = useMemo(() => buildGameManifest(story, chapterTitle), [chapterTitle, story]);
+  const manifest = useMemo(
+    () =>
+      buildGameManifest(story, chapterTitle, {
+        quality: profile.quality,
+        detail: profile.detail,
+        width: profile.width,
+        height: profile.height,
+        target: profileText(profile, 'target', 'pc'),
+        interaction: profileText(profile, 'interaction', 'explore'),
+        artStyle: profileText(profile, 'artStyle', 'stylized-realism'),
+        verticalSliceMinutes: profileNumber(profile, 'verticalSliceMinutes', 15),
+      }),
+    [chapterTitle, profile, story],
+  );
+  const settings = manifest.settings;
   return (
     <div className="cp-game">
       <div className="cp-game-top">
@@ -567,6 +735,19 @@ function GameBridge({
         <div><b>{manifest.stats.variables}</b><span>变量</span></div>
         <div><b>{manifest.stats.media}</b><span>场景媒体</span></div>
         <div><b>{manifest.entry}</b><span>入口</span></div>
+      </div>
+
+      <div className="cp-game-spec">
+        <span>
+          {QUALITY_LABELS[settings.quality as keyof typeof QUALITY_LABELS] ?? settings.quality} · 精细 {settings.detail}
+        </span>
+        <span>
+          {settings.width}×{settings.height}
+        </span>
+        <span>{settings.target}</span>
+        <span>{settings.interaction}</span>
+        <span>{settings.artStyle}</span>
+        <span>{settings.verticalSliceMinutes} 分钟 slice</span>
       </div>
 
       <div className="cp-pipeline">

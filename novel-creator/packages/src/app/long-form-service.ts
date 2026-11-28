@@ -18,6 +18,7 @@ import { EngineError } from '../core/errors.ts';
 import { EntityArchive, type EntityRecord } from '../core/entities.ts';
 import type { ConsistencyIssue } from '../nodes/llm/check-consistency.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
+import { defaultFormatProfiles, normalizeFormatProfiles, type FormatProfiles } from '../core/format-settings.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
 import { defaultStory, normalizeFormats, validateStory, type ChapterFormat, type StoryGraph } from '../core/story.ts';
@@ -199,6 +200,7 @@ export class LongFormService {
         ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
         formats: ['text'],
         story: defaultStory(draft.content, draft.title),
+        formatProfiles: defaultFormatProfiles(),
         createdAt: Date.now(),
         status: 'draft',
       };
@@ -451,6 +453,20 @@ export class LongFormService {
       throw new EngineError('validation', errors.map((issue) => issue.message).join('；'));
     }
     const updated: ChapterRecord = { ...source, story, updatedAt: Date.now() };
+    await this.persistChapter(updated);
+    return updated;
+  }
+
+  /** 保存六形态输出规格；非法值会先归一化，避免坏档进 UI */
+  async saveFormatProfiles(index: number, profiles: FormatProfiles): Promise<ChapterRecord> {
+    await this.init();
+    const source = this.findChapter(index);
+    if (!source) throw new EngineError('validation', `找不到第 ${index} 章，无法保存形态参数`);
+    const updated: ChapterRecord = {
+      ...source,
+      formatProfiles: normalizeFormatProfiles(profiles),
+      updatedAt: Date.now(),
+    };
     await this.persistChapter(updated);
     return updated;
   }

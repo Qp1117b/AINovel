@@ -6,11 +6,13 @@ import {
   isPublishedChapter,
   isReviewableChapter,
   normalizeFormats,
+  normalizeFormatProfiles,
   parseWorkflow,
   type ChapterFormat,
   type ContextReport,
   type EngineEvent,
   type EntityRecord,
+  type FormatProfiles,
   type GenerateMediaRequest,
   type HostPort,
   type MediaAsset,
@@ -37,6 +39,7 @@ import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
 import { ChapterFormsPanel } from './components/ChapterFormsPanel';
 import { ChapterPreview } from './components/ChapterPreview';
+import { FormatSettingsDialog } from './components/FormatSettingsDialog';
 import { BranchEditor } from './components/BranchEditor';
 import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
@@ -121,6 +124,7 @@ export function App() {
   const [formatBusy, setFormatBusy] = useState(false);
   const [branchOpen, setBranchOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -175,6 +179,7 @@ export function App() {
     ? ensureStory(displayChapter.story, displayChapter.content, displayChapter.title)
     : null;
   const displayFormats = displayChapter ? normalizeFormats(displayChapter.formats) : [];
+  const displayProfiles = displayChapter ? normalizeFormatProfiles(displayChapter.formatProfiles) : null;
   const runCost = mode === 'long' ? longTotalCost : (summary?.usage.cost ?? null);
 
   const pushLog = (line: Omit<LogLine, 'time'>): void => {
@@ -593,6 +598,16 @@ export function App() {
     });
   };
 
+  const saveChapterProfiles = async (profiles: FormatProfiles): Promise<void> => {
+    if (!displayChapter) throw new Error('当前没有可保存的章节');
+    const saved = await ensureLongService().saveFormatProfiles(displayChapter.index, profiles);
+    await refreshProject();
+    pushLog({
+      text: `第 ${saved.index} 章形态参数已保存：${Object.keys(profiles).length} 套规格`,
+      tone: 'ok',
+    });
+  };
+
   const openResource = (): void => {
     setResourceDraft(resource);
     setProbe(IDLE_PROBE);
@@ -974,9 +989,11 @@ export function App() {
             <ChapterFormsPanel
               formats={displayFormats}
               story={displayStory}
+              profiles={displayProfiles}
               busy={formatBusy}
               onToggle={(format) => void toggleChapterFormat(format)}
               onEditStory={() => setBranchOpen(true)}
+              onSettings={() => setSettingsOpen(true)}
               onPreview={() => setPreviewOpen(true)}
             />
           )}
@@ -1072,14 +1089,26 @@ export function App() {
         />
       )}
 
-      {previewOpen && displayChapter && displayStory && (
+      {previewOpen && displayChapter && displayStory && displayProfiles && (
         <ChapterPreview
           chapterTitle={displayChapter.title}
           chapterIndex={displayChapter.index}
           chapterMedia={displayChapter.media}
           formats={displayFormats}
+          profiles={displayProfiles}
           story={displayStory}
           onClose={() => setPreviewOpen(false)}
+        />
+      )}
+
+      {settingsOpen && displayChapter && displayFormats && displayProfiles && displayStory && (
+        <FormatSettingsDialog
+          profiles={displayProfiles}
+          activeFormats={displayFormats}
+          story={displayStory}
+          media={displayChapter.media}
+          onSave={saveChapterProfiles}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

@@ -7,6 +7,7 @@ import type { Engine, RunSummary } from '../core/engine.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
+import { defaultFormatProfiles } from '../core/format-settings.ts';
 import { defaultStory } from '../core/story.ts';
 import type { Workflow } from '../core/types.ts';
 import type { ChapterRecord, ProjectRecord, Repo, RunRecord } from '../storage/repo.ts';
@@ -90,6 +91,7 @@ export class ChapterService {
         ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
         formats: ['text'],
         story: defaultStory(draft.content, title),
+        formatProfiles: defaultFormatProfiles(),
         createdAt: Date.now(),
         status: 'approved',
       };

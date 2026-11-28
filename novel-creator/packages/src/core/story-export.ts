@@ -56,12 +56,38 @@ export interface GameManifest {
   entry: string;
   variables: StoryVariable[];
   scenes: GameScene[];
+  settings: {
+    quality: string;
+    detail: number;
+    width: number;
+    height: number;
+    target: string;
+    interaction: string;
+    artStyle: string;
+    verticalSliceMinutes: number;
+  };
   stats: {
     scenes: number;
     choices: number;
     variables: number;
     media: number;
   };
+}
+
+export interface StoryboardOptions {
+  /** 强制单镜时长；不传则按正文长度估算 */
+  secondsPerShot?: number;
+}
+
+export interface GameManifestOptions {
+  quality?: string;
+  detail?: number;
+  width?: number;
+  height?: number;
+  target?: string;
+  interaction?: string;
+  artStyle?: string;
+  verticalSliceMinutes?: number;
 }
 
 function imageFor(scene: StoryScene): MediaAsset | undefined {
@@ -83,7 +109,8 @@ export function sceneDuration(content: string): number {
 }
 
 /** 视频分镜：只展开主线，不把所有分支拼在一起 */
-export function buildStoryboard(graph: StoryGraph): StoryboardShot[] {
+export function buildStoryboard(graph: StoryGraph, options: StoryboardOptions = {}): StoryboardShot[] {
+  const forced = options.secondsPerShot;
   return mainlineScenes(graph).map((scene, index) => {
     const shot: StoryboardShot = {
       id: `shot_${index + 1}`,
@@ -91,7 +118,10 @@ export function buildStoryboard(graph: StoryGraph): StoryboardShot[] {
       sceneId: scene.id,
       title: scene.title,
       text: scene.content,
-      duration: sceneDuration(scene.content),
+      duration:
+        typeof forced === 'number' && Number.isFinite(forced)
+          ? Math.max(1, Math.min(60, Math.round(forced)))
+          : sceneDuration(scene.content),
     };
     const image = imageFor(scene);
     const clip = clipFor(scene);
@@ -117,7 +147,11 @@ function choiceOf(edge: StoryEdge): GameChoice {
  * 游戏数据桥：StoryGraph → Godot 导入清单。
  * 不是运行时，也不是 .tscn；Godot 侧按 manifest 建场景、对话和选项。
  */
-export function buildGameManifest(graph: StoryGraph, chapterTitle: string): GameManifest {
+export function buildGameManifest(
+  graph: StoryGraph,
+  chapterTitle: string,
+  options: GameManifestOptions = {},
+): GameManifest {
   const scenes: GameScene[] = graph.scenes.map((scene) => {
     const choices = graph.edges.filter((edge) => edge.from === scene.id).map(choiceOf);
     return {
@@ -136,6 +170,16 @@ export function buildGameManifest(graph: StoryGraph, chapterTitle: string): Game
     entry: graph.entry,
     variables: graph.variables ?? [],
     scenes,
+    settings: {
+      quality: options.quality ?? 'standard',
+      detail: options.detail ?? 90,
+      width: options.width ?? 2560,
+      height: options.height ?? 1440,
+      target: options.target ?? 'pc',
+      interaction: options.interaction ?? 'explore',
+      artStyle: options.artStyle ?? 'stylized-realism',
+      verticalSliceMinutes: options.verticalSliceMinutes ?? 15,
+    },
     stats: {
       scenes: scenes.length,
       choices: graph.edges.length,

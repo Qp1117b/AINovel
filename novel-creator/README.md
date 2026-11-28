@@ -10,6 +10,7 @@
 > - 工作台视觉 —— Editorial Dark：品牌顶栏、长篇四卡写作台、单章画布状态头 + 小地图、资源抽屉四分类；截图 `docs/studio-editorial.png`、`docs/studio-single-editorial.png`、`docs/studio-long-media.png`
 > - 章节形态与分支 —— 每章可多选文本 / 有图 / 互动 / Galgame / 视频 / 游戏，共用同一张 `StoryGraph`；工作台可编辑场景、选择、条件、效果、变量，引擎侧 `StoryPlayer` 负责分支运行时；截图 `docs/studio-chapter-formats.png`、`docs/studio-branch-editor.png`
 > - 六形态预览 —— 章节面板「预览六形态」直接切换：主线阅读、场景插图、可玩互动（存读档）、Galgame 舞台、视频分镜预演、Godot 游戏数据桥；截图 `docs/studio-preview-text.png`、`docs/studio-preview-illustrated.png`、`docs/studio-preview-interactive.png`、`docs/studio-preview-galgame.png`、`docs/studio-preview-video.png`、`docs/studio-preview-game.png`
+> - 形态规格与质量审校 —— 每章每个形态独立保存画质、精细度、渲染尺寸与专属参数（字号/版心、插图比例/图注、变量/回退、打字速度/音量、帧率/字幕、Godot settings）；按形态检查插图、背景、立绘、语音、字幕、分支与结局，输出 0–100 与可发布/待补齐/未成型；截图 `docs/studio-format-settings.png`
 > - 本地一体化启动：`cd apps/studio && npm start`（构建 + 静态服务 + `/api/llm`、`/api/media` 反代，默认 http://localhost:4173）
 >
 > 下文为 v1 时代的说明，保留作历史参考。

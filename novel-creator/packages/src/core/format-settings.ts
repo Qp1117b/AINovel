@@ -1,0 +1,381 @@
+/**
+ * core/format-settings —— 六形态的章级输出规格
+ *
+ * 每个章节可以给六种形态分别设置画质、精细度、渲染尺寸和形态专属参数：
+ *   文本：字号/行高/版心/缩进/字体
+ *   富文本：图片比例/裁切/排版/图注
+ *   互动：变量面板/条件提示/回退/选项布局
+ *   Galgame：字号速度/对话框透明度/BGM/语音/立绘
+ *   视频：帧率/单镜时长/字幕字号/硬字幕
+ *   游戏：引擎/目标平台/交互类型/美术风格/vertical slice 时长
+ */
+
+import type { ChapterFormat } from './story.ts';
+
+export const QUALITY_LEVELS = ['draft', 'standard', 'high', 'ultra'] as const;
+export type QualityLevel = (typeof QUALITY_LEVELS)[number];
+
+export const QUALITY_LABELS: Record<QualityLevel, string> = {
+  draft: '草稿',
+  standard: '标准',
+  high: '高',
+  ultra: '极致',
+};
+
+export type FormatValue = number | string | boolean;
+
+export interface FormatFieldOption {
+  value: string;
+  label: string;
+}
+
+export interface FormatFieldSpec {
+  key: string;
+  label: string;
+  type: 'range' | 'number' | 'select' | 'toggle';
+  default: FormatValue;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: FormatFieldOption[];
+  hint?: string;
+}
+
+export interface FormatGroupSpec {
+  title: string;
+  fields: FormatFieldSpec[];
+}
+
+export interface FormatProfileSpec {
+  id: ChapterFormat;
+  name: string;
+  summary: string;
+  groups: FormatGroupSpec[];
+}
+
+export interface FormatProfile {
+  quality: QualityLevel;
+  /** 0–100，越高越强调细节与一致性成本 */
+  detail: number;
+  /** 输出画布/渲染宽度 */
+  width: number;
+  height: number;
+  /** 形态专属参数 */
+  values: Record<string, FormatValue>;
+}
+
+export type FormatProfiles = Record<ChapterFormat, FormatProfile>;
+
+const FONT_OPTIONS: FormatFieldOption[] = [
+  { value: 'serif', label: '宋体 / 衬线' },
+  { value: 'sans', label: '黑体 / 无衬线' },
+  { value: 'kai', label: '楷体' },
+];
+
+const FPS_OPTIONS: FormatFieldOption[] = [
+  { value: '24', label: '24 fps · 电影' },
+  { value: '25', label: '25 fps · PAL' },
+  { value: '30', label: '30 fps · 常规' },
+  { value: '60', label: '60 fps · 高帧' },
+];
+
+const COMMON_DEFAULTS: Record<ChapterFormat, { width: number; height: number; detail: number }> = {
+  text: { width: 1600, height: 2400, detail: 60 },
+  illustrated: { width: 1920, height: 1080, detail: 80 },
+  interactive: { width: 1600, height: 900, detail: 70 },
+  galgame: { width: 1920, height: 1080, detail: 85 },
+  video: { width: 1920, height: 1080, detail: 85 },
+  game: { width: 2560, height: 1440, detail: 90 },
+};
+
+export const FORMAT_PROFILE_SPECS: Record<ChapterFormat, FormatProfileSpec> = {
+  text: {
+    id: 'text',
+    name: '文本小说',
+    summary: '版心、字体与行距决定阅读密度；导出画布用于 TXT/HTML/PDF。',
+    groups: [
+      {
+        title: '排版',
+        fields: [
+          { key: 'fontSize', label: '正文字号', type: 'range', default: 15, min: 10, max: 24, step: 1, unit: 'px' },
+          { key: 'lineHeight', label: '行高', type: 'range', default: 1.95, min: 1.4, max: 2.4, step: 0.05, unit: '×' },
+          { key: 'pageWidth', label: '版心宽度', type: 'range', default: 760, min: 480, max: 960, step: 20, unit: 'px' },
+          { key: 'paragraphIndent', label: '首行缩进', type: 'range', default: 2, min: 0, max: 4, step: 1, unit: '字' },
+          { key: 'fontFamily', label: '正文字体', type: 'select', default: 'serif', options: FONT_OPTIONS },
+          {
+            key: 'align',
+            label: '对齐',
+            type: 'select',
+            default: 'justify',
+            options: [
+              { value: 'justify', label: '两端对齐' },
+              { value: 'left', label: '左对齐' },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  illustrated: {
+    id: 'illustrated',
+    name: '富文本小说',
+    summary: '图片比例、裁切与图文编排决定富文本的阅读节奏。',
+    groups: [
+      {
+        title: '图文编排',
+        fields: [
+          {
+            key: 'imageAspect',
+            label: '插图比例',
+            type: 'select',
+            default: '16 / 9',
+            options: [
+              { value: '16 / 9', label: '16:9 横图' },
+              { value: '4 / 3', label: '4:3' },
+              { value: '3 / 2', label: '3:2' },
+              { value: '1 / 1', label: '1:1 方图' },
+            ],
+          },
+          {
+            key: 'imageFit',
+            label: '图片裁切',
+            type: 'select',
+            default: 'cover',
+            options: [
+              { value: 'cover', label: '填满裁切' },
+              { value: 'contain', label: '完整显示' },
+            ],
+          },
+          {
+            key: 'layout',
+            label: '图文排版',
+            type: 'select',
+            default: 'alternate',
+            options: [
+              { value: 'alternate', label: '左右交错' },
+              { value: 'stacked', label: '上图下文' },
+            ],
+          },
+          { key: 'showCaption', label: '显示图注', type: 'toggle', default: true },
+          { key: 'captionDetail', label: '图注信息', type: 'select', default: 'provider', options: [
+            { value: 'none', label: '只要标题' },
+            { value: 'provider', label: '标题 + 模型' },
+            { value: 'prompt', label: '标题 + 提示词' },
+          ] },
+        ],
+      },
+    ],
+  },
+  interactive: {
+    id: 'interactive',
+    name: '互动小说',
+    summary: '选项布局、变量可见性与回退能力决定可玩性和叙事透明度。',
+    groups: [
+      {
+        title: '可玩性',
+        fields: [
+          { key: 'showVariables', label: '显示变量面板', type: 'toggle', default: true },
+          { key: 'showConditions', label: '显示条件文本', type: 'toggle', default: true },
+          { key: 'allowBack', label: '允许回退', type: 'toggle', default: true },
+          {
+            key: 'choiceLayout',
+            label: '选项布局',
+            type: 'select',
+            default: 'stacked',
+            options: [
+              { value: 'stacked', label: '纵向列表' },
+              { value: 'grid', label: '双列网格' },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  galgame: {
+    id: 'galgame',
+    name: '多媒体小说（Galgame）',
+    summary: '舞台分辨率、文字速度、音量与对话框透明度共同决定演出质感。',
+    groups: [
+      {
+        title: '演出',
+        fields: [
+          { key: 'textSpeed', label: '打字速度', type: 'range', default: 28, min: 10, max: 80, step: 2, unit: 'ms/字' },
+          { key: 'dialogueOpacity', label: '对话框透明度', type: 'range', default: 0.88, min: 0.5, max: 0.98, step: 0.02, unit: '' },
+          { key: 'bgmVolume', label: 'BGM 音量', type: 'range', default: 0.65, min: 0, max: 1, step: 0.05, unit: '' },
+          { key: 'voiceVolume', label: '语音音量', type: 'range', default: 0.9, min: 0, max: 1, step: 0.05, unit: '' },
+          { key: 'showStanding', label: '显示角色立绘', type: 'toggle', default: true },
+        ],
+      },
+    ],
+  },
+  video: {
+    id: 'video',
+    name: '视频',
+    summary: '帧率、单镜时长、字幕样式和画幅决定分镜预演与最终成片规格。',
+    groups: [
+      {
+        title: '镜头与字幕',
+        fields: [
+          { key: 'fps', label: '帧率', type: 'select', default: '30', options: FPS_OPTIONS },
+          { key: 'secondsPerShot', label: '单镜时长', type: 'range', default: 8, min: 3, max: 20, step: 1, unit: 's' },
+          { key: 'subtitleSize', label: '字幕字号', type: 'range', default: 18, min: 10, max: 28, step: 1, unit: 'px' },
+          { key: 'burnSubtitles', label: '烧录字幕', type: 'toggle', default: true },
+          { key: 'letterbox', label: '电影黑边', type: 'toggle', default: false },
+        ],
+      },
+    ],
+  },
+  game: {
+    id: 'game',
+    name: '游戏',
+    summary: 'Godot 目标平台、交互类型与 vertical slice 规格；AAA 资产管线长期接 Blender。',
+    groups: [
+      {
+        title: '游戏规格',
+        fields: [
+          {
+            key: 'target',
+            label: '目标平台',
+            type: 'select',
+            default: 'pc',
+            options: [
+              { value: 'pc', label: 'PC / 主机' },
+              { value: 'mobile', label: '移动端' },
+              { value: 'web', label: 'Web' },
+            ],
+          },
+          {
+            key: 'interaction',
+            label: '交互类型',
+            type: 'select',
+            default: 'explore',
+            options: [
+              { value: 'dialog', label: '对话驱动' },
+              { value: 'explore', label: '叙事探索' },
+              { value: 'action', label: '动作叙事' },
+            ],
+          },
+          {
+            key: 'artStyle',
+            label: '美术风格',
+            type: 'select',
+            default: 'stylized-realism',
+            options: [
+              { value: 'stylized-realism', label: '写实二次元' },
+              { value: 'anime', label: '动画风' },
+              { value: 'cinematic', label: '电影写实' },
+            ],
+          },
+          { key: 'verticalSliceMinutes', label: 'Vertical slice', type: 'range', default: 15, min: 5, max: 60, step: 5, unit: '分钟' },
+        ],
+      },
+    ],
+  },
+};
+
+function cloneValue(value: FormatValue): FormatValue {
+  return typeof value === 'object' ? value : value;
+}
+
+function fieldDefault(field: FormatFieldSpec): FormatValue {
+  return cloneValue(field.default);
+}
+
+export function defaultFormatProfile(format: ChapterFormat): FormatProfile {
+  const spec = FORMAT_PROFILE_SPECS[format];
+  const common = COMMON_DEFAULTS[format];
+  const values: Record<string, FormatValue> = {};
+  for (const group of spec.groups) {
+    for (const field of group.fields) values[field.key] = fieldDefault(field);
+  }
+  return {
+    quality: 'standard',
+    detail: common.detail,
+    width: common.width,
+    height: common.height,
+    values,
+  };
+}
+
+export function defaultFormatProfiles(): FormatProfiles {
+  return {
+    text: defaultFormatProfile('text'),
+    illustrated: defaultFormatProfile('illustrated'),
+    interactive: defaultFormatProfile('interactive'),
+    galgame: defaultFormatProfile('galgame'),
+    video: defaultFormatProfile('video'),
+    game: defaultFormatProfile('game'),
+  };
+}
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number, step?: number): number {
+  const number = typeof value === 'number' && Number.isFinite(value) ? value : Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  const bounded = Math.min(max, Math.max(min, number));
+  if (!step) return bounded;
+  const stepped = Math.round(bounded / step) * step;
+  return Number(stepped.toFixed(4));
+}
+
+function normalizeField(field: FormatFieldSpec, raw: unknown): FormatValue {
+  if (field.type === 'toggle') return typeof raw === 'boolean' ? raw : field.default;
+  if (field.type === 'select') {
+    const values = field.options?.map((option) => option.value) ?? [];
+    return typeof raw === 'string' && values.includes(raw) ? raw : field.default;
+  }
+  return clampNumber(raw, Number(field.default), field.min ?? 0, field.max ?? 100, field.step);
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+export function normalizeFormatProfile(format: ChapterFormat, value: unknown): FormatProfile {
+  const base = defaultFormatProfile(format);
+  const source = recordOf(value);
+  if (!source) return base;
+  const quality = QUALITY_LEVELS.includes(source['quality'] as QualityLevel)
+    ? (source['quality'] as QualityLevel)
+    : base.quality;
+  const detail = clampNumber(source['detail'], base.detail, 0, 100, 1);
+  const width = clampNumber(source['width'], base.width, 320, 7680, 1);
+  const height = clampNumber(source['height'], base.height, 240, 4320, 1);
+  const rawValues = recordOf(source['values']) ?? {};
+  const values: Record<string, FormatValue> = {};
+  for (const group of FORMAT_PROFILE_SPECS[format].groups) {
+    for (const field of group.fields) values[field.key] = normalizeField(field, rawValues[field.key]);
+  }
+  return { quality, detail, width, height, values };
+}
+
+export function normalizeFormatProfiles(value: unknown): FormatProfiles {
+  const source = recordOf(value);
+  return {
+    text: normalizeFormatProfile('text', source?.['text']),
+    illustrated: normalizeFormatProfile('illustrated', source?.['illustrated']),
+    interactive: normalizeFormatProfile('interactive', source?.['interactive']),
+    galgame: normalizeFormatProfile('galgame', source?.['galgame']),
+    video: normalizeFormatProfile('video', source?.['video']),
+    game: normalizeFormatProfile('game', source?.['game']),
+  };
+}
+
+export function profileNumber(profile: FormatProfile, key: string, fallback: number): number {
+  const value = profile.values[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+export function profileText(profile: FormatProfile, key: string, fallback: string): string {
+  const value = profile.values[key];
+  return typeof value === 'string' ? value : fallback;
+}
+
+export function profileBool(profile: FormatProfile, key: string, fallback: boolean): boolean {
+  const value = profile.values[key];
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+export function describeProfile(profile: FormatProfile): string {
+  return `${QUALITY_LABELS[profile.quality]} · 精细 ${profile.detail} · ${profile.width}×${profile.height}`;
+}

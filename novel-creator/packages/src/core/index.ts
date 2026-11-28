@@ -45,6 +45,31 @@ export type {
 export { isMediaAsset } from './media.ts';
 export type { MediaAsset, MediaKind, MediaRole, MediaUsageDraft } from './media.ts';
 export {
+  FORMAT_PROFILE_SPECS,
+  QUALITY_LABELS,
+  QUALITY_LEVELS,
+  defaultFormatProfile,
+  defaultFormatProfiles,
+  describeProfile,
+  normalizeFormatProfile,
+  normalizeFormatProfiles,
+  profileBool,
+  profileNumber,
+  profileText,
+} from './format-settings.ts';
+export type {
+  FormatFieldOption,
+  FormatFieldSpec,
+  FormatGroupSpec,
+  FormatProfile,
+  FormatProfileSpec,
+  FormatProfiles,
+  FormatValue,
+  QualityLevel,
+} from './format-settings.ts';
+export { auditChapterFormats, auditStatusLabel } from './format-audit.ts';
+export type { AuditCheckStatus, AuditStatus, FormatAudit, FormatAuditCheck } from './format-audit.ts';
+export {
   CHAPTER_FORMATS,
   chapterFormatSpec,
   defaultStory,
@@ -69,7 +94,14 @@ export type {
   StoryVariable,
 } from './story.ts';
 export { buildGameManifest, buildStoryboard, sceneDuration } from './story-export.ts';
-export type { GameChoice, GameManifest, GameScene, StoryboardShot } from './story-export.ts';
+export type {
+  GameChoice,
+  GameManifest,
+  GameManifestOptions,
+  GameScene,
+  StoryboardOptions,
+  StoryboardShot,
+} from './story-export.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export type {

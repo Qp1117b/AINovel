@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { LongFormService } from '../src/app/long-form-service.ts';
 import { Engine } from '../src/core/index.ts';
+import { defaultFormatProfiles } from '../src/core/format-settings.ts';
 import { EntityArchive } from '../src/core/entities.ts';
 import { MockHost } from '../src/host/mock.ts';
 import { createDefaultRegistry } from '../src/nodes/index.ts';
@@ -81,6 +82,28 @@ test('长篇服务：预算收紧时先丢检索、再丢上一章，指令与�
   assert.ok((report?.dropped.length ?? 0) >= 1, `应有段落被丢弃：${JSON.stringify(report?.dropped)}`);
   assert.equal(report?.sections.find((s) => s.id === 'instruction')?.included, true);
   assert.equal(report?.sections.find((s) => s.id === 'pinned')?.included, true);
+});
+
+test('长篇服务：章节形态参数落库并归一化，不影响故事图', async () => {
+  const { repo, service } = build(1200);
+  const first = await service.nextChapter({ instruction: '林风走进墓碑试炼，听见地下敲击声。' });
+  assert.equal(first.chapter?.index, 1);
+
+  const profiles = defaultFormatProfiles();
+  profiles.video.width = 9999;
+  profiles.video.values.secondsPerShot = 99;
+  profiles.video.values.fps = '120';
+  profiles.text.values.fontSize = 16;
+
+  const saved = await service.saveFormatProfiles(1, profiles);
+  assert.equal(saved.formatProfiles?.video.width, 7680, '超界宽度应夹到上限');
+  assert.equal(saved.formatProfiles?.video.values.secondsPerShot, 20, '单镜时长应夹到 20s');
+  assert.equal(saved.formatProfiles?.video.values.fps, '30', '非法帧率应回退默认');
+  assert.equal(saved.formatProfiles?.text.values.fontSize, 16);
+  assert.equal(saved.story, first.chapter?.story, '保存规格不应改写故事图');
+
+  const stored = (await repo.listChapters('p4')).find((chapter) => chapter.index === 1);
+  assert.equal(stored?.formatProfiles?.video.width, 7680, '规格应持久化到章节记录');
 });
 
 test('断点：runId 相同但运行变量变化时不得复用旧节点', async () => {
