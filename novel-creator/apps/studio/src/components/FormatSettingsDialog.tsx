@@ -8,6 +8,7 @@ import {
   auditChapterFormats,
   auditStatusLabel,
   describeProfile,
+  evaluateFormatGate,
   type ChapterFormat,
   type FormatFieldSpec,
   type FormatProfiles,
@@ -44,6 +45,8 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
   const profile = draft[selected];
   const audits = useMemo(() => auditChapterFormats(story, media ?? [], draft), [draft, media, story]);
   const audit = audits[selected];
+  const gate = useMemo(() => evaluateFormatGate(audits, { formats: [selected] }), [audits, selected]);
+  const gateItem = gate.items[0]!;
 
   const patchFormat = (patch: Partial<FormatProfile>): void => {
     setDraft((current) => ({
@@ -205,6 +208,10 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
                 {audit.quality.toUpperCase()} 目标 · 正文 ≥ {audit.target.bodyChars} 字 · 素材覆盖 ≥
                 {Math.round(audit.target.mediaCoverage * 100)}% · {audit.target.width}×{audit.target.height}
               </div>
+              <div className={`fmt-gate ${gateItem.passed ? 'pass' : 'fail'}`}>
+                <b>{gateItem.passed ? '发布门禁通过' : '发布门禁未通过'}</b>
+                <small>{gateItem.threshold}</small>
+              </div>
               <div className="fmt-checks">
                 {audit.checks.map((item) => (
                   <div className={`fmt-check ${item.status}`} key={item.id}>
@@ -214,6 +221,18 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
                   </div>
                 ))}
               </div>
+              {gate.repairs.length > 0 && (
+                <div className="fmt-repairs">
+                  <h4>{gateItem.passed ? '可优化项' : '补齐优先级'}</h4>
+                  {gate.repairs.slice(0, 5).map((item) => (
+                    <div className={`fmt-repair p${item.priority}`} key={`${item.format}-${item.checkId}`}>
+                      <span>P{item.priority}</span>
+                      <b>{item.label}</b>
+                      <small>{item.repair}</small>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
             <section className="fmt-section">

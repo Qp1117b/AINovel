@@ -89,6 +89,17 @@ export type {
 } from './format-settings.ts';
 export { auditChapterFormats, auditStatusLabel } from './format-audit.ts';
 export type { AuditCheckStatus, AuditStatus, FormatAudit, FormatAuditCheck } from './format-audit.ts';
+export { analyzeProse, containsPlaceholder } from './prose-quality.ts';
+export type { ProseMetrics } from './prose-quality.ts';
+export { evaluateFormatGate, formatRepairPlan } from './format-gate.ts';
+export type {
+  FormatGateItem,
+  FormatGateOptions,
+  FormatGateReason,
+  FormatGateReport,
+  FormatRepairStep,
+  RepairPriority,
+} from './format-gate.ts';
 export { buildAllFormatExports, buildFormatExport, buildWebGalScript } from './format-export.ts';
 export type { ExportFile, FormatExportBundle, FormatExportOptions } from './format-export.ts';
 export { buildZip } from './zip.ts';

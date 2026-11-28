@@ -3856,6 +3856,52 @@ button.ghost {
   font-size: 9px;
   font-variant-numeric: tabular-nums;
 }
+.fmt-gate {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  font-size: 9px;
+  border: 1px solid #202b3a;
+}
+.fmt-gate.pass { background: #0f1f17; border-color: #1d3528; color: #78d29a; }
+.fmt-gate.fail { background: #211314; border-color: #3a2024; color: #d98a8a; }
+.fmt-gate b { font-weight: 550; }
+.fmt-gate small { color: #677386; }
+.fmt-repairs {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid #172231;
+}
+.fmt-repairs h4 {
+  margin: 0 0 5px;
+  color: #8f9bad;
+  font-size: 9px;
+  font-weight: 550;
+  letter-spacing: 0.6px;
+}
+.fmt-repair {
+  display: grid;
+  grid-template-columns: 22px 52px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+  padding: 2px 0;
+  font-size: 8.5px;
+}
+.fmt-repair span {
+  color: #d4ac6b;
+  font-variant-numeric: tabular-nums;
+}
+.fmt-repair.p1 span { color: #d57979; }
+.fmt-repair b { color: #aeb6c3; font-weight: 500; }
+.fmt-repair small {
+  color: #677386;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .fmt-checks {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
