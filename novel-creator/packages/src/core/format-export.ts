@@ -992,7 +992,8 @@ function buildVideoExport(
     cursor = end;
     return { shot, start, end };
   });
-  const srtCues = buildVideoSubtitleCues(directedShots);
+  const subtitleMaxChars = profileNumber(profiles.video, 'subtitleMaxChars', 36);
+  const srtCues = buildVideoSubtitleCues(directedShots, { maxChars: subtitleMaxChars });
   const srt = srtCues
     .map((cue) => `${cue.index + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.lines.join('\n')}\n`)
     .join('\n');
@@ -1029,7 +1030,7 @@ function buildVideoExport(
       fps: profileText(profiles.video, 'fps', '30'),
       secondsPerShot,
       subtitleSize: profileNumber(profiles.video, 'subtitleSize', 18),
-      subtitleMaxChars: 36,
+      subtitleMaxChars,
       subtitleCues: srtCues.length,
       burnSubtitles: profileBool(profiles.video, 'burnSubtitles', true),
       letterbox: profileBool(profiles.video, 'letterbox', false),

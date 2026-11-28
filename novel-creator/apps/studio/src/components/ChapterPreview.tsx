@@ -383,6 +383,7 @@ export function ChapterPreview({
   const illustratedFit = profileText(profiles.illustrated, 'imageFit', 'cover');
   const videoFps = profileText(profiles.video, 'fps', '30');
   const subtitleSize = profileNumber(profiles.video, 'subtitleSize', 18);
+  const subtitleMaxChars = profileNumber(profiles.video, 'subtitleMaxChars', 36);
   const burnSubtitles = profileBool(profiles.video, 'burnSubtitles', true);
   const letterbox = profileBool(profiles.video, 'letterbox', false);
   const ending = choices.length === 0;
@@ -446,7 +447,10 @@ export function ChapterPreview({
   const videoCue = videoCursor.shot
     ? videoAudioPlan.cues.find((cue) => cue.index === videoCursor.shot!.index + 1) ?? null
     : null;
-  const videoSubtitles = useMemo(() => buildVideoSubtitleCues(shots), [shots]);
+  const videoSubtitles = useMemo(
+    () => buildVideoSubtitleCues(shots, { maxChars: subtitleMaxChars }),
+    [shots, subtitleMaxChars],
+  );
   const videoSubtitle = videoSubtitleAt(videoSubtitles, videoTick);
 
   useEffect(() => () => {

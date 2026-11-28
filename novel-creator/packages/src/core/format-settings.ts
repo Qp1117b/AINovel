@@ -245,6 +245,7 @@ export const FORMAT_PROFILE_SPECS: Record<ChapterFormat, FormatProfileSpec> = {
           { key: 'fps', label: '帧率', type: 'select', default: '30', options: FPS_OPTIONS },
           { key: 'secondsPerShot', label: '单镜时长', type: 'range', default: 8, min: 3, max: 20, step: 1, unit: 's' },
           { key: 'subtitleSize', label: '字幕字号', type: 'range', default: 18, min: 10, max: 28, step: 1, unit: 'px' },
+          { key: 'subtitleMaxChars', label: '单条字幕上限', type: 'range', default: 36, min: 20, max: 60, step: 2, unit: '字' },
           { key: 'burnSubtitles', label: '烧录字幕', type: 'toggle', default: true },
           { key: 'letterbox', label: '电影黑边', type: 'toggle', default: false },
         ],

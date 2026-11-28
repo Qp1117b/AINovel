@@ -258,6 +258,24 @@ test('video export：逐镜调度覆盖时长、景别与运镜，并同步 CSV/
   );
 });
 
+test('video export：单条字幕上限来自形态参数，并约束 SRT 与 manifest', () => {
+  const customProfiles = {
+    ...profiles,
+    video: { ...profiles.video, values: { ...profiles.video.values, subtitleMaxChars: 24 } },
+  };
+  const bundle = buildFormatExport(story, '第 6 章', 'video', { profiles: customProfiles, generatedAt });
+  const manifest = JSON.parse(bundle.files.find((file) => file.name.endsWith('render.json'))!.content);
+  const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;
+  assert.equal(manifest.settings.subtitleMaxChars, 24);
+  assert.ok(manifest.subtitles.length > 0);
+  for (const cue of manifest.subtitles) {
+    assert.ok(cue.text.length <= 24, cue.text);
+    for (const line of cue.lines) assert.ok(line.length <= 18, line);
+  }
+  const srtLines = srt.split('\n').filter((line) => /[\u4e00-\u9fa5]/.test(line));
+  assert.ok(srtLines.every((line) => line.length <= 18), srtLines.join(' | '));
+});
+
 test('game export：Godot 工程骨架与 manifest 使用游戏规格', () => {
   const bundle = buildFormatExport(story, '第 6 章', 'game', { profiles, generatedAt });
   const manifest = JSON.parse(bundle.files.find((file) => file.name === 'godot/story.json')!.content);
