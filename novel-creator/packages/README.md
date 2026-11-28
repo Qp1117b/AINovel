@@ -9,7 +9,7 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 60 个用例，node:test
+npm test             # 61 个用例，node:test
 npm run accept:long  # Mock 连写 10 章：预算不越界、实体不漂移、30 条运行记录合账
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
 npm run demo:long    # 连写 3 章：预算账 + BM25 命中
@@ -120,7 +120,8 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 - **一致性审校**：`checkConsistency: true` 时对照档案审校本章，返回 issues 与 blocking；只报告，不撤回已落库章节。
 - **编排**：`LongFormService.nextChapter()` 负责「装配 → 生成 → 落库 → 新章进索引 → 抽取/审校」，UI 不需要自己拼上下文。
 - **人审闸门**：`nextChapter({ preview: true })` 只生成 `pending_review` 草稿（不发布章节、不并档案），刷新/重启后仍能恢复；`approvePending()` 才发布，`discardPending()` 标记为 rejected。一致性审校始终对照“本章之前”的档案，草稿新事实不会自我背书。
-- **章节状态机**：`draft → pending_review → approved / rejected`，非法迁移直接抛错；旧记录缺 `status` 时按 `approved` 兼容。草稿的预算账、审校问题、待并入实体都随草稿持久化。
+- **章节状态机**：`draft → pending_review → approved ⇄ revised / rejected`，非法迁移直接抛错；旧记录缺 `status` 时按 `approved` 兼容。草稿的预算账、审校问题、待并入实体都随草稿持久化。
+- **人工修订**：`reviseChapter(index, content)` 把已发布章节迁到 `revised`，写回仓储并重建 BM25 索引；草稿不可直接修订。
 
 `npm run demo:long` 的真实输出（节选）：
 
@@ -153,7 +154,7 @@ packages/
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
 ├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
-├─ tests/            # 60 个场景用例
+├─ tests/            # 61 个场景用例
 └─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
 ```
 

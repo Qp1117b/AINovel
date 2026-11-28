@@ -72,6 +72,9 @@ export function App() {
   const [longDraft, setLongDraft] = useState<ChapterRecord | null>(null);
   const [longPendingEntities, setLongPendingEntities] = useState(0);
   const [longApproving, setLongApproving] = useState(false);
+  const [longEditing, setLongEditing] = useState(false);
+  const [longEditText, setLongEditText] = useState('');
+  const [longSaving, setLongSaving] = useState(false);
 
   const registry = useMemo(() => createDefaultRegistry(), []);
   const repo = useMemo(() => new IndexedDbRepo(), []);
@@ -371,6 +374,37 @@ export function App() {
     }
   };
 
+  const startRevision = (): void => {
+    if (!displayChapter) return;
+    setLongEditText(displayChapter.content);
+    setLongEditing(true);
+  };
+
+  const cancelRevision = (): void => {
+    setLongEditing(false);
+    setLongEditText('');
+  };
+
+  const saveRevision = async (): Promise<void> => {
+    if (!displayChapter || longSaving) return;
+    if (longEditText.trim() === '') {
+      pushLog({ text: '修订正文不能为空', tone: 'warn' });
+      return;
+    }
+    setLongSaving(true);
+    try {
+      const revised = await ensureLongService().reviseChapter(displayChapter.index, longEditText);
+      await refreshProject();
+      setLongEditing(false);
+      setLongEditText('');
+      pushLog({ text: `已保存修订：第 ${revised.index} 章（${revised.content.length} 字）`, tone: 'ok' });
+    } catch (e) {
+      pushLog({ text: `修订失败：${e instanceof Error ? e.message : String(e)}`, tone: 'err' });
+    } finally {
+      setLongSaving(false);
+    }
+  };
+
   const applyParams = (nodeId: string, params: Record<string, unknown>): void => {
     setWorkflow((prev) => ({
       ...prev,
@@ -386,10 +420,22 @@ export function App() {
           Novel <span>Studio</span>
         </div>
         <div className="mode-switch">
-          <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>
+          <button
+            className={mode === 'single' ? 'active' : ''}
+            onClick={() => {
+              cancelRevision();
+              setMode('single');
+            }}
+          >
             单章
           </button>
-          <button className={mode === 'long' ? 'active' : ''} onClick={() => setMode('long')}>
+          <button
+            className={mode === 'long' ? 'active' : ''}
+            onClick={() => {
+              cancelRevision();
+              setMode('long');
+            }}
+          >
             长篇
           </button>
         </div>
@@ -428,6 +474,7 @@ export function App() {
             <span className="idx">{c.index}</span>
             <span className="t">
               {c.title}
+              {c.status === 'revised' && <span className="rev">修订</span>}
               <small>{c.content.slice(0, 60)}</small>
             </span>
           </div>
@@ -542,8 +589,32 @@ export function App() {
               {longFindings.length} 条{longBlocking ? '（含阻断）' : ''}
             </span>
           </div>
-          <h3>{longPending ? '待审草稿' : '本章正文'}</h3>
-          {displayChapter ? (
+          <div className="section-row">
+            <h3 style={{ margin: 0 }}>{longPending ? '待审草稿' : '本章正文'}</h3>
+            {displayChapter && !longPending && !longEditing && (
+              <button className="ghost" onClick={startRevision}>
+                修订本章
+              </button>
+            )}
+          </div>
+          {longEditing ? (
+            <>
+              <textarea
+                className="revision"
+                value={longEditText}
+                onChange={(e) => setLongEditText(e.target.value)}
+                rows={10}
+              />
+              <div className="row" style={{ marginTop: 8 }}>
+                <button className="primary" onClick={() => void saveRevision()} disabled={longSaving}>
+                  {longSaving ? '保存中…' : '保存修订'}
+                </button>
+                <button className="ghost" onClick={cancelRevision} disabled={longSaving}>
+                  取消
+                </button>
+              </div>
+            </>
+          ) : displayChapter ? (
             <div className="preview">{displayChapter.content}</div>
           ) : (
             <div className="empty">还没有章节。写完一章后这里显示全文。</div>
@@ -557,7 +628,7 @@ export function App() {
         summary={summary}
         logs={logs}
         billableCost={mode === 'long' ? longTotalCost : undefined}
-        runDisabled={longPending}
+        runDisabled={longPending || longEditing}
         runLabel={mode === 'long' ? (longGate ? '生成草稿（长篇）' : '写下一章（长篇）') : '运行一章'}
         onRun={() => void runCurrent()}
         onCancel={cancel}

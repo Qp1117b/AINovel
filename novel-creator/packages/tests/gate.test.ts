@@ -89,6 +89,23 @@ test('半自动闸门：服务重启后仍能找回待审草稿并落库', async
   assert.equal((await repo.listChapters('p4-gate'))[0]?.status, 'approved');
 });
 
+test('人工修订：已发布章节 → revised，草稿不可修订', async () => {
+  const repo = new MemoryRepo();
+  const service = makeService(repo);
+  const first = await service.nextChapter({ instruction: '澪第一次在墓碑前显形。' });
+  assert.equal(first.chapter?.status, 'approved');
+
+  const revised = await service.reviseChapter(1, '澪在墓碑前唱了一首没有歌词的歌。');
+  assert.equal(revised.status, 'revised');
+  assert.match(revised.content, /没有歌词/);
+  assert.equal((await repo.listChapters('p4-gate'))[0]?.status, 'revised');
+
+  const draftService = makeService(new MemoryRepo());
+  const draft = await draftService.nextChapter({ instruction: '草稿一章。', preview: true });
+  assert.equal(draft.pending, true);
+  await assert.rejects(() => draftService.reviseChapter(1, '强行改写'), /尚不可修订/);
+});
+
 test('半自动闸门：discard 丢掉草稿，章节与档案都不动', async () => {
   const repo = new MemoryRepo();
   const archive = new EntityArchive();

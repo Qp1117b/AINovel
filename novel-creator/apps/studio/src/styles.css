@@ -159,6 +159,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chapter .rev {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid rgba(245, 183, 93, 0.45);
+  border-radius: 999px;
+  color: var(--warn);
+  font-size: 9px;
+}
 .entity {
   padding: 7px 8px;
   margin-bottom: 6px;
@@ -392,6 +400,18 @@ button:disabled {
   overflow: auto;
   white-space: pre-wrap;
   color: #c7d3e6;
+}
+textarea.revision {
+  width: 100%;
+  min-height: 260px;
+  margin-top: 6px;
+  padding: 8px;
+  background: #0d1420;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font: 12px/1.6 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  resize: vertical;
 }
 .ports {
   display: flex;

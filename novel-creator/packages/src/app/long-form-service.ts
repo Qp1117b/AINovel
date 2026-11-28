@@ -84,7 +84,7 @@ export class LongFormService {
   private readonly repo: Repo;
   private readonly engine: Engine;
   private readonly options: LongFormOptions;
-  private readonly index = new Bm25Index();
+  private index = new Bm25Index();
   private readonly archive: EntityArchive;
   private chapters: ChapterRecord[] = [];
   private loaded = false;
@@ -342,8 +342,45 @@ export class LongFormService {
     this.pendingChapter = null;
   }
 
+  /** 人工修订已发布章节：approved / revised → revised，并重建检索索引 */
+  async reviseChapter(index: number, content: string, title?: string): Promise<ChapterRecord> {
+    await this.init();
+    const chapter = this.chapters.find((item) => item.index === index);
+    if (!chapter) {
+      if (this.pendingChapter?.chapter.index === index) {
+        throw new EngineError('validation', `第 ${index} 章尚不可修订：pending_review`);
+      }
+      throw new EngineError('validation', `找不到第 ${index} 章`);
+    }
+    if (content.trim() === '') throw new EngineError('validation', '修订正文不能为空');
+
+    const current = normalizeChapterState(chapter.status);
+    if (!isPublishedChapter(current)) {
+      throw new EngineError('validation', `第 ${index} 章尚不可修订：${current}`);
+    }
+    const updated: ChapterRecord = {
+      ...chapter,
+      content,
+      title: title?.trim() ? title.trim() : chapter.title,
+      status: transitionChapter(current, 'revise'),
+    };
+    await this.repo.putChapter(updated);
+
+    const position = this.chapters.findIndex((item) => item.id === chapter.id);
+    if (position >= 0) this.chapters[position] = updated;
+    this.rebuildIndex();
+    return updated;
+  }
+
   get hasPending(): boolean {
     return this.pendingChapter !== null;
+  }
+
+  private rebuildIndex(): void {
+    this.index = new Bm25Index();
+    for (const chapter of this.chapters) {
+      this.index.add({ id: `第${chapter.index}章`, text: chapter.content, meta: { index: chapter.index } });
+    }
   }
 }
 

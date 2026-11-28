@@ -1,21 +1,22 @@
 /**
  * core/chapter-state —— 章节生命周期状态机
  * 只允许表格里的迁移；非法迁移直接抛错，避免 UI/服务各自猜状态。
- *   draft → pending_review → approved
+ *   draft → pending_review → approved ⇄ revised
  *                      ↘ rejected
  * rejected 是终态；重写会生成一条新的 draft。
  */
 
 import { EngineError } from './errors.ts';
 
-export type ChapterState = 'draft' | 'pending_review' | 'approved' | 'rejected';
+export type ChapterState = 'draft' | 'pending_review' | 'approved' | 'revised' | 'rejected';
 
-export type ChapterEvent = 'submit' | 'approve' | 'reject';
+export type ChapterEvent = 'submit' | 'approve' | 'reject' | 'revise';
 
 const TABLE: Record<ChapterState, Partial<Record<ChapterEvent, ChapterState>>> = {
   draft: { submit: 'pending_review' },
   pending_review: { approve: 'approved', reject: 'rejected' },
-  approved: {},
+  approved: { revise: 'revised' },
+  revised: { revise: 'revised' },
   rejected: {},
 };
 
@@ -33,7 +34,8 @@ export function normalizeChapterState(status: ChapterState | undefined): Chapter
 }
 
 export function isPublishedChapter(status: ChapterState | undefined): boolean {
-  return normalizeChapterState(status) === 'approved';
+  const state = normalizeChapterState(status);
+  return state === 'approved' || state === 'revised';
 }
 
 export function isReviewableChapter(status: ChapterState | undefined): boolean {
