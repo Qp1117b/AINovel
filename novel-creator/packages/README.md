@@ -9,7 +9,7 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 54 个用例，node:test
+npm test             # 56 个用例，node:test
 npm run accept:long  # Mock 连写 10 章：预算不越界、实体不漂移、30 条运行记录合账
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
 npm run demo:long    # 连写 3 章：预算账 + BM25 命中
@@ -119,6 +119,7 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 - **实体闭环**：`extractEntities: true` 时章节落库后自动跑 `llm.extract_entities`，坏 JSON 降级为空数组，不拖垮章节；档案写入仓储（JSON / IndexedDB 均可）。
 - **一致性审校**：`checkConsistency: true` 时对照档案审校本章，返回 issues 与 blocking；只报告，不撤回已落库章节。
 - **编排**：`LongFormService.nextChapter()` 负责「装配 → 生成 → 落库 → 新章进索引 → 抽取/审校」，UI 不需要自己拼上下文。
+- **人审闸门**：`nextChapter({ preview: true })` 只生成草稿，不写章节、不并档案；审过后 `approvePending()` 才落库，`discardPending()` 直接丢弃。一致性审校始终对照“本章之前”的档案，草稿新事实不会自我背书。
 
 `npm run demo:long` 的真实输出（节选）：
 
@@ -138,7 +139,7 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 PASS：10 章、实体稳定 2 个、运行记录 30 条（每章主链+抽取+审校）
 ```
 
-当前边界：`NextChapterResult.totalCost` 已把主链、抽取、审校三次运行合账，三次运行也各自落 `runs`；这里的 10 章跑在 MockHost 上，真实模型下的漂移与速度尚未验收。
+当前边界：`NextChapterResult.totalCost` 已把主链、抽取、审校三次运行合账，三次运行也各自落 `runs`；闸门草稿被丢弃时，这三次运行的花费仍然记账，不假装没花。10 章验收跑在 MockHost 上，真实模型下的漂移与速度尚未验收。
 
 ## 目录
 
@@ -151,7 +152,7 @@ packages/
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
 ├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
-├─ tests/            # 54 个场景用例
+├─ tests/            # 56 个场景用例
 └─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
 ```
 
@@ -164,7 +165,7 @@ packages/
 ## 尚未做（P5 起）
 
 - 控制流节点（branch / loop / merge）、子图复用、失败节点的可视化重跑
-- 新建项目向导、节点拖拽增删、半自动节奏（人审闸门）
+- 新建项目向导、节点拖拽增删
 - Electron better-sqlite3 仓储与桌面端打包、灰度开关、诊断包、自动更新
 - 真实酒馆内跑通一章（需要本机开着 SillyTavern + TavernHelper 做接线验收）
 - “连跑 10 章无漂移”“新用户 10 分钟出第一章”“冷开 <300ms”三项验收尚未实测

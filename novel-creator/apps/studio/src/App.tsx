@@ -57,10 +57,16 @@ export function App() {
   const [longArchive, setLongArchive] = useState(0);
   const [longTotalCost, setLongTotalCost] = useState<number | null>(null);
   const [longEntities, setLongEntities] = useState<EntityRecord[]>([]);
+  const [longGate, setLongGate] = useState(true);
+  const [longPending, setLongPending] = useState(false);
+  const [longDraft, setLongDraft] = useState<ChapterRecord | null>(null);
+  const [longPendingEntities, setLongPendingEntities] = useState(0);
+  const [longApproving, setLongApproving] = useState(false);
 
   const registry = useMemo(() => createDefaultRegistry(), []);
   const repo = useMemo(() => new IndexedDbRepo(), []);
   const controllerRef = useRef<AbortController | null>(null);
+  const longServiceRef = useRef<{ service: LongFormService; budget: number } | null>(null);
 
   useEffect(() => {
     void repo.listChapters(PROJECT_ID).then(setChapters);
@@ -77,6 +83,7 @@ export function App() {
   const output = selectedId && summary ? summary.outputs[selectedId] : undefined;
   const status = running ? 'running' : (summary?.status ?? 'idle');
   const latestChapter = chapters.length > 0 ? (chapters[chapters.length - 1] ?? null) : null;
+  const displayChapter = mode === 'long' ? (longDraft ?? latestChapter) : latestChapter;
   const runCost = mode === 'long' ? longTotalCost : (summary?.usage.cost ?? null);
 
   const pushLog = (line: Omit<LogLine, 'time'>): void => {
@@ -144,7 +151,23 @@ export function App() {
     setLongTotalCost(null);
   };
 
-  const runLong = async (controller: AbortController): Promise<void> => {
+  const refreshProject = async (): Promise<void> => {
+    const [nextChapters, nextRuns, entities] = await Promise.all([
+      repo.listChapters(PROJECT_ID),
+      repo.listRuns(PROJECT_ID),
+      repo.loadEntities?.(PROJECT_ID) ?? Promise.resolve([]),
+    ]);
+    setChapters(nextChapters);
+    setRuns(nextRuns);
+    setLongEntities(entities);
+    setLongArchive(entities.length);
+  };
+
+  // 闸门要跨“生成草稿 → 人工通过”两次点击，服务实例必须留着；预算变了才重建。
+  const ensureLongService = (): LongFormService => {
+    const current = longServiceRef.current;
+    if (current && current.budget === longBudget) return current.service;
+
     const host = new MockHost({
       latencyMs: 90,
       streaming: false,
@@ -167,8 +190,7 @@ export function App() {
         return undefined;
       },
     });
-    const engine = buildEngine(host);
-    const service = new LongFormService(repo, engine, {
+    const service = new LongFormService(repo, buildEngine(host), {
       workflow: longStory,
       projectId: PROJECT_ID,
       projectTitle: '无限死亡系统',
@@ -177,10 +199,17 @@ export function App() {
       extractEntities: true,
       checkConsistency: true,
     });
+    longServiceRef.current = { service, budget: longBudget };
+    return service;
+  };
+
+  const runLong = async (controller: AbortController): Promise<void> => {
+    const service = ensureLongService();
 
     const result = await service.nextChapter({
       instruction: longInstruction,
       signal: controller.signal,
+      preview: longGate,
     });
     setSummary(result.summary);
     setLongReport(result.contextReport);
@@ -188,19 +217,17 @@ export function App() {
     setLongBlocking(result.blocking);
     setLongArchive(result.archiveSize);
     setLongTotalCost(result.totalCost);
+    setLongPending(result.pending);
+    setLongDraft(result.pending ? result.chapter : null);
+    setLongPendingEntities(result.pendingEntities.length);
 
-    const [nextChapters, nextRuns, entities] = await Promise.all([
-      repo.listChapters(PROJECT_ID),
-      repo.listRuns(PROJECT_ID),
-      repo.loadEntities?.(PROJECT_ID) ?? Promise.resolve([]),
-    ]);
-    setChapters(nextChapters);
-    setRuns(nextRuns);
-    setLongEntities(entities);
+    await refreshProject();
 
     if (result.chapter) {
       pushLog({
-        text: `已落库：${result.chapter.title}（${result.chapter.content.length} 字 · 实体 +${result.entitiesAdded}）`,
+        text: result.pending
+          ? `草稿待审：${result.chapter.title}（${result.chapter.content.length} 字 · 待并入实体 ${result.pendingEntities.length}）`
+          : `已落库：${result.chapter.title}（${result.chapter.content.length} 字 · 实体 +${result.entitiesAdded}）`,
         tone: 'ok',
       });
     }
@@ -236,12 +263,7 @@ export function App() {
         signal: controller.signal,
       });
       setSummary(result.summary);
-      const [nextChapters, nextRuns] = await Promise.all([
-        repo.listChapters(PROJECT_ID),
-        repo.listRuns(PROJECT_ID),
-      ]);
-      setChapters(nextChapters);
-      setRuns(nextRuns);
+      await refreshProject();
       if (result.chapter) pushLog({ text: `已落库：${result.chapter.title}（${result.chapter.content.length} 字）`, tone: 'ok' });
     } catch (e) {
       pushLog({ text: `启动失败：${e instanceof Error ? e.message : String(e)}`, tone: 'err' });
@@ -255,6 +277,10 @@ export function App() {
     if (running) return;
     if (mode === 'single') {
       await runChapter();
+      return;
+    }
+    if (longPending) {
+      pushLog({ text: '有草稿待审：先「通过并落库」或「丢弃草稿」', tone: 'warn' });
       return;
     }
 
@@ -274,6 +300,35 @@ export function App() {
 
   const cancel = (): void => {
     controllerRef.current?.abort();
+  };
+
+  const approveLong = async (): Promise<void> => {
+    const service = longServiceRef.current?.service;
+    if (!service || longApproving) return;
+    setLongApproving(true);
+    try {
+      const approved = await service.approvePending();
+      setLongPending(false);
+      setLongDraft(null);
+      setLongPendingEntities(0);
+      await refreshProject();
+      pushLog({
+        text: `已通过落库：${approved.chapter.title}（实体 +${approved.entitiesAdded} · 档案 ${approved.archiveSize}）`,
+        tone: 'ok',
+      });
+    } catch (e) {
+      pushLog({ text: `通过失败：${e instanceof Error ? e.message : String(e)}`, tone: 'err' });
+    } finally {
+      setLongApproving(false);
+    }
+  };
+
+  const discardLong = (): void => {
+    longServiceRef.current?.service.discardPending();
+    setLongPending(false);
+    setLongDraft(null);
+    setLongPendingEntities(0);
+    pushLog({ text: '已丢弃草稿，章节与档案未改动', tone: 'warn' });
   };
 
   const applyParams = (nodeId: string, params: Record<string, unknown>): void => {
@@ -408,6 +463,14 @@ export function App() {
           blocking={longBlocking}
           archiveSize={longArchive}
           chapter={latestChapter}
+          gate={longGate}
+          onGate={setLongGate}
+          pending={longPending}
+          draft={longDraft}
+          pendingEntities={longPendingEntities}
+          approving={longApproving}
+          onApprove={() => void approveLong()}
+          onDiscard={discardLong}
         />
       )}
 
@@ -439,9 +502,9 @@ export function App() {
               {longFindings.length} 条{longBlocking ? '（含阻断）' : ''}
             </span>
           </div>
-          <h3>本章正文</h3>
-          {latestChapter ? (
-            <div className="preview">{latestChapter.content}</div>
+          <h3>{longPending ? '待审草稿' : '本章正文'}</h3>
+          {displayChapter ? (
+            <div className="preview">{displayChapter.content}</div>
           ) : (
             <div className="empty">还没有章节。写完一章后这里显示全文。</div>
           )}
@@ -454,7 +517,8 @@ export function App() {
         summary={summary}
         logs={logs}
         billableCost={mode === 'long' ? longTotalCost : undefined}
-        runLabel={mode === 'long' ? '写下一章（长篇）' : '运行一章'}
+        runDisabled={mode === 'long' && longPending}
+        runLabel={mode === 'long' ? (longGate ? '生成草稿（长篇）' : '写下一章（长篇）') : '运行一章'}
         onRun={() => void runCurrent()}
         onCancel={cancel}
       />

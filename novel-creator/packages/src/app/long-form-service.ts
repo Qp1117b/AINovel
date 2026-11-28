@@ -41,6 +41,8 @@ export interface NextChapterOptions {
   runId?: string;
   resume?: boolean;
   signal?: AbortSignal;
+  /** 只生成草稿，不写章节、不合并实体；审过后调用 approvePending() */
+  preview?: boolean;
 }
 
 export interface NextChapterResult {
@@ -60,6 +62,16 @@ export interface NextChapterResult {
   archiveSize: number;
   /** 本章总花费：主链 + 抽取 + 审校；任一段未定价则为 null */
   totalCost: number | null;
+  /** true = 草稿已生成但未落库，等待人工通过 */
+  pending: boolean;
+  /** 草稿抽取到、但尚未并入档案的实体 */
+  pendingEntities: EntityRecord[];
+}
+
+export interface ApprovalResult {
+  chapter: ChapterRecord;
+  entitiesAdded: number;
+  archiveSize: number;
 }
 
 export class LongFormService {
@@ -70,6 +82,7 @@ export class LongFormService {
   private readonly archive: EntityArchive;
   private chapters: ChapterRecord[] = [];
   private loaded = false;
+  private pendingChapter: { chapter: ChapterRecord; entities: EntityRecord[] } | null = null;
 
   constructor(repo: Repo, engine: Engine, options: LongFormOptions) {
     this.repo = repo;
@@ -149,6 +162,11 @@ export class LongFormService {
       },
     });
 
+    const preview = options.preview === true;
+    if (this.pendingChapter) {
+      throw new EngineError('validation', '已有待审草稿，请先通过或丢弃');
+    }
+
     const draft = extractChapter(summary, chapterNode.id, index, title);
     let chapter: ChapterRecord | null = null;
     if (draft) {
@@ -161,15 +179,18 @@ export class LongFormService {
         content: draft.content,
         createdAt: Date.now(),
       };
-      await this.repo.putChapter(chapter);
-      this.chapters.push(chapter);
-      this.index.add({ id: `第${index}章`, text: chapter.content, meta: { index } });
+      if (!preview) {
+        await this.repo.putChapter(chapter);
+        this.chapters.push(chapter);
+        this.index.add({ id: `第${index}章`, text: chapter.content, meta: { index } });
+      }
     }
 
     await this.repo.putRun(buildRunRecord(summary, this.options.projectId));
 
     let totalCost = summary.usage.cost;
     let entitiesAdded = 0;
+    let extracted: EntityRecord[] = [];
     let extractionError: string | null = null;
     if (chapter && this.options.extractEntities === true) {
       try {
@@ -179,12 +200,7 @@ export class LongFormService {
         await this.repo.putRun(buildRunRecord(extraction, this.options.projectId));
         totalCost = addCost(totalCost, extraction.usage.cost);
         const records = extraction.outputs['extract']?.['entities'];
-        const valid = Array.isArray(records) ? records.filter(isEntityRecord) : [];
-        for (const record of valid) this.archive.upsert(record);
-        entitiesAdded = valid.length;
-        if (valid.length > 0 && this.repo.saveEntities) {
-          await this.repo.saveEntities(this.options.projectId, this.archive.all());
-        }
+        extracted = Array.isArray(records) ? records.filter(isEntityRecord) : [];
         if (extraction.status !== 'completed') {
           extractionError = extraction.error
             ? `${extraction.error.kind}: ${extraction.error.message}`
@@ -203,6 +219,7 @@ export class LongFormService {
     let consistencyError: string | null = null;
     if (chapter && this.options.checkConsistency === true) {
       try {
+        // 审校对照的是“本章之前”的档案：草稿里的新事实还没并进去，才不会自己证明自己。
         const review = await this.engine.run(checkConsistencyWorkflow, {
           vars: { chapter: chapter.content, memory: this.archive.render() },
         });
@@ -222,6 +239,17 @@ export class LongFormService {
       }
     }
 
+    if (chapter && !preview) {
+      for (const record of extracted) this.archive.upsert(record);
+      entitiesAdded = extracted.length;
+      if (extracted.length > 0 && this.repo.saveEntities) {
+        await this.repo.saveEntities(this.options.projectId, this.archive.all());
+      }
+    }
+    if (chapter && preview) {
+      this.pendingChapter = { chapter, entities: extracted };
+    }
+
     return {
       summary,
       chapter,
@@ -235,7 +263,43 @@ export class LongFormService {
       consistencyError,
       archiveSize: this.archive.size,
       totalCost,
+      pending: preview && chapter !== null,
+      pendingEntities: preview ? extracted : [],
     };
+  }
+
+  /** 半自动闸门：人工通过后，才写章节、并入实体档案 */
+  async approvePending(): Promise<ApprovalResult> {
+    await this.init();
+    const pending = this.pendingChapter;
+    if (!pending) throw new EngineError('validation', '没有待审草稿');
+
+    await this.repo.putChapter(pending.chapter);
+    this.chapters.push(pending.chapter);
+    this.index.add({
+      id: `第${pending.chapter.index}章`,
+      text: pending.chapter.content,
+      meta: { index: pending.chapter.index },
+    });
+    for (const record of pending.entities) this.archive.upsert(record);
+    if (pending.entities.length > 0 && this.repo.saveEntities) {
+      await this.repo.saveEntities(this.options.projectId, this.archive.all());
+    }
+    this.pendingChapter = null;
+
+    return {
+      chapter: pending.chapter,
+      entitiesAdded: pending.entities.length,
+      archiveSize: this.archive.size,
+    };
+  }
+
+  discardPending(): void {
+    this.pendingChapter = null;
+  }
+
+  get hasPending(): boolean {
+    return this.pendingChapter !== null;
   }
 }
 

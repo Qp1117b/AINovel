@@ -15,12 +15,23 @@ interface Props {
   logs: LogLine[];
   /** 覆盖 summary 的单章成本（长篇模式含抽取/审校辅助运行） */
   billableCost: number | null | undefined;
+  runDisabled: boolean;
   runLabel: string;
   onRun: () => void;
   onCancel: () => void;
 }
 
-export function RunConsole({ running, status, summary, logs, billableCost, runLabel, onRun, onCancel }: Props) {
+export function RunConsole({
+  running,
+  status,
+  summary,
+  logs,
+  billableCost,
+  runDisabled,
+  runLabel,
+  onRun,
+  onCancel,
+}: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,7 +45,7 @@ export function RunConsole({ running, status, summary, logs, billableCost, runLa
   return (
     <section className="console">
       <div className="head">
-        <button className="primary" onClick={onRun} disabled={running}>
+        <button className="primary" onClick={onRun} disabled={running || runDisabled}>
           {running ? '运行中…' : runLabel}
         </button>
         <button className="danger" onClick={onCancel} disabled={!running}>

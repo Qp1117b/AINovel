@@ -474,6 +474,52 @@ button:disabled {
   justify-content: space-between;
   margin-bottom: 12px;
 }
+.gate-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+.gate-toggle input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.gate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(245, 183, 93, 0.45);
+  border-radius: 8px;
+  background: rgba(245, 183, 93, 0.08);
+}
+.gate-banner .gate-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gate-banner .gate-text span {
+  font-size: 12px;
+  color: var(--text);
+}
+.gate-banner .gate-text small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.gate-banner .gate-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
 .lf-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

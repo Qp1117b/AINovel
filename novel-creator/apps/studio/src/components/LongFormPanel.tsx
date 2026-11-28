@@ -18,6 +18,14 @@ interface Props {
   blocking: boolean;
   archiveSize: number;
   chapter: ChapterRecord | null;
+  gate: boolean;
+  onGate: (value: boolean) => void;
+  pending: boolean;
+  draft: ChapterRecord | null;
+  pendingEntities: number;
+  approving: boolean;
+  onApprove: () => void;
+  onDiscard: () => void;
 }
 
 export function LongFormPanel({
@@ -31,6 +39,14 @@ export function LongFormPanel({
   blocking,
   archiveSize,
   chapter,
+  gate,
+  onGate,
+  pending,
+  draft,
+  pendingEntities,
+  approving,
+  onApprove,
+  onDiscard,
 }: Props) {
   return (
     <div className="longform">
@@ -41,7 +57,31 @@ export function LongFormPanel({
             档案 {archiveSize} 个实体 · 装配预算 {budget} tokens
           </div>
         </div>
+        <label className="gate-toggle">
+          <input type="checkbox" checked={gate} onChange={(e) => onGate(e.target.checked)} disabled={pending} />
+          先审后落库
+        </label>
       </div>
+
+      {pending && (
+        <div className="gate-banner">
+          <div className="gate-text">
+            <strong>草稿待审</strong>
+            <span>
+              {draft?.title ?? '未命名'} · {draft?.content.length ?? 0} 字 · 待并入实体 {pendingEntities} 个
+            </span>
+            <small>通过后才会写章节、合并档案；丢弃则两者都不动。</small>
+          </div>
+          <div className="gate-actions">
+            <button className="primary" onClick={onApprove} disabled={approving}>
+              {approving ? '落库中…' : '通过并落库'}
+            </button>
+            <button className="danger" onClick={onDiscard} disabled={approving}>
+              丢弃草稿
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="lf-grid">
         <div className="lf-col">
