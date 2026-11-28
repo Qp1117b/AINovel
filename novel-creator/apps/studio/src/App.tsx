@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Engine, type ContextReport, type EngineEvent, type NodeSpec, type RunSummary, type Workflow } from '@engine/core';
+import { Engine, type ContextReport, type EngineEvent, type EntityRecord, type NodeSpec, type RunSummary, type Workflow } from '@engine/core';
 import { createDefaultRegistry } from '@engine/nodes';
 import { MockHost } from '@engine/mock';
 import { migrateV1Config } from '@engine/migrate';
@@ -50,6 +50,7 @@ export function App() {
   const [longBlocking, setLongBlocking] = useState(false);
   const [longArchive, setLongArchive] = useState(0);
   const [longTotalCost, setLongTotalCost] = useState<number | null>(null);
+  const [longEntities, setLongEntities] = useState<EntityRecord[]>([]);
 
   const registry = useMemo(() => createDefaultRegistry(), []);
   const repo = useMemo(() => new IndexedDbRepo(), []);
@@ -58,6 +59,10 @@ export function App() {
   useEffect(() => {
     void repo.listChapters(PROJECT_ID).then(setChapters);
     void repo.listRuns(PROJECT_ID).then(setRuns);
+    void (repo.loadEntities?.(PROJECT_ID) ?? Promise.resolve([])).then((records) => {
+      setLongEntities(records);
+      setLongArchive(records.length);
+    });
   }, [repo]);
 
   const node = workflow.nodes.find((n) => n.id === selectedId) ?? null;
@@ -143,7 +148,7 @@ export function App() {
             {
               name: '林风',
               type: '主角',
-              facts: ['听见墓碑下的第二次敲击', `最近线索：${request.prompt.slice(-16)}`],
+              facts: ['听见墓碑下的第二次敲击', '左臂旧伤在子时加重'],
             },
             { name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜'] },
           ]);
@@ -178,12 +183,14 @@ export function App() {
     setLongArchive(result.archiveSize);
     setLongTotalCost(result.totalCost);
 
-    const [nextChapters, nextRuns] = await Promise.all([
+    const [nextChapters, nextRuns, entities] = await Promise.all([
       repo.listChapters(PROJECT_ID),
       repo.listRuns(PROJECT_ID),
+      repo.loadEntities?.(PROJECT_ID) ?? Promise.resolve([]),
     ]);
     setChapters(nextChapters);
     setRuns(nextRuns);
+    setLongEntities(entities);
 
     if (result.chapter) {
       pushLog({
@@ -324,6 +331,24 @@ export function App() {
             </span>
           </div>
         ))}
+
+        {mode === 'long' && (
+          <>
+            <h3>实体档案</h3>
+            {longEntities.length === 0 && (
+              <div className="empty">还没有档案。写完一章会自动抽取人物与设定。</div>
+            )}
+            {longEntities.map((entity) => (
+              <div className="entity" key={entity.name}>
+                <span className="who">{entity.name}</span>
+                <span className="kind">{entity.type}</span>
+                {entity.facts.slice(0, 2).map((fact, i) => (
+                  <small key={i}>{fact}</small>
+                ))}
+              </div>
+            ))}
+          </>
+        )}
 
         <h3>运行记录</h3>
         {runs.slice(0, 5).map((r) => (

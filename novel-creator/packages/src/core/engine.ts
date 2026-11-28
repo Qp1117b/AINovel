@@ -90,6 +90,7 @@ export class Engine {
   private readonly budget: BudgetConfig;
   private readonly onEvent: EventSink;
   private readonly now: () => number;
+  private seq = 0;
 
   constructor(options: EngineOptions) {
     this.registry = options.registry;
@@ -117,7 +118,8 @@ export class Engine {
     // 提前拓扑检查：环在启动前就报，不留到运行中
     topologicalOrder(workflow);
 
-    const runId = options.runId ?? `run-${this.now().toString(36)}`;
+    // 同一毫秒内连跑多个辅助工作流时，只靠时间戳会撞 ID、覆盖运行记录，追加进程内序号。
+    const runId = options.runId ?? `run-${this.now().toString(36)}-${(this.seq++).toString(36)}`;
     const resume = options.resume === true;
     const retry: RetryPolicy = { ...DEFAULT_RETRY, ...options.retry };
     const nodeTimeoutMs = options.nodeTimeoutMs ?? 180_000;

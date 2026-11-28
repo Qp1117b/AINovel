@@ -155,3 +155,20 @@ test('输出端口写错立刻失败（端口只能来自 NodeSpec）', async ()
   assert.equal(summary.error?.kind, 'validation');
   assert.match(summary.error?.message ?? '', /没有输出端口/);
 });
+
+test('同一毫秒连跑两次也生成不同 runId（辅助运行不覆盖运行记录）', async () => {
+  const host = new MockHost({ inputAnswers: { '这一章想写什么？': ANSWER } });
+  const engine = new Engine({
+    registry: createDefaultRegistry(),
+    host,
+    prices: PRICES,
+    now: () => 1000,
+  });
+
+  const first = await engine.run(simpleStory);
+  const second = await engine.run(simpleStory);
+
+  assert.notEqual(first.runId, second.runId);
+  assert.match(first.runId, /^run-rs-/);
+  assert.match(second.runId, /^run-rs-/);
+});

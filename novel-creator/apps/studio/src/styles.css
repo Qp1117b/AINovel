@@ -159,6 +159,32 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.entity {
+  padding: 7px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: rgba(122, 162, 255, 0.04);
+}
+.entity .who {
+  font-weight: 600;
+  font-size: 12px;
+}
+.entity .kind {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.entity small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
 .empty {
   color: var(--muted);
   font-size: 12px;

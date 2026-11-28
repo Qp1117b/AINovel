@@ -9,7 +9,8 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 53 个用例，node:test
+npm test             # 54 个用例，node:test
+npm run accept:long  # Mock 连写 10 章：预算不越界、实体不漂移、30 条运行记录合账
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
 npm run demo:long    # 连写 3 章：预算账 + BM25 命中
 npm run demo:migrate # 把 configs/ 里的真实 v1 配置迁移成图，并列出 warning
@@ -128,7 +129,16 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 章节总数：3  运行记录：3
 ```
 
-当前边界：`NextChapterResult.totalCost` 已把主链、抽取、审校三次运行合账，三次运行也各自落 `runs`；“连跑 10 章无漂移”与真实酒馆内一章尚未验收。
+10 章验收（`npm run accept:long`，Mock 宿主）：
+
+```
+第 1 章  69/900 tokens · 实体 2
+第 5 章 305/900 · 命中第1/2/3章 · 实体 2
+第 10 章 337/900 · 命中第1/2/3章 · 实体 2
+PASS：10 章、实体稳定 2 个、运行记录 30 条（每章主链+抽取+审校）
+```
+
+当前边界：`NextChapterResult.totalCost` 已把主链、抽取、审校三次运行合账，三次运行也各自落 `runs`；这里的 10 章跑在 MockHost 上，真实模型下的漂移与速度尚未验收。
 
 ## 目录
 
@@ -141,7 +151,7 @@ packages/
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
 ├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
-├─ tests/            # 53 个场景用例
+├─ tests/            # 54 个场景用例
 └─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
 ```
 

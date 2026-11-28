@@ -45,6 +45,9 @@ jobs:
       - name: Long-form demo (3 chapters)
         run: npm run demo:long
 
+      - name: Long-form acceptance (10 chapters)
+        run: npm run accept:long
+
       - name: v1 config migration demo
         run: npm run demo:migrate
 
