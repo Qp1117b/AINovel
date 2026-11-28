@@ -385,6 +385,23 @@ export function ChapterPreview({
     return () => window.clearTimeout(timer);
   }, [format, autoPlay, fastForward, typingDone, advanceOnly, choices, runtime.sceneId]);
 
+  useEffect(() => {
+    if (format !== 'galgame') return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.repeat || (event.code !== 'Space' && event.code !== 'Enter')) return;
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      event.preventDefault();
+      if (!typingDone) {
+        setTypedChars(dialogueContent.length);
+      } else if (advanceOnly && choices[0]?.enabled) {
+        choose(choices[0].edge.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [format, typingDone, dialogueContent.length, advanceOnly, choices]);
+
   const downloadManifest = (manifest: GameManifest): void => {
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1041,7 +1058,11 @@ export function ChapterPreview({
                         <div
                           className="gal-lines"
                           onClick={() => {
-                            if (!typingDone && scene) setTypedChars(dialogueContent.length);
+                            if (!typingDone && scene) {
+                              setTypedChars(dialogueContent.length);
+                              return;
+                            }
+                            if (advanceOnly && choices[0]?.enabled) choose(choices[0].edge.id);
                           }}
                         >
                           {visibleText.trim() && paragraphs(visibleText).map((part, index) => (
@@ -1059,7 +1080,7 @@ export function ChapterPreview({
                               从开头重玩
                             </button>
                           </div>
-                        ) : advanceOnly ? (
+                        ) : advanceOnly && typingDone ? (
                           <div className="gal-advance-row">
                             <button
                               className={`gal-advance${fastForward ? ' is-fast' : ''}`}
@@ -1099,13 +1120,14 @@ export function ChapterPreview({
                           </button>
                         </div>
                       </div>
-                      {!ending && !advanceOnly && choices.length > 0 && (
+                      {!ending && typingDone && !advanceOnly && choices.length > 0 && (
                         <div className="gal-choice-layer">
                           {choices.map((choice, index) => (
                             <button
                               key={choice.edge.id}
                               className="gal-choice"
                               disabled={!choice.enabled}
+                              style={{ animationDelay: `${index * 55}ms` } as CSSProperties}
                               onClick={() => choose(choice.edge.id)}
                             >
                               <span className="gal-choice-index">{String(index + 1).padStart(2, '0')}</span>
