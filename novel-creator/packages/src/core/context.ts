@@ -23,6 +23,8 @@ export interface NodeContext {
   output(portId: string, value: unknown): void;
   param<T>(id: string): T | undefined;
   paramOrDefault<T>(id: string, fallback: T): T;
+  /** 运行级变量（如长篇的 memory / recent / retrieved），不参与端口连线 */
+  var<T>(name: string): T | undefined;
   readonly host: HostPort;
   readonly signal: AbortSignal;
   log: NodeLogger;
@@ -41,6 +43,7 @@ export interface NodeContextInit {
   signal: AbortSignal;
   logger: NodeLogger;
   onToken?: (delta: string) => void;
+  vars?: Readonly<Record<string, unknown>>;
 }
 
 export interface NodeContextHandle {
@@ -123,6 +126,10 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
     paramOrDefault<T>(id: string, fallback: T): T {
       const value = this.param<T>(id);
       return value === undefined ? fallback : value;
+    },
+
+    var<T>(name: string): T | undefined {
+      return init.vars?.[name] as T | undefined;
     },
 
     stream(delta: string): void {

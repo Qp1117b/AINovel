@@ -1,6 +1,6 @@
-# @novel-creator/engine（P2 / M2）
+# @novel-creator/engine（P2–P4 基础）
 
-v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 仓储/章节服务**。
+v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 仓储/章节服务 + 长篇上下文**。
 不依赖 DOM、不依赖 SillyTavern 全局对象、不依赖浏览器 API；同一套内核可以在酒馆脚本、Electron、测试里跑。
 
 ## 快速验收
@@ -9,8 +9,9 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 31 个用例，node:test
+npm test             # 42 个用例，node:test
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
+npm run demo:long    # 连写 3 章：预算账 + BM25 命中
 npm run demo:migrate # 把 configs/ 里的真实 v1 配置迁移成图，并列出 warning
 ```
 
@@ -101,19 +102,45 @@ npm run build    # 产物 dist/
 
 `provider:'*' / model:'*'` 现在能兜底，未定价模型才进 `unknownModels`，不会因为酒馆默认模型名缺失就把成本算成 `null`。
 
+## 长篇模式（P4 基础）
+
+```
+章节指令 ─┐
+世界书 ───┤
+实体档案 ─┼→ context.assemble（预算/优先级）→ llm.generate → io.chapter
+上一章 ───┤                                    │
+BM25 检索 ┘                                     └→ 新章节进索引，供下一章检索
+```
+
+- **运行变量**：`engine.run(workflow, { vars })`，节点用 `ctx.var()` 读；变量计入断点指纹，指令变了不会复用旧上下文。
+- **预算装配**：`context.assemble` 按优先级 0/10/20/30/40 装 instruction / pinned / memory / recent / retrieved；必保段装不下就截断，非必保段直接丢弃，并逐段报告 token 与 used/budget。
+- **检索**：`Bm25Index` 零依赖，中文按字二元组切词；`EntityArchive` 只存稳定事实，增量合并去重。
+- **编排**：`LongFormService.nextChapter()` 负责「装配 → 生成 → 落库 → 新章进索引」，UI 不需要自己拼上下文。
+
+`npm run demo:long` 的真实输出（节选）：
+
+```
+第 1 章  completed  上下文：66/900 tokens · 检索命中：无
+第 2 章  completed  上下文：170/900 tokens · 检索命中：第1章
+第 3 章  completed  上下文：226/900 tokens · 检索命中：第2章 / 第1章
+章节总数：3  运行记录：3
+```
+
+当前边界：实体档案靠调用方 `remember()` 写入，**还没有 LLM 自动抽取**；“连跑 10 章无漂移”尚未验收；工作台仍只跑单章，长篇模式还没接 UI。
+
 ## 目录
 
 ```
 packages/
 ├─ src/core/         # graph / context / scheduler / checkpoint / ledger / engine
 ├─ src/host/         # MockHost · SillyTavernHost · ElectronHost · tokens
-├─ src/nodes/        # io.user_input · util.template · util.constant · llm.generate · io.chapter
-├─ src/templates/    # simple-story（端口名全部来自 NodeSpec）
+├─ src/nodes/        # io.user_input · util.template · util.constant · llm.generate · io.chapter · context.assemble
+├─ src/templates/    # simple-story · long-story（端口名全部来自 NodeSpec）
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
-├─ src/app/          # ChapterService
-├─ tests/            # 31 个场景用例
-└─ scripts/          # demo.ts · demo-migrate.ts
+├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
+├─ tests/            # 42 个场景用例
+└─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
 ```
 
 ## 三条不可违反的边界
@@ -122,13 +149,14 @@ packages/
 2. **端口 id 的唯一来源是 `NodeSpec`。** 模板、画布、节点实现都从这里取值；`util.template` 按 `{{占位符}}` 派生端口，也不许手写。
 3. **引擎只发事件，UI 不读内部状态。** `EngineEvent` 是唯一对外可观察面。
 
-## 尚未做（P3 起）
+## 尚未做（P5 起）
 
-- React 19 + React Flow 五区工作台（左导航 / 中画布 / 右属性 / 底部运行台 / 顶部项目），Shadow DOM 隔离酒馆样式
-- 浏览器 IndexedDB 分表仓储与 Electron better-sqlite3 仓储（当前只有 Memory / JSON 文件）
+- 实体档案的 LLM 自动抽取与一致性校验（当前靠 `remember()` 手工写入）
 - 控制流节点（branch / loop / merge）、子图复用、失败节点的可视化重跑
-- 长篇能力：上下文预算、实体档案、检索、一致性校验、半自动节奏（P4）
+- 长篇模式接进工作台（现在 UI 只跑单章）、新建项目向导、节点拖拽增删
+- Electron better-sqlite3 仓储与桌面端打包、灰度开关、诊断包、自动更新
 - 真实酒馆内跑通一章（需要本机开着 SillyTavern + TavernHelper 做接线验收）
+- “连跑 10 章无漂移”“新用户 10 分钟出第一章”“冷开 <300ms”三项验收尚未实测
 
 ## 已知取舍
 

@@ -1,0 +1,107 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { LongFormService } from '../src/app/long-form-service.ts';
+import { Engine } from '../src/core/index.ts';
+import { EntityArchive } from '../src/core/entities.ts';
+import { MockHost } from '../src/host/mock.ts';
+import { createDefaultRegistry } from '../src/nodes/index.ts';
+import { longStory } from '../src/templates/long-story.ts';
+import { MemoryRepo } from '../src/storage/repo.ts';
+
+const PRICES = [{ provider: 'mock', model: '*', inputPerMTok: 1, outputPerMTok: 2 }];
+
+function build(budgetTokens: number) {
+  const repo = new MemoryRepo();
+  const host = new MockHost();
+  const engine = new Engine({ registry: createDefaultRegistry(), host, prices: PRICES });
+  const archive = new EntityArchive();
+  archive.upsert({ name: '林风', type: '主角', facts: ['左臂有旧伤'] });
+  const service = new LongFormService(repo, engine, {
+    workflow: longStory,
+    projectId: 'p4',
+    projectTitle: '墓碑试炼',
+    worldbook: '墓碑试炼设定：每夜子时墓碑会移动，地下有第二次敲击。',
+    budgetTokens,
+    archive,
+  });
+  return { repo, host, engine, archive, service };
+}
+
+test('长篇服务：第一章装配成功，章节与运行记录落库', async () => {
+  const { repo, host, service } = build(1200);
+
+  const result = await service.nextChapter({
+    instruction: '林风第一次走进墓碑试炼，听见地下敲击声。',
+  });
+
+  assert.equal(result.summary.status, 'completed');
+  assert.equal(result.chapter?.index, 1);
+  assert.ok(result.chapter && result.chapter.content.length > 0);
+  assert.equal(host.chapters.length, 1, '宿主也收到章节');
+
+  const report = result.contextReport;
+  assert.ok(report, '应产出装配报告');
+  assert.equal(report?.budget, 1200);
+  assert.ok((report?.used ?? 9999) <= 1200);
+  assert.equal(report?.sections.find((s) => s.id === 'instruction')?.included, true);
+  assert.equal(report?.sections.find((s) => s.id === 'pinned')?.included, true);
+
+  assert.equal((await repo.listChapters('p4')).length, 1);
+  assert.equal((await repo.listRuns('p4')).length, 1);
+});
+
+test('长篇服务：第二章检索到第一章，且装配预算不超', async () => {
+  const { service } = build(1200);
+  await service.nextChapter({ instruction: '林风第一次走进墓碑试炼，听见地下敲击声。' });
+
+  const second = await service.nextChapter({
+    instruction: '苏婉婉在墓碑前追问林风旧伤的来历。',
+    title: '第二章：墓碑前的追问',
+  });
+
+  assert.equal(second.summary.status, 'completed');
+  assert.equal(second.chapter?.index, 2);
+  assert.ok(second.chapter?.content.includes('墓碑'), '正文应包含指令');
+  assert.ok(second.retrievedIds.includes('第1章'), `应检索到第1章，实际：${second.retrievedIds.join(',')}`);
+  assert.ok((second.contextReport?.used ?? 9999) <= 1200);
+  assert.equal(second.contextReport?.sections.find((s) => s.id === 'retrieved')?.included, true);
+});
+
+test('长篇服务：预算收紧时先丢检索、再丢上一章，指令与世界书必保', async () => {
+  const { service } = build(100);
+  await service.nextChapter({ instruction: '林风走进墓碑试炼。' });
+  const second = await service.nextChapter({
+    instruction: '苏婉婉追问林风墓碑下听见了什么。',
+  });
+
+  const report = second.contextReport;
+  assert.ok(report);
+  assert.ok((report?.used ?? 9999) <= 100);
+  assert.ok((report?.dropped.length ?? 0) >= 1, `应有段落被丢弃：${JSON.stringify(report?.dropped)}`);
+  assert.equal(report?.sections.find((s) => s.id === 'instruction')?.included, true);
+  assert.equal(report?.sections.find((s) => s.id === 'pinned')?.included, true);
+});
+
+test('断点：runId 相同但运行变量变化时不得复用旧节点', async () => {
+  const { engine } = build(1200);
+
+  const first = await engine.run(longStory, {
+    runId: 'same',
+    vars: { instruction: '林风走进墓碑试炼', pinned: '设定A' },
+  });
+  assert.equal(first.status, 'completed');
+
+  const second = await engine.run(longStory, {
+    runId: 'same',
+    resume: true,
+    vars: { instruction: '苏婉婉追问旧伤', pinned: '设定B' },
+  });
+
+  assert.equal(second.status, 'completed');
+  assert.equal(
+    second.records.some((r) => r.status === 'reused'),
+    false,
+    '变量变了还复用会导致上下文错章',
+  );
+});

@@ -44,6 +44,8 @@ export interface RunOptions {
   maxConcurrency?: number;
   nodeTimeoutMs?: number;
   retry?: Partial<RetryPolicy>;
+  /** 运行级变量：长篇上下文等由服务层注入，节点用 ctx.var() 读取 */
+  vars?: Record<string, unknown>;
 }
 
 export interface RunSummary {
@@ -125,6 +127,7 @@ export class Engine {
     const outputs = new Map<string, unknown>();
     const records: NodeExecutionRecord[] = [];
     const ledger = new UsageLedger(this.prices, this.budget);
+    const vars = options.vars ?? {};
 
     const controller = new AbortController();
     const external = options.signal;
@@ -160,6 +163,7 @@ export class Engine {
             nodeTimeoutMs,
             runSignal: controller.signal,
             emit: this.onEvent,
+            vars,
           });
         },
       });
@@ -204,6 +208,7 @@ export class Engine {
     nodeTimeoutMs: number;
     runSignal: AbortSignal;
     emit: EventSink;
+    vars: Record<string, unknown>;
   }): Promise<void> {
     const { nodeId, index, outputs, records, ledger, runSignal, emit, retry, nodeTimeoutMs } = args;
     const node = index.nodeById.get(nodeId);
@@ -213,7 +218,15 @@ export class Engine {
     const spec = this.registry.specFor(node);
     if (!impl || !spec) throw new EngineError('validation', `未注册的节点类型：${node.type}`, nodeId);
 
-    const inputHash = this.fingerprint(node.id, node.type, node.params, spec.inputs.map((p) => p.id), index, outputs);
+    const inputHash = this.fingerprint(
+      node.id,
+      node.type,
+      node.params,
+      spec.inputs.map((p) => p.id),
+      index,
+      outputs,
+      args.vars,
+    );
     const startedAt = this.now();
 
     if (args.resume) {
@@ -258,6 +271,7 @@ export class Engine {
         signal,
         logger: () => {},
         onToken: (delta) => emit({ type: 'token', nodeId: node.id, delta }),
+        vars: args.vars,
       });
 
       emit({ type: 'node.start', runId: args.runId, nodeId: node.id, nodeType: node.type, attempt });
@@ -362,6 +376,7 @@ export class Engine {
     portIds: string[],
     index: GraphIndex,
     outputs: Map<string, unknown>,
+    vars: Record<string, unknown>,
   ): string {
     const inbound = portIds.map((portId) => {
       const refs = index.incoming.get(`${nodeId}:${portId}`) ?? [];
@@ -374,7 +389,7 @@ export class Engine {
       };
     });
 
-    return hashOf({ type: nodeType, params, inbound });
+    return hashOf({ type: nodeType, params, inbound, vars });
   }
 }
 

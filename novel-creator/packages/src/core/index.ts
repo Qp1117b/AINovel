@@ -18,6 +18,13 @@ export { checkParams, parseWorkflow } from './schema.ts';
 export { createNodeContext } from './context.ts';
 export type { LogLevel, NodeContext, NodeLogger } from './context.ts';
 export type { EngineEvent, EventSink } from './events.ts';
+export { assembleContext } from './context-budget.ts';
+export type { AssembledContext, ContextReport, ContextSection, SectionReport } from './context-budget.ts';
+export { estimateTokens, truncateToTokens } from './tokens.ts';
+export { Bm25Index, snippetAround, tokenize } from './bm25.ts';
+export type { Bm25Doc, Bm25Hit } from './bm25.ts';
+export { EntityArchive } from './entities.ts';
+export type { EntityRecord } from './entities.ts';
 export type {
   ChapterDraft,
   GenerateTextRequest,

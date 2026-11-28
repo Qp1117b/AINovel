@@ -1,17 +1,18 @@
 /**
  * nodes/index —— 节点清单
- * P1 只带 4 个节点：够把一条真实链路跑通，其余在 P2 按需迁移。
+ * P1 带 5 个基础节点；P4 增加上下文装配，长篇链路靠它控制预算。
  */
 
 import type { NodeImplementation } from '../core/registry.ts';
 import { createRegistry } from '../core/registry.ts';
+import assemble from './context/assemble.ts';
 import chapter from './io/chapter.ts';
 import userInput from './io/user-input.ts';
 import generate from './llm/generate.ts';
 import constant from './util/constant.ts';
 import template from './util/template.ts';
 
-export const implementations: NodeImplementation[] = [userInput, chapter, generate, template, constant];
+export const implementations: NodeImplementation[] = [userInput, chapter, generate, template, constant, assemble];
 
 export function createDefaultRegistry() {
   return createRegistry(implementations);
