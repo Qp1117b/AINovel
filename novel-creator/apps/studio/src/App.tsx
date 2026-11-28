@@ -474,7 +474,9 @@ export function App() {
             <span className="idx">{c.index}</span>
             <span className="t">
               {c.title}
-              {c.status === 'revised' && <span className="rev">修订</span>}
+              {c.status === 'revised' && (
+                <span className="rev">{c.revisions?.length ? `修订 ${c.revisions.length}` : '修订'}</span>
+              )}
               <small>{c.content.slice(0, 60)}</small>
             </span>
           </div>

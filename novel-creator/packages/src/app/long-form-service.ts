@@ -363,6 +363,11 @@ export class LongFormService {
       content,
       title: title?.trim() ? title.trim() : chapter.title,
       status: transitionChapter(current, 'revise'),
+      updatedAt: Date.now(),
+      revisions: [
+        ...(chapter.revisions ?? []),
+        { content: chapter.content, title: chapter.title, at: Date.now(), status: current },
+      ].slice(-20),
     };
     await this.repo.putChapter(updated);
 

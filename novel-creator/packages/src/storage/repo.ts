@@ -29,6 +29,13 @@ export interface DraftReview {
   totalCost: number | null;
 }
 
+export interface ChapterRevision {
+  content: string;
+  title: string;
+  at: number;
+  status?: ChapterState;
+}
+
 export interface ChapterRecord {
   id: string;
   projectId: string;
@@ -37,12 +44,15 @@ export interface ChapterRecord {
   title: string;
   content: string;
   createdAt: number;
+  updatedAt?: number;
   /** 缺省视为 approved，兼容旧数据 */
   status?: ChapterState;
   /** 待审草稿抽取到、但尚未并入档案的实体 */
   pendingEntities?: EntityRecord[];
   /** 待审草稿的审校结果，刷新后仍能还原预算账与问题列表 */
   pendingReview?: DraftReview;
+  /** 人工修订前的旧稿（最多保留 20 版） */
+  revisions?: ChapterRevision[];
 }
 
 export interface RunRecord {

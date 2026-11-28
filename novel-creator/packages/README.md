@@ -121,7 +121,7 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 - **编排**：`LongFormService.nextChapter()` 负责「装配 → 生成 → 落库 → 新章进索引 → 抽取/审校」，UI 不需要自己拼上下文。
 - **人审闸门**：`nextChapter({ preview: true })` 只生成 `pending_review` 草稿（不发布章节、不并档案），刷新/重启后仍能恢复；`approvePending()` 才发布，`discardPending()` 标记为 rejected。一致性审校始终对照“本章之前”的档案，草稿新事实不会自我背书。
 - **章节状态机**：`draft → pending_review → approved ⇄ revised / rejected`，非法迁移直接抛错；旧记录缺 `status` 时按 `approved` 兼容。草稿的预算账、审校问题、待并入实体都随草稿持久化。
-- **人工修订**：`reviseChapter(index, content)` 把已发布章节迁到 `revised`，写回仓储并重建 BM25 索引；草稿不可直接修订。
+- **人工修订**：`reviseChapter(index, content)` 把已发布章节迁到 `revised`，写回仓储并重建 BM25 索引；旧稿保留最近 20 版；草稿不可直接修订。
 
 `npm run demo:long` 的真实输出（节选）：
 

@@ -98,6 +98,12 @@ test('人工修订：已发布章节 → revised，草稿不可修订', async ()
   const revised = await service.reviseChapter(1, '澪在墓碑前唱了一首没有歌词的歌。');
   assert.equal(revised.status, 'revised');
   assert.match(revised.content, /没有歌词/);
+  assert.equal(revised.revisions?.length, 1);
+  assert.match(revised.revisions?.[0]?.content ?? '', /显形/);
+
+  const again = await service.reviseChapter(1, '澪把歌唱完，墓碑安静下来。');
+  assert.equal(again.revisions?.length, 2);
+  assert.match(again.revisions?.[1]?.content ?? '', /没有歌词/);
   assert.equal((await repo.listChapters('p4-gate'))[0]?.status, 'revised');
 
   const draftService = makeService(new MemoryRepo());
