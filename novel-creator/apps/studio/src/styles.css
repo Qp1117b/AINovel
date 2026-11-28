@@ -3565,6 +3565,14 @@ button.ghost {
   margin: 0 auto;
 }
 .gal-stage {
+  --gal-inset: 22px;
+  --gal-pad: 14px;
+  --gal-font-size: 12.5px;
+  --gal-line-height: 1.72;
+  --gal-dialogue-max: 50%;
+  --gal-choice-min: 240px;
+  --gal-gap: 7px;
+  --gal-figure-max: 42%;
   position: relative;
   aspect-ratio: 16 / 9;
   overflow: hidden;
@@ -3638,14 +3646,14 @@ button.ghost {
   position: absolute;
   left: 8%;
   right: 8%;
-  bottom: 28%;
+  bottom: calc(var(--gal-dialogue-max) - 22%);
   display: flex;
   justify-content: center;
   gap: 8%;
   pointer-events: none;
 }
 .gal-standings img {
-  max-height: 42vh;
+  max-height: var(--gal-figure-max);
   max-width: 34%;
   object-fit: contain;
   filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.55));
@@ -3697,14 +3705,14 @@ button.ghost {
 }
 .gal-dialogue {
   position: absolute;
-  left: 22px;
-  right: 22px;
-  bottom: 18px;
+  left: var(--gal-inset);
+  right: var(--gal-inset);
+  bottom: var(--gal-inset);
   z-index: 5;
-  max-height: 50%;
+  max-height: var(--gal-dialogue-max);
   display: flex;
   flex-direction: column;
-  padding: 14px 17px 13px;
+  padding: var(--gal-pad) calc(var(--gal-pad) + 3px) calc(var(--gal-pad) - 1px);
   border-radius: 11px;
   border: 1px solid rgba(205, 172, 180, 0.34);
   background: rgba(7, 9, 15, 0.88);
@@ -3718,7 +3726,8 @@ button.ghost {
   letter-spacing: 0.8px;
 }
 .gal-lines {
-  max-height: 104px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   margin: 6px 0 8px;
   cursor: pointer;
@@ -3727,8 +3736,8 @@ button.ghost {
   margin: 0 0 5px;
   color: #d0d2da;
   font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
-  font-size: 12.5px;
-  line-height: 1.72;
+  font-size: var(--gal-font-size);
+  line-height: var(--gal-line-height);
 }
 .gal-caret {
   display: inline-block;
@@ -3743,11 +3752,13 @@ button.ghost {
   to { opacity: 0; }
 }
 .gal-choices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gal-gap);
 }
 .gal-choices button {
+  flex: 1 1 var(--gal-choice-min);
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 7px;
   border: 1px solid rgba(180, 150, 159, 0.36);

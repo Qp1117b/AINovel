@@ -185,6 +185,8 @@ export {
   parseGalgameBeats,
   parseGalgameLines,
 } from './galgame-stage.ts';
+export { buildGalgameLayout } from './galgame-layout.ts';
+export type { GalgameDensity, GalgameLayoutInput, GalgameLayoutPlan } from './galgame-layout.ts';
 export type {
   GalgameBeat,
   GalgameCgEntry,

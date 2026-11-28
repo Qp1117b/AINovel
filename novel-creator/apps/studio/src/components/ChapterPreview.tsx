@@ -7,6 +7,7 @@ import {
   auditStatusLabel,
   buildFormatExport,
   buildFormatRepairPlan,
+  buildGalgameLayout,
   buildGalgameStagePlan,
   buildRepairWorkflowFragment,
   buildGameManifest,
@@ -224,6 +225,16 @@ export function ChapterPreview({
       ? galgameScene.lines.map((line) => (line.narrative ? line.text : `${line.speaker}：${line.text}`)).join('\n')
       : (scene?.content ?? '');
   const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
+  const galgameLayout = useMemo(
+    () =>
+      buildGalgameLayout(profiles.galgame, {
+        chars: dialogueContent.replace(/\s/g, '').length,
+        lines: galgameScene?.lines.length ?? 0,
+        choices: choices.length,
+        figures: galgameScene?.figures.length ?? 0,
+      }),
+    [profiles.galgame, dialogueContent.length, galgameScene, choices.length],
+  );
   const galgameSpeed = profileNumber(profiles.galgame, 'textSpeed', 28);
   const galgameDialogueOpacity = profileNumber(profiles.galgame, 'dialogueOpacity', 0.88);
   const showStanding = profileBool(profiles.galgame, 'showStanding', true);
@@ -931,7 +942,12 @@ export function ChapterPreview({
             <div className="gal-wrap">
               <div
                 className="gal-stage"
-                style={{ aspectRatio: `${profiles.galgame.width} / ${profiles.galgame.height}` }}
+                style={
+                  {
+                    aspectRatio: `${profiles.galgame.width} / ${profiles.galgame.height}`,
+                    ...galgameLayout.cssVars,
+                  } as CSSProperties
+                }
               >
                 {(() => {
                   const plan = galgamePlan.scenes.find((item) => item.sceneId === scene.id);
@@ -1058,7 +1074,8 @@ export function ChapterPreview({
                     <div className="gal-beats-head">
                       <span>演出序列</span>
                       <small>
-                        {plan.beats.length} 拍 · {directives} 条指令
+                        {plan.beats.length} 拍 · {directives} 条指令 · {galgameLayout.density}{' '}
+                        {galgameLayout.fontPx}px
                         {galgamePlan.warnings.length > 0 ? ` · ${galgamePlan.warnings.length} 条告警` : ''}
                       </small>
                     </div>
@@ -1109,7 +1126,8 @@ export function ChapterPreview({
               <div className="gal-caption">
                 <span>
                   演出预览：{galgameSpeed}ms/字 · 对话框 {Math.round(galgameDialogueOpacity * 100)}% · BGM{' '}
-                  {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}%
+                  {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}% · 布局{' '}
+                  {galgameLayout.density} {galgameLayout.fontPx}px/{galgameLayout.lineHeight}
                 </span>
                 <small>
                   WebGAL 导出按“角色：台词”解析；演出指令支持背景 / CG / 立绘 / BGM / 语音 / 等待；终局场景自动生成结局。
