@@ -20,6 +20,8 @@ import {
   buildGameManifest,
   buildStoryboard,
   buildVideoAudioPlan,
+  buildVideoSubtitleCues,
+  videoSubtitleAt,
   buildZip,
   describeProfile,
   evaluateFormatGate,
@@ -444,6 +446,8 @@ export function ChapterPreview({
   const videoCue = videoCursor.shot
     ? videoAudioPlan.cues.find((cue) => cue.index === videoCursor.shot!.index + 1) ?? null
     : null;
+  const videoSubtitles = useMemo(() => buildVideoSubtitleCues(shots), [shots]);
+  const videoSubtitle = videoSubtitleAt(videoSubtitles, videoTick);
 
   useEffect(() => () => {
     if (exportTimer.current) window.clearTimeout(exportTimer.current);
@@ -1893,7 +1897,9 @@ export function ChapterPreview({
                     )}
                     {burnSubtitles && (
                       <div className="cp-video-subtitle" style={{ fontSize: `${subtitleSize}px` }}>
-                        {videoCursor.shot?.text.slice(0, 90) || '旁白待生成'}
+                        {videoSubtitle
+                          ? videoSubtitle.lines.map((line, index) => <span key={`${videoSubtitle.index}-${index}`}>{line}</span>)
+                          : '旁白待生成'}
                       </div>
                     )}
                   </div>

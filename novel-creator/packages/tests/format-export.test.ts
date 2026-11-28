@@ -201,8 +201,10 @@ test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () 
   const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;
   const csv = bundle.files.find((file) => file.name.endsWith('.csv'))!.content;
   const manifest = JSON.parse(bundle.files.find((file) => file.name.endsWith('render.json'))!.content);
-  assert.match(srt, /00:00:00,000 --> 00:00:12,000/);
+  assert.match(srt, /00:00:00,000 --> 00:00:0[0-9],[0-9]{3}/);
   assert.match(srt, /子时将近/);
+  assert.ok(manifest.subtitles.length > manifest.shots.length);
+  assert.equal(manifest.settings.subtitleMaxChars, 36);
   assert.ok(csv.startsWith('\ufeff序号'));
   assert.equal(manifest.settings.fps, '60');
   assert.equal(manifest.settings.secondsPerShot, 12);
@@ -224,8 +226,8 @@ test('video export：逐镜调度覆盖时长、景别与运镜，并同步 CSV/
   const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;
   const csv = bundle.files.find((file) => file.name.endsWith('.csv'))!.content;
   const manifest = JSON.parse(bundle.files.find((file) => file.name.endsWith('render.json'))!.content);
-  assert.match(srt, /00:00:00,000 --> 00:00:03,000/);
-  assert.match(srt, /00:00:03,000 --> 00:00:08,000/);
+  assert.match(srt, /00:00:00,000 --> 00:00:0[0-2],[0-9]{3}/);
+  assert.match(srt, /00:00:03,000 --> 00:00:0[3-7],[0-9]{3}/);
   assert.match(csv, /"近景","推镜"/);
   assert.match(csv, /"远景","左摇"/);
   assert.match(csv, /"叠化"/);

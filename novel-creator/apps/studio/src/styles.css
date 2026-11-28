@@ -5014,6 +5014,9 @@ button.ghost {
   text-align: center;
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
 }
+.cp-video-subtitle span {
+  display: block;
+}
 .cp-video-controls {
   display: flex;
   align-items: center;

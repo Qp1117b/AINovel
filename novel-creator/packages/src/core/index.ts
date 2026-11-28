@@ -336,6 +336,15 @@ export type {
   VideoAudioPlan,
   VideoAudioRef,
 } from './video-audio.ts';
+export {
+  VIDEO_SUBTITLE_MAX_CHARS,
+  VIDEO_SUBTITLE_MAX_LINE_CHARS,
+  buildVideoSubtitleCues,
+  splitSubtitleText,
+  videoSubtitleAt,
+  wrapSubtitleLines,
+} from './video-subtitles.ts';
+export type { VideoSubtitleCue } from './video-subtitles.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export {

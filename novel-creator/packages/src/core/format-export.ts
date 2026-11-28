@@ -35,6 +35,7 @@ import {
   type ShotDirectionMap,
 } from './video-directing.ts';
 import { buildVideoAudioPlan } from './video-audio.ts';
+import { buildVideoSubtitleCues } from './video-subtitles.ts';
 
 export interface ExportFile {
   name: string;
@@ -991,8 +992,9 @@ function buildVideoExport(
     cursor = end;
     return { shot, start, end };
   });
-  const srt = cues
-    .map(({ shot, start, end }, index) => `${index + 1}\n${srtTime(start)} --> ${srtTime(end)}\n${shot.text.trim() || shot.title}\n`)
+  const srtCues = buildVideoSubtitleCues(directedShots);
+  const srt = srtCues
+    .map((cue) => `${cue.index + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.lines.join('\n')}\n`)
     .join('\n');
   const csv = [
     '\ufeff序号,场景ID,标题,开始(秒),结束(秒),时长(秒),景别,运镜,转场,画面,片段,字幕',
@@ -1027,6 +1029,8 @@ function buildVideoExport(
       fps: profileText(profiles.video, 'fps', '30'),
       secondsPerShot,
       subtitleSize: profileNumber(profiles.video, 'subtitleSize', 18),
+      subtitleMaxChars: 36,
+      subtitleCues: srtCues.length,
       burnSubtitles: profileBool(profiles.video, 'burnSubtitles', true),
       letterbox: profileBool(profiles.video, 'letterbox', false),
       shotDirections: Object.keys(directed).length,
@@ -1041,6 +1045,14 @@ function buildVideoExport(
       sfx: audioPlan.tracks.sfx,
       warnings: audioPlan.warnings,
     },
+    subtitles: srtCues.map((cue) => ({
+      index: cue.index + 1,
+      shotIndex: cue.shotIndex + 1,
+      start: cue.start,
+      end: cue.end,
+      text: cue.text,
+      lines: cue.lines,
+    })),
     shots: cues.map(({ shot, start, end }) => ({
       index: shot.index + 1,
       sceneId: shot.sceneId,
@@ -1075,7 +1087,7 @@ function buildVideoExport(
       {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
-        content: `# ${title} · 视频导出\n\n- \`${slug}.srt\`：按分镜时长生成的字幕轨。\n- \`${slug}-storyboard.csv\`：剪映/达芬奇/Excel 可读的分镜表，含景别、运镜与转场。\n- \`${slug}-audio-plan.json\`：逐镜旁白、原声、BGM 与音效引用；缺原声的镜头已列入 warnings。\n- \`${slug}-render.json\`：${profiles.video.width}×${profiles.video.height} · ${profileText(profiles.video, 'fps', '30')}fps · 单镜 ${secondsPerShot}s 的渲染清单，含转场与音频轨统计。\n- 当前交付的是预演、渲染清单与音频轨计划；真实片段合成、TTS 旁白和转场叠加仍由剪映/FFmpeg 完成。\n`,
+        content: `# ${title} · 视频导出\n\n- \`${slug}.srt\`：按旁白分句生成的字幕轨，单条 ≤36 字、最多两行，每行 ≤18 字。\n- \`${slug}-storyboard.csv\`：剪映/达芬奇/Excel 可读的分镜表，含景别、运镜与转场。\n- \`${slug}-audio-plan.json\`：逐镜旁白、原声、BGM 与音效引用；缺原声的镜头已列入 warnings。\n- \`${slug}-render.json\`：${profiles.video.width}×${profiles.video.height} · ${profileText(profiles.video, 'fps', '30')}fps · 单镜 ${secondsPerShot}s 的渲染清单，含转场、音频轨统计与逐条字幕时间。\n- 当前交付的是预演、渲染清单与音频轨计划；真实片段合成、TTS 旁白和转场叠加仍由剪映/FFmpeg 完成。\n`,
       },
     ],
     notes: ['视频导出是“分镜 + 字幕 + 音频轨 + 渲染清单”，不是已渲染成片。'],
