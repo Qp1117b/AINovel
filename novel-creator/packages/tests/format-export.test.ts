@@ -159,6 +159,31 @@ test('galgame export：场景 CG 覆盖背景与立绘，台词按角色前缀�
   assert.ok(assets.assets.some((item: { role: string }) => item.role === 'cg'));
 });
 
+test('galgame 演出指令：背景、CG、立绘、等待、语音按正文顺序输出', () => {
+  const directed: StoryGraph = {
+    ...story,
+    scenes: story.scenes.map((scene) =>
+      scene.id === 's1'
+        ? {
+            ...scene,
+            content:
+              '[bg]\n苏婉婉：「你终于来了。」\n[cg]\n[立绘:1]\n[等待:900]\n[语音]\n[隐藏立绘]\n林风：听见了吗？',
+            media: [...(scene.media ?? []), image('cg1', 'cg', '苏婉婉回眸 CG')],
+          }
+        : scene,
+    ),
+  };
+  const script = buildWebGalScript(directed, '第 6 章', [audio('voice1', 'voice')]);
+  assert.match(script, /changeBg:bg_s1_1\.png -next;/);
+  assert.match(script, /changeBg:cg_s1_1\.png -next;/);
+  assert.match(script, /changeFigure:fig_s1_1\.png -left -next;/);
+  assert.match(script, /wait:900;/);
+  assert.match(script, /playVoice:voice_s1_1\.mp3;/);
+  assert.match(script, /changeFigure:none -next;/);
+  assert.match(script, /苏婉婉:你终于来了。;/);
+  assert.match(script, /林风:听见了吗？;/);
+});
+
 test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () => {
   const bundle = buildFormatExport(story, '第 6 章', 'video', { profiles, generatedAt });
   const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;

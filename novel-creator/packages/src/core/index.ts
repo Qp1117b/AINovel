@@ -182,10 +182,14 @@ export {
 export type { CharacterCard, CreateCharacterCardOptions } from './character-card.ts';
 export {
   buildGalgameStagePlan,
+  parseGalgameBeats,
   parseGalgameLines,
 } from './galgame-stage.ts';
 export type {
+  GalgameBeat,
   GalgameCgEntry,
+  GalgameDirective,
+  GalgameDirectiveType,
   GalgameLine,
   GalgameStagePlan,
   GalgameStageScene,

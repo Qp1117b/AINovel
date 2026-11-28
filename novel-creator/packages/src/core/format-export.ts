@@ -14,7 +14,7 @@ import {
   profileText,
   type FormatProfiles,
 } from './format-settings.ts';
-import { parseGalgameLines } from './galgame-stage.ts';
+import { parseGalgameBeats } from './galgame-stage.ts';
 import {
   mainlineScenes,
   type ChapterFormat,
@@ -684,8 +684,8 @@ function webGalEffects(effects: StoryEffect[] | undefined): string[] {
 function buildWebGalAssets(
   graph: StoryGraph,
   chapterMedia: MediaAsset[],
-): { assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }>; byScene: Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined }> } {
-  const byScene = new Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined }>();
+): { assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }>; byScene: Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined; voice: MediaAsset | undefined }> } {
+  const byScene = new Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined; voice: MediaAsset | undefined }>();
   const assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }> = [];
   const bgm = chapterMedia.find((asset) => asset.kind === 'audio' && asset.role === 'bgm');
   const voice = chapterMedia.find((asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(asset.role ?? ''));
@@ -694,15 +694,16 @@ function buildWebGalAssets(
     const cg = cgOf(scene);
     const figures = standingsOf(scene, chapterMedia);
     const sceneBgm = audioOf(scene, chapterMedia, ['bgm']) ?? bgm;
-    byScene.set(scene.id, { bg, cg, figures, bgm: sceneBgm });
+    const sceneVoice = audioOf(scene, chapterMedia, ['voice', 'voiceover']) ?? voice;
+    byScene.set(scene.id, { bg, cg, figures, bgm: sceneBgm, voice: sceneVoice });
     if (bg) assets.push({ file: assetFileName('bg', scene, bg, 0), url: bg.url, kind: bg.kind, role: bg.role ?? 'background', sceneId: scene.id });
     if (cg) assets.push({ file: assetFileName('cg', scene, cg, 0), url: cg.url, kind: cg.kind, role: 'cg', sceneId: scene.id });
     figures.forEach((figure, index) => {
       assets.push({ file: assetFileName('fig', scene, figure, index), url: figure.url, kind: figure.kind, role: figure.role ?? 'standing', sceneId: scene.id });
     });
     if (sceneBgm) assets.push({ file: assetFileName('bgm', scene, sceneBgm, 0), url: sceneBgm.url, kind: sceneBgm.kind, role: 'bgm', sceneId: scene.id });
-    if (voice && !assets.some((item) => item.url === voice.url)) {
-      assets.push({ file: assetFileName('voice', scene, voice, 0), url: voice.url, kind: voice.kind, role: voice.role ?? 'voice', sceneId: scene.id });
+    if (sceneVoice) {
+      assets.push({ file: assetFileName('voice', scene, sceneVoice, 0), url: sceneVoice.url, kind: sceneVoice.kind, role: sceneVoice.role ?? 'voice', sceneId: scene.id });
     }
   });
   return { assets, byScene };
@@ -744,8 +745,58 @@ export function buildWebGalScript(graph: StoryGraph, chapterTitle: string, chapt
     }
     if (media?.bgm) lines.push(`bgm:${assetFileName('bgm', scene, media.bgm, 0)};`);
     lines.push(`旁白:【${webGalChoiceText(scene.title)}】;`);
-    for (const part of parseGalgameLines(scene.content)) {
-      lines.push(`${part.narrative ? '旁白' : webGalChoiceText(part.speaker)}:${webGalChoiceText(part.text)};`);
+    for (const beat of parseGalgameBeats(scene.content).beats) {
+      if (beat.line) {
+        const part = beat.line;
+        lines.push(`${part.narrative ? '旁白' : webGalChoiceText(part.speaker)}:${webGalChoiceText(part.text)};`);
+        continue;
+      }
+      const directive = beat.directive!;
+      if (directive.type === 'background') {
+        if (media?.bg) lines.push(`changeBg:${assetFileName('bg', scene, media.bg, 0)} -next;`);
+        else lines.push('// [背景] 当前场景没有背景资产');
+        continue;
+      }
+      if (directive.type === 'cg') {
+        if (media?.cg) {
+          lines.push(`changeBg:${assetFileName('cg', scene, media.cg, 0)} -next;`);
+          lines.push('changeFigure:none -next;');
+        } else {
+          lines.push('// [CG] 当前场景没有挂载 role=cg 资产');
+        }
+        continue;
+      }
+      if (directive.type === 'hide') {
+        lines.push('changeFigure:none -next;');
+        continue;
+      }
+      if (directive.type === 'figures') {
+        const shown = (directive.figures ?? [1]).map((index) => media?.figures[index - 1]).filter(Boolean);
+        if (shown.length === 0) {
+          lines.push(`// [立绘:${(directive.figures ?? [1]).join(',')}] 当前场景没有对应立绘`);
+        } else {
+          shown.forEach((figure, index) => {
+            const position = index === 0 ? '-left' : '-right';
+            lines.push(`changeFigure:${assetFileName('fig', scene, figure!, index)} ${position} -next;`);
+          });
+        }
+        continue;
+      }
+      if (directive.type === 'bgm') {
+        if (media?.bgm) lines.push(`bgm:${assetFileName('bgm', scene, media.bgm, 0)};`);
+        else lines.push('// [BGM] 当前章节没有 BGM 资产');
+        continue;
+      }
+      if (directive.type === 'voice') {
+        if (media?.voice) lines.push(`playVoice:${assetFileName('voice', scene, media.voice, 0)};`);
+        else lines.push('// [语音] 当前章节没有语音资产');
+        continue;
+      }
+      if (directive.type === 'wait') {
+        lines.push(`wait:${directive.ms ?? 600};`);
+        continue;
+      }
+      lines.push(`// ${directive.raw} 为预览效果，WebGAL 需自定义动画`);
     }
     lines.push('');
 

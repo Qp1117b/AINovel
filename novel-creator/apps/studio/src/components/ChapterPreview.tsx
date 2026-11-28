@@ -25,6 +25,8 @@ import {
   type FormatGatePolicy,
   type FormatProfiles,
   type FormatProfile,
+  type GalgameBeat,
+  type GalgameDirectiveType,
   type GameManifest,
   type MediaAsset,
   type RepairWorkflowFragment,
@@ -82,6 +84,28 @@ function pickAudio(assets: MediaAsset[], roles: string[]): MediaAsset | undefine
 function paragraphs(text: string) {
   const blocks = text.split(/\n+/).map((part) => part.trim()).filter(Boolean);
   return blocks.length > 0 ? blocks : ['本场景还没有正文。'];
+}
+
+const DIRECTIVE_LABEL: Record<GalgameDirectiveType, string> = {
+  background: '背景',
+  cg: 'CG',
+  figures: '立绘',
+  hide: '隐藏立绘',
+  bgm: 'BGM',
+  voice: '语音',
+  wait: '等待',
+  flash: '闪白',
+  shake: '震动',
+  black: '黑屏',
+};
+
+function beatLabel(beat: GalgameBeat): string {
+  if (beat.line) return beat.line.narrative ? '旁白' : beat.line.speaker;
+  const directive = beat.directive;
+  if (!directive) return beat.raw;
+  if (directive.type === 'wait') return `等待 ${directive.ms ?? 0}ms`;
+  if (directive.type === 'figures') return `立绘 ${(directive.figures ?? [1]).join('/')}`;
+  return DIRECTIVE_LABEL[directive.type];
 }
 
 function clock(seconds: number): string {
@@ -194,6 +218,11 @@ export function ChapterPreview({
 
   const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
   const galgamePlan = useMemo(() => buildGalgameStagePlan(story, chapterMedia ?? []), [story, chapterMedia]);
+  const galgameScene = galgamePlan.scenes.find((item) => item.sceneId === scene?.id);
+  const dialogueContent =
+    format === 'galgame' && galgameScene
+      ? galgameScene.lines.map((line) => (line.narrative ? line.text : `${line.speaker}：${line.text}`)).join('\n')
+      : (scene?.content ?? '');
   const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
   const galgameSpeed = profileNumber(profiles.galgame, 'textSpeed', 28);
   const galgameDialogueOpacity = profileNumber(profiles.galgame, 'dialogueOpacity', 0.88);
@@ -220,8 +249,8 @@ export function ChapterPreview({
   const letterbox = profileBool(profiles.video, 'letterbox', false);
   const ending = choices.length === 0;
   const locked = choices.length > 0 && choices.every((choice) => !choice.enabled);
-  const typingDone = !scene || typedChars >= scene.content.length;
-  const visibleText = scene ? scene.content.slice(0, Math.min(typedChars, scene.content.length)) : '';
+  const typingDone = !scene || typedChars >= dialogueContent.length;
+  const visibleText = scene ? dialogueContent.slice(0, Math.min(typedChars, dialogueContent.length)) : '';
   const totalVideo = shots.reduce((sum, shot) => sum + shot.duration, 0);
   const videoCursor = useMemo(() => {
     let start = 0;
@@ -257,7 +286,7 @@ export function ChapterPreview({
       setTypedChars(0);
       return;
     }
-    const total = scene.content.length;
+    const total = dialogueContent.length;
     setTypedChars(0);
     const timer = setInterval(() => {
       setTypedChars((current) => {
@@ -269,7 +298,7 @@ export function ChapterPreview({
       });
     }, Math.max(8, galgameSpeed));
     return () => clearInterval(timer);
-  }, [format, galgameSpeed, runtime.sceneId, scene?.content.length]);
+  }, [format, galgameSpeed, runtime.sceneId, dialogueContent.length]);
 
   const choose = (edgeId: string): void => {
     try {
@@ -983,7 +1012,7 @@ export function ChapterPreview({
                         <div
                           className="gal-lines"
                           onClick={() => {
-                            if (!typingDone && scene) setTypedChars(scene.content.length);
+                            if (!typingDone && scene) setTypedChars(dialogueContent.length);
                           }}
                         >
                           {visibleText.trim() && paragraphs(visibleText).map((part, index) => (
@@ -1020,6 +1049,34 @@ export function ChapterPreview({
                   );
                 })()}
               </div>
+              {(() => {
+                const plan = galgamePlan.scenes.find((item) => item.sceneId === scene.id);
+                if (!plan || plan.beats.length === 0) return null;
+                const directives = plan.beats.filter((beat) => beat.kind === 'directive').length;
+                return (
+                  <div className="gal-beats">
+                    <div className="gal-beats-head">
+                      <span>演出序列</span>
+                      <small>
+                        {plan.beats.length} 拍 · {directives} 条指令
+                        {galgamePlan.warnings.length > 0 ? ` · ${galgamePlan.warnings.length} 条告警` : ''}
+                      </small>
+                    </div>
+                    <div className="gal-beat-track">
+                      {plan.beats.map((beat) => (
+                        <span
+                          key={beat.index}
+                          className={`gal-beat ${beat.kind === 'directive' ? 'is-directive' : ''}`}
+                          title={beat.raw}
+                        >
+                          <b>{beat.index}</b>
+                          {beatLabel(beat)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               {galgamePlan.cgGallery.length > 0 && (
                 <div className="gal-cg-gallery">
                   <div className="gal-cg-gallery-head">
@@ -1045,7 +1102,7 @@ export function ChapterPreview({
                   {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}%
                 </span>
                 <small>
-                  WebGAL 导出按“角色：台词”解析；CG 仅认场景挂载的 role=cg，不再混作背景。演出指令层与多结局仍在后续。
+                  WebGAL 导出按“角色：台词”解析；演出指令支持背景 / CG / 立绘 / BGM / 语音 / 等待。多结局仍在后续。
                 </small>
               </div>
             </div>

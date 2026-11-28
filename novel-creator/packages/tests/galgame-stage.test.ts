@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildGalgameStagePlan, parseGalgameLines } from '../src/core/galgame-stage.ts';
+import { buildGalgameStagePlan, parseGalgameBeats, parseGalgameLines } from '../src/core/galgame-stage.ts';
 import type { MediaAsset } from '../src/core/media.ts';
 import type { StoryGraph } from '../src/core/story.ts';
 
@@ -57,6 +57,29 @@ test('galgame 台词：角色前缀解析、去外层引号、旁白保留', () 
   assert.deepEqual(lines[0], { speaker: '苏婉婉', text: '你终于来了。', narrative: false });
   assert.deepEqual(lines[1], { speaker: '旁白', text: '她提灯站在墓碑前。', narrative: true });
   assert.deepEqual(lines[2], { speaker: '旁白', text: 'https://example.test/a.png', narrative: true });
+});
+
+test('galgame 演出：指令与台词保持原序，未知指令保留为旁白并告警', () => {
+  const parsed = parseGalgameBeats(
+    '[bg]\n苏婉婉：「你终于来了。」\n[cg]\n[立绘:1,2]\n[等待:9000]\n[闪白]\n[未知指令]',
+  );
+  assert.deepEqual(parsed.beats.map((beat) => beat.kind), [
+    'directive',
+    'line',
+    'directive',
+    'directive',
+    'directive',
+    'directive',
+    'line',
+  ]);
+  assert.equal(parsed.beats[0]?.directive?.type, 'background');
+  assert.equal(parsed.beats[2]?.directive?.type, 'cg');
+  assert.deepEqual(parsed.beats[3]?.directive?.figures, [1, 2]);
+  assert.equal(parsed.beats[4]?.directive?.ms, 5000);
+  assert.equal(parsed.beats[5]?.directive?.type, 'flash');
+  assert.equal(parsed.beats[6]?.line?.narrative, true);
+  assert.equal(parsed.beats[6]?.line?.text, '[未知指令]');
+  assert.deepEqual(parsed.warnings, ['未知演出指令 [未知指令]，按旁白处理']);
 });
 
 test('galgame 舞台：CG 独立于背景，场景级 CG 进入鉴赏', () => {

@@ -15,6 +15,35 @@ export interface GalgameLine {
   narrative: boolean;
 }
 
+export type GalgameDirectiveType =
+  | 'background'
+  | 'cg'
+  | 'figures'
+  | 'hide'
+  | 'bgm'
+  | 'voice'
+  | 'wait'
+  | 'flash'
+  | 'shake'
+  | 'black';
+
+export interface GalgameDirective {
+  type: GalgameDirectiveType;
+  /** 立绘序号（1 起）或原始参数 */
+  figures?: number[];
+  /** 等待毫秒 */
+  ms?: number;
+  raw: string;
+}
+
+export interface GalgameBeat {
+  index: number;
+  kind: 'directive' | 'line';
+  raw: string;
+  directive?: GalgameDirective;
+  line?: GalgameLine;
+}
+
 export interface GalgameStageScene {
   sceneId: string;
   background?: MediaAsset;
@@ -23,6 +52,7 @@ export interface GalgameStageScene {
   bgm?: MediaAsset;
   voice?: MediaAsset;
   lines: GalgameLine[];
+  beats: GalgameBeat[];
 }
 
 export interface GalgameCgEntry {
@@ -34,6 +64,7 @@ export interface GalgameCgEntry {
 export interface GalgameStagePlan {
   scenes: GalgameStageScene[];
   cgGallery: GalgameCgEntry[];
+  warnings: string[];
 }
 
 const NARRATOR = '旁白';
@@ -60,6 +91,57 @@ export function parseGalgameLines(content: string): GalgameLine[] {
   });
 }
 
+const BRACKET = /^\[([^\]\n]{1,40})\]$/;
+
+function parseDirective(raw: string): GalgameDirective | null {
+  const inside = BRACKET.exec(raw)?.[1]?.trim();
+  if (!inside) return null;
+  const [headRaw, ...rest] = inside.split(/[:：]/).map((part) => part.trim());
+  const head = (headRaw ?? '').toLowerCase();
+  const value = rest.join(':').trim();
+  if (head === 'bg' || head === '背景') return { type: 'background', raw };
+  if (head === 'cg') return { type: 'cg', raw };
+  if (head === 'bgm' || head === '音乐') return { type: 'bgm', raw };
+  if (head === 'voice' || head === '语音') return { type: 'voice', raw };
+  if (head === 'hide' || head === '隐藏立绘' || head === '清空立绘') return { type: 'hide', raw };
+  if (head === 'flash' || head === '闪白') return { type: 'flash', raw };
+  if (head === 'shake' || head === '震动') return { type: 'shake', raw };
+  if (head === 'black' || head === '黑屏') return { type: 'black', raw };
+  if (head === 'figure' || head === '立绘') {
+    const figures = (value === '' ? '1,2' : value)
+      .split(/[,，\s]+/)
+      .map((part) => Number.parseInt(part, 10))
+      .filter((index) => Number.isInteger(index) && index >= 1 && index <= 2);
+    return { type: 'figures', figures: figures.length > 0 ? figures : [1], raw };
+  }
+  if (head === 'wait' || head === '等待') {
+    const parsed = Number.parseInt(value === '' ? '600' : value, 10);
+    const ms = Number.isFinite(parsed) ? Math.min(5000, Math.max(0, parsed)) : 600;
+    return { type: 'wait', ms, raw };
+  }
+  return null;
+}
+
+/** 把正文拆成“台词 / 演出指令”序列；未知方括号保留为旁白并记一条警告 */
+export function parseGalgameBeats(content: string): { beats: GalgameBeat[]; warnings: string[] } {
+  const blocks = content.split(/\n+/).map((part) => part.trim()).filter(Boolean);
+  const beats: GalgameBeat[] = [];
+  const warnings: string[] = [];
+  for (const raw of blocks) {
+    const directive = parseDirective(raw);
+    if (directive) {
+      beats.push({ index: beats.length + 1, kind: 'directive', raw, directive });
+      continue;
+    }
+    if (BRACKET.test(raw)) {
+      warnings.push(`未知演出指令 ${raw}，按旁白处理`);
+    }
+    const line = parseGalgameLines(raw)[0]!;
+    beats.push({ index: beats.length + 1, kind: 'line', raw, line });
+  }
+  return { beats, warnings };
+}
+
 function sceneAssets(scene: StoryScene, chapterMedia: MediaAsset[]): MediaAsset[] {
   return [...(scene.media ?? []), ...chapterMedia];
 }
@@ -74,6 +156,7 @@ function audioOf(assets: MediaAsset[], roles: string[]): MediaAsset | undefined 
 
 export function buildGalgameStagePlan(graph: StoryGraph, chapterMedia: MediaAsset[] = []): GalgameStagePlan {
   const cgGallery: GalgameCgEntry[] = [];
+  const warnings: string[] = [];
   const chapterBgm = chapterMedia.find((asset) => asset.kind === 'audio' && asset.role === 'bgm');
   const chapterVoice = chapterMedia.find(
     (asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(asset.role ?? ''),
@@ -92,6 +175,8 @@ export function buildGalgameStagePlan(graph: StoryGraph, chapterMedia: MediaAsse
     }
     const bgm = audioOf(assets, ['bgm']) ?? chapterBgm;
     const voice = audioOf(assets, ['voice', 'voiceover']) ?? chapterVoice;
+    const parsed = parseGalgameBeats(scene.content);
+    warnings.push(...parsed.warnings.map((warning) => `${scene.id}: ${warning}`));
     return {
       sceneId: scene.id,
       ...(background ? { background } : {}),
@@ -99,8 +184,9 @@ export function buildGalgameStagePlan(graph: StoryGraph, chapterMedia: MediaAsse
       figures: assets.filter((asset) => asset.kind === 'image' && asset.role === 'standing').slice(0, 2),
       ...(bgm ? { bgm } : {}),
       ...(voice ? { voice } : {}),
-      lines: parseGalgameLines(scene.content),
+      lines: parsed.beats.flatMap((beat) => (beat.line ? [beat.line] : [])),
+      beats: parsed.beats,
     };
   });
-  return { scenes, cgGallery };
+  return { scenes, cgGallery, warnings };
 }
