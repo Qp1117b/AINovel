@@ -94,16 +94,21 @@ test('长篇服务：章节形态参数落库并归一化，不影响故事图',
   profiles.video.values.secondsPerShot = 99;
   profiles.video.values.fps = '120';
   profiles.text.values.fontSize = 16;
+  profiles.game.gate.minScore = 93;
+  profiles.game.gate.allowedStatuses = ['ready', 'partial'];
 
   const saved = await service.saveFormatProfiles(1, profiles);
   assert.equal(saved.formatProfiles?.video.width, 7680, '超界宽度应夹到上限');
   assert.equal(saved.formatProfiles?.video.values.secondsPerShot, 20, '单镜时长应夹到 20s');
   assert.equal(saved.formatProfiles?.video.values.fps, '30', '非法帧率应回退默认');
   assert.equal(saved.formatProfiles?.text.values.fontSize, 16);
+  assert.equal(saved.formatProfiles?.game.gate.minScore, 93, '门禁分数应持久化');
+  assert.deepEqual(saved.formatProfiles?.game.gate.allowedStatuses, ['ready', 'partial']);
   assert.equal(saved.story, first.chapter?.story, '保存规格不应改写故事图');
 
   const stored = (await repo.listChapters('p4')).find((chapter) => chapter.index === 1);
   assert.equal(stored?.formatProfiles?.video.width, 7680, '规格应持久化到章节记录');
+  assert.equal(stored?.formatProfiles?.game.gate.minScore, 93, '门禁策略应持久化到章节记录');
 });
 
 test('断点：runId 相同但运行变量变化时不得复用旧节点', async () => {

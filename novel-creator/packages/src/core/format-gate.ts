@@ -14,6 +14,7 @@ import type {
   FormatAudit,
   FormatAuditCheck,
 } from './format-audit.ts';
+import type { FormatGatePolicy, FormatGateStatus } from './format-settings.ts';
 import { CHAPTER_FORMATS, type ChapterFormat } from './story.ts';
 
 export type RepairPriority = 1 | 2 | 3;
@@ -21,10 +22,12 @@ export type RepairPriority = 1 | 2 | 3;
 export interface FormatGateOptions {
   /** 默认检查六形态；也可以只检查正在发布的几种 */
   formats?: ChapterFormat[];
-  /** 默认 80 分 */
+  /** 默认最低分，逐形态 policy 优先 */
   minScore?: number;
-  /** 默认只允许 ready */
-  allowedStatuses?: AuditStatus[];
+  /** 默认允许状态，逐形态 policy 优先 */
+  allowedStatuses?: FormatGateStatus[];
+  /** 章级逐形态门禁；优先于 minScore / allowedStatuses */
+  policies?: Partial<Record<ChapterFormat, FormatGatePolicy>>;
 }
 
 export interface FormatGateReason {
@@ -42,6 +45,8 @@ export interface FormatGateItem {
   score: number;
   status: AuditStatus;
   passed: boolean;
+  minScore: number;
+  allowedStatuses: FormatGateStatus[];
   threshold: string;
   reasons: FormatGateReason[];
 }
@@ -55,7 +60,7 @@ export interface FormatRepairStep extends FormatGateReason {
 export interface FormatGateReport {
   passed: boolean;
   minScore: number;
-  allowedStatuses: AuditStatus[];
+  allowedStatuses: FormatGateStatus[];
   items: FormatGateItem[];
   blocked: ChapterFormat[];
   repairs: FormatRepairStep[];
@@ -150,11 +155,14 @@ export function evaluateFormatGate(
   options: FormatGateOptions = {},
 ): FormatGateReport {
   const formats = options.formats ?? CHAPTER_FORMATS.map((item) => item.id);
-  const minScore = options.minScore ?? 80;
-  const allowedStatuses = options.allowedStatuses ?? ['ready'];
+  const defaultMinScore = options.minScore ?? 80;
+  const defaultStatuses: FormatGateStatus[] = options.allowedStatuses ?? ['ready'];
 
   const items: FormatGateItem[] = formats.map((format) => {
     const audit = audits[format];
+    const policy = options.policies?.[format];
+    const minScore = policy?.minScore ?? defaultMinScore;
+    const allowedStatuses = policy?.allowedStatuses ?? defaultStatuses;
     const reasons: FormatGateReason[] = [];
     if (audit.score < minScore) {
       reasons.push({
@@ -185,6 +193,8 @@ export function evaluateFormatGate(
       score: audit.score,
       status: audit.status,
       passed: audit.score >= minScore && allowedStatuses.includes(audit.status),
+      minScore,
+      allowedStatuses,
       threshold: `≥ ${minScore} 分 · ${allowedStatuses.join(' / ')}`,
       reasons,
     };
@@ -210,8 +220,8 @@ export function evaluateFormatGate(
   const blocked = items.filter((item) => !item.passed).map((item) => item.format);
   return {
     passed: blocked.length === 0,
-    minScore,
-    allowedStatuses,
+    minScore: defaultMinScore,
+    allowedStatuses: defaultStatuses,
     items,
     blocked,
     repairs,

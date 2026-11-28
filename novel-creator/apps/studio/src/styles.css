@@ -3856,6 +3856,57 @@ button.ghost {
   font-size: 9px;
   font-variant-numeric: tabular-nums;
 }
+.fmt-policy {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 7px 8px;
+  border: 1px solid #202b3a;
+  border-radius: 6px;
+  background: #0e141d;
+}
+.fmt-policy-score {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 24px;
+  gap: 7px;
+  align-items: center;
+  color: #8f9bad;
+  font-size: 9px;
+}
+.fmt-policy-score input {
+  accent-color: #d4ac6b;
+  height: 3px;
+  cursor: pointer;
+}
+.fmt-policy-score b {
+  color: #d4ac6b;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.fmt-policy-status {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: #8f9bad;
+  font-size: 9px;
+}
+.fmt-policy-status > span { margin-right: 3px; }
+.fmt-policy-status button {
+  padding: 2px 7px;
+  border: 1px solid #263243;
+  border-radius: 999px;
+  background: #111924;
+  color: #677386;
+  font: inherit;
+  font-size: 8.5px;
+  cursor: pointer;
+}
+.fmt-policy-status button.on {
+  border-color: #5b4a2e;
+  background: #241d13;
+  color: #d4ac6b;
+}
 .fmt-gate {
   display: flex;
   justify-content: space-between;

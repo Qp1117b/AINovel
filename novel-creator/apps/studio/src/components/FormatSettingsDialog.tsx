@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   CHAPTER_FORMATS,
   FORMAT_PROFILE_SPECS,
+  GATE_STATUSES,
   QUALITY_LABELS,
   QUALITY_LEVELS,
   applyQualityPreset,
@@ -11,6 +12,8 @@ import {
   evaluateFormatGate,
   type ChapterFormat,
   type FormatFieldSpec,
+  type FormatGatePolicy,
+  type FormatGateStatus,
   type FormatProfiles,
   type FormatValue,
   type FormatProfile,
@@ -45,7 +48,15 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
   const profile = draft[selected];
   const audits = useMemo(() => auditChapterFormats(story, media ?? [], draft), [draft, media, story]);
   const audit = audits[selected];
-  const gate = useMemo(() => evaluateFormatGate(audits, { formats: [selected] }), [audits, selected]);
+  const gate = useMemo(
+    () =>
+      evaluateFormatGate(audits, {
+        formats: [selected],
+        minScore: profile.gate.minScore,
+        allowedStatuses: profile.gate.allowedStatuses,
+      }),
+    [audits, profile.gate.allowedStatuses, profile.gate.minScore, selected],
+  );
   const gateItem = gate.items[0]!;
 
   const patchFormat = (patch: Partial<FormatProfile>): void => {
@@ -63,6 +74,24 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
         values: { ...current[selected].values, [key]: value },
       },
     }));
+  };
+
+  const patchGate = (patch: Partial<FormatGatePolicy>): void => {
+    setDraft((current) => ({
+      ...current,
+      [selected]: {
+        ...current[selected],
+        gate: { ...current[selected].gate, ...patch },
+      },
+    }));
+  };
+
+  const toggleGateStatus = (status: FormatGateStatus): void => {
+    const current = profile.gate.allowedStatuses;
+    const next = current.includes(status)
+      ? current.filter((item) => item !== status)
+      : [...current, status];
+    patchGate({ allowedStatuses: next.length > 0 ? next : ['ready'] });
   };
 
   const save = async (): Promise<void> => {
@@ -207,6 +236,33 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
               <div className="fmt-target">
                 {audit.quality.toUpperCase()} 目标 · 正文 ≥ {audit.target.bodyChars} 字 · 素材覆盖 ≥
                 {Math.round(audit.target.mediaCoverage * 100)}% · {audit.target.width}×{audit.target.height}
+              </div>
+              <div className="fmt-policy">
+                <div className="fmt-policy-score">
+                  <span>发布最低分</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={profile.gate.minScore}
+                    onChange={(event) => patchGate({ minScore: Number(event.target.value) })}
+                  />
+                  <b>{profile.gate.minScore}</b>
+                </div>
+                <div className="fmt-policy-status">
+                  <span>允许状态</span>
+                  {GATE_STATUSES.map((status) => (
+                    <button
+                      type="button"
+                      key={status}
+                      className={profile.gate.allowedStatuses.includes(status) ? 'on' : ''}
+                      onClick={() => toggleGateStatus(status)}
+                    >
+                      {auditStatusLabel(status)}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className={`fmt-gate ${gateItem.passed ? 'pass' : 'fail'}`}>
                 <b>{gateItem.passed ? '发布门禁通过' : '发布门禁未通过'}</b>

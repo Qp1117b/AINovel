@@ -37,6 +37,8 @@ test('format profiles：六种形态都有独立默认规格', () => {
   assert.equal(profileText(profiles.text, 'fontFamily', ''), 'serif');
   assert.equal(profileBool(profiles.galgame, 'showStanding', false), true);
   assert.ok(describeProfile(profiles.game).includes('×'));
+  assert.equal(profiles.game.gate.minScore, 80);
+  assert.deepEqual(profiles.game.gate.allowedStatuses, ['ready']);
   assert.equal(QUALITY_LABELS.ultra, '极致');
 });
 
@@ -45,8 +47,10 @@ test('format profiles：默认对象互不共享，不会串改', () => {
   const b = defaultFormatProfiles();
   a.text.values['fontSize'] = 20;
   a.text.detail = 10;
+  a.text.gate.allowedStatuses.push('partial');
   assert.equal(b.text.values['fontSize'], 15);
   assert.equal(b.text.detail, 60);
+  assert.deepEqual(b.text.gate.allowedStatuses, ['ready']);
 });
 
 test('format profiles：非法值被夹取、未知选项回退默认', () => {  const normalized = normalizeFormatProfiles({
@@ -55,14 +59,17 @@ test('format profiles：非法值被夹取、未知选项回退默认', () => { 
       detail: 200,
       width: 99999,
       height: 1,
+      gate: { minScore: 101, allowedStatuses: ['partial', 'bogus'] },
       values: { fontSize: 99, lineHeight: 1, fontFamily: 'comic', align: 'center' },
     },
-    video: { values: { fps: '60', secondsPerShot: 100, burnSubtitles: false } },
+    video: { gate: { minScore: 40, allowedStatuses: [] }, values: { fps: '60', secondsPerShot: 100, burnSubtitles: false } },
   });
   assert.equal(normalized.text.quality, 'ultra');
   assert.equal(normalized.text.detail, 100);
   assert.equal(normalized.text.width, 7680);
   assert.equal(normalized.text.height, 240);
+  assert.equal(normalized.text.gate.minScore, 100);
+  assert.deepEqual(normalized.text.gate.allowedStatuses, ['partial']);
   assert.equal(normalized.text.values['fontSize'], 24);
   assert.equal(normalized.text.values['lineHeight'], 1.4);
   assert.equal(normalized.text.values['fontFamily'], 'serif');
@@ -70,6 +77,8 @@ test('format profiles：非法值被夹取、未知选项回退默认', () => { 
   assert.equal(normalized.video.values['fps'], '60');
   assert.equal(normalized.video.values['secondsPerShot'], 20);
   assert.equal(normalized.video.values['burnSubtitles'], false);
+  assert.equal(normalized.video.gate.minScore, 40);
+  assert.deepEqual(normalized.video.gate.allowedStatuses, ['ready']);
 
   const fallback = normalizeFormatProfiles(null);
   assert.equal(fallback.text.width, 1600);
@@ -86,11 +95,13 @@ test('format profiles：画质档位给出一套可解释的初始属性', () =>
   assert.equal(video.values['secondsPerShot'], 5);
   assert.equal(video.values['subtitleSize'], 22);
   assert.equal(video.values['burnSubtitles'], true);
+  assert.equal(video.gate.minScore, 92);
 
   const text = applyQualityPreset('text', defaultFormatProfile('text'), 'draft');
   assert.equal(text.width, 1200);
   assert.equal(text.values['fontSize'], 13);
   assert.equal(text.values['lineHeight'], 1.8);
+  assert.equal(text.gate.minScore, 60);
 });
 
 test('format profiles：质量目标随档位变严，而不是只换一个标签', () => {

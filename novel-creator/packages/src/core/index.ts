@@ -62,14 +62,18 @@ export type {
 export { isMediaAsset } from './media.ts';
 export type { MediaAsset, MediaKind, MediaRole, MediaUsageDraft } from './media.ts';
 export {
+  DEFAULT_FORMAT_GATE_POLICY,
   FORMAT_PROFILE_SPECS,
+  GATE_STATUSES,
   QUALITY_LABELS,
   QUALITY_LEVELS,
   applyQualityPreset,
+  defaultFormatGatePolicy,
   defaultFormatProfile,
   defaultFormatProfiles,
   describeProfile,
   formatQualityTarget,
+  normalizeFormatGatePolicy,
   normalizeFormatProfile,
   normalizeFormatProfiles,
   profileBool,
@@ -79,6 +83,8 @@ export {
 export type {
   FormatFieldOption,
   FormatFieldSpec,
+  FormatGatePolicy,
+  FormatGateStatus,
   FormatGroupSpec,
   FormatProfile,
   FormatProfileSpec,

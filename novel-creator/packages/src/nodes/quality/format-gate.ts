@@ -8,10 +8,10 @@
 import { EngineError } from '../../core/errors.ts';
 import { auditChapterFormats, type AuditStatus } from '../../core/format-audit.ts';
 import { evaluateFormatGate } from '../../core/format-gate.ts';
-import { normalizeFormatProfiles } from '../../core/format-settings.ts';
+import { normalizeFormatProfiles, type FormatGatePolicy } from '../../core/format-settings.ts';
 import type { MediaAsset } from '../../core/media.ts';
 import type { NodeImplementation } from '../../core/registry.ts';
-import { CHAPTER_FORMATS, normalizeFormats, type StoryGraph } from '../../core/story.ts';
+import { CHAPTER_FORMATS, normalizeFormats, type ChapterFormat, type StoryGraph } from '../../core/story.ts';
 import type { NodeSpec } from '../../core/types.ts';
 
 const DEFAULT_FORMATS = CHAPTER_FORMATS.map((item) => item.id).join(',');
@@ -80,8 +80,15 @@ const spec: NodeSpec = {
   ],
   params: [
     { id: 'formats', name: '检查形态（逗号分隔）', type: 'string', default: DEFAULT_FORMATS },
-    { id: 'minScore', name: '最低分', type: 'number', default: 80, min: 0, max: 100 },
-    { id: 'allowedStatuses', name: '允许状态（逗号分隔）', type: 'string', default: 'ready' },
+    {
+      id: 'policySource',
+      name: '门禁策略来源',
+      type: 'select',
+      default: 'profile',
+      options: ['profile', 'params'],
+    },
+    { id: 'minScore', name: '最低分（params 模式）', type: 'number', default: 80, min: 0, max: 100 },
+    { id: 'allowedStatuses', name: '允许状态（params 模式）', type: 'string', default: 'ready' },
     {
       id: 'mode',
       name: '未通过时',
@@ -106,12 +113,30 @@ const implementation: NodeImplementation = {
     const rawProfiles = ctx.inputOptional<unknown>('profiles');
     const profiles = normalizeFormatProfiles(rawProfiles);
     const formats = parseFormats(ctx.paramOrDefault<unknown>('formats', DEFAULT_FORMATS));
+    const policySource = String(ctx.paramOrDefault<unknown>('policySource', 'profile'));
+    if (policySource !== 'profile' && policySource !== 'params') {
+      throw new EngineError('validation', `未知门禁策略来源：${policySource}；可选 profile / params`, node.id);
+    }
     const minScore = Number(ctx.paramOrDefault<unknown>('minScore', 80));
+    if (!Number.isFinite(minScore) || minScore < 0 || minScore > 100) {
+      throw new EngineError('validation', `最低分必须是 0–100，实际 ${minScore}`, node.id);
+    }
     const allowedStatuses = parseStatuses(ctx.paramOrDefault<unknown>('allowedStatuses', 'ready'));
     const mode = String(ctx.paramOrDefault<unknown>('mode', 'report'));
+    if (mode !== 'report' && mode !== 'enforce') {
+      throw new EngineError('validation', `未知门禁模式：${mode}；可选 report / enforce`, node.id);
+    }
 
     const audits = auditChapterFormats(story, media, profiles);
-    const report = evaluateFormatGate(audits, { formats, minScore, allowedStatuses });
+    const policies = Object.fromEntries(
+      formats.map((format) => [format, profiles[format].gate]),
+    ) as Partial<Record<ChapterFormat, FormatGatePolicy>>;
+    const report = evaluateFormatGate(audits, {
+      formats,
+      ...(policySource === 'params'
+        ? { minScore, allowedStatuses }
+        : { policies }),
+    });
 
     ctx.output('passed', report.passed);
     ctx.output('report', report);

@@ -15,6 +15,29 @@ import type { ChapterFormat } from './story.ts';
 export const QUALITY_LEVELS = ['draft', 'standard', 'high', 'ultra'] as const;
 export type QualityLevel = (typeof QUALITY_LEVELS)[number];
 
+export const GATE_STATUSES = ['ready', 'partial', 'empty'] as const;
+export type FormatGateStatus = (typeof GATE_STATUSES)[number];
+
+export interface FormatGatePolicy {
+  /** 发布所需最低综合分，0–100 */
+  minScore: number;
+  /** 允许发布的状态；空数组会回退为 ready */
+  allowedStatuses: FormatGateStatus[];
+}
+
+export const DEFAULT_FORMAT_GATE_POLICY: FormatGatePolicy = {
+  minScore: 80,
+  allowedStatuses: ['ready'],
+};
+
+export function defaultFormatGatePolicy(): FormatGatePolicy {
+  return {
+    minScore: DEFAULT_FORMAT_GATE_POLICY.minScore,
+    allowedStatuses: [...DEFAULT_FORMAT_GATE_POLICY.allowedStatuses],
+  };
+}
+
+
 export const QUALITY_LABELS: Record<QualityLevel, string> = {
   draft: '草稿',
   standard: '标准',
@@ -61,6 +84,8 @@ export interface FormatProfile {
   /** 输出画布/渲染宽度 */
   width: number;
   height: number;
+  /** 本章该形态的发布门禁 */
+  gate: FormatGatePolicy;
   /** 形态专属参数 */
   values: Record<string, FormatValue>;
 }
@@ -294,6 +319,7 @@ export function defaultFormatProfile(format: ChapterFormat): FormatProfile {
     detail: common.detail,
     width: common.width,
     height: common.height,
+    gate: defaultFormatGatePolicy(),
     values,
   };
 }
@@ -331,6 +357,29 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
+export function normalizeFormatGatePolicy(
+  value: unknown,
+  fallback: FormatGatePolicy = defaultFormatGatePolicy(),
+): FormatGatePolicy {
+  const source = recordOf(value);
+  if (!source) {
+    return {
+      minScore: fallback.minScore,
+      allowedStatuses: [...fallback.allowedStatuses],
+    };
+  }
+  const minScore = clampNumber(source['minScore'], fallback.minScore, 0, 100, 1);
+  const rawStatuses = Array.isArray(source['allowedStatuses']) ? source['allowedStatuses'] : fallback.allowedStatuses;
+  const statuses = rawStatuses.filter(
+    (status): status is FormatGateStatus =>
+      typeof status === 'string' && GATE_STATUSES.includes(status as FormatGateStatus),
+  );
+  return {
+    minScore,
+    allowedStatuses: statuses.length > 0 ? [...new Set(statuses)] : ['ready'],
+  };
+}
+
 export function normalizeFormatProfile(format: ChapterFormat, value: unknown): FormatProfile {
   const base = defaultFormatProfile(format);
   const source = recordOf(value);
@@ -346,7 +395,7 @@ export function normalizeFormatProfile(format: ChapterFormat, value: unknown): F
   for (const group of FORMAT_PROFILE_SPECS[format].groups) {
     for (const field of group.fields) values[field.key] = normalizeField(field, rawValues[field.key]);
   }
-  return { quality, detail, width, height, values };
+  return { quality, detail, width, height, gate: normalizeFormatGatePolicy(source['gate'], base.gate), values };
 }
 
 export function normalizeFormatProfiles(value: unknown): FormatProfiles {
@@ -377,7 +426,7 @@ export function profileBool(profile: FormatProfile, key: string, fallback: boole
 }
 
 export function describeProfile(profile: FormatProfile): string {
-  return `${QUALITY_LABELS[profile.quality]} · 精细 ${profile.detail} · ${profile.width}×${profile.height}`;
+  return `${QUALITY_LABELS[profile.quality]} · 精细 ${profile.detail} · ${profile.width}×${profile.height} · 门禁 ≥${profile.gate.minScore}`;
 }
 
 /** 质量档位对“内容是否够格”的最低要求，不是渲染参数。 */
@@ -418,6 +467,13 @@ const QUALITY_SHOTS: Record<QualityLevel, number> = {
   standard: 3,
   high: 4,
   ultra: 6,
+};
+
+const QUALITY_GATE_MIN: Record<QualityLevel, number> = {
+  draft: 60,
+  standard: 80,
+  high: 88,
+  ultra: 92,
 };
 
 const QUALITY_DIMENSIONS: Record<ChapterFormat, Record<QualityLevel, { width: number; height: number }>> = {
@@ -521,6 +577,10 @@ export function applyQualityPreset(
     detail: target.detail,
     width: target.width,
     height: target.height,
+    gate: {
+      minScore: QUALITY_GATE_MIN[quality],
+      allowedStatuses: [...profile.gate.allowedStatuses],
+    },
     values,
   };
 }

@@ -106,6 +106,26 @@ test('质量门禁：提高最低分会把已就绪内容重新标成未通过',
   assert.ok(report.repairs.every((item) => item.checkId !== 'score' && item.checkId !== 'status'));
 });
 
+test('质量门禁：逐形态 policy 覆盖全局阈值', () => {
+  const audits = auditChapterFormats(strongStory, [audio('bgm', 'bgm'), audio('v1', 'voice')]);
+  const report = evaluateFormatGate(audits, {
+    formats: ['text', 'video'],
+    minScore: 60,
+    policies: {
+      text: { minScore: 100, allowedStatuses: ['partial'] },
+      video: { minScore: 70, allowedStatuses: ['ready'] },
+    },
+  });
+
+  const text = report.items.find((item) => item.format === 'text');
+  const video = report.items.find((item) => item.format === 'video');
+  assert.equal(text?.minScore, 100);
+  assert.equal(text?.passed, false);
+  assert.equal(video?.minScore, 70);
+  assert.equal(video?.passed, true);
+  assert.deepEqual(report.blocked, ['text']);
+});
+
 test('质量门禁：补齐计划与门禁报告使用同一份排序', () => {
   const audits = auditChapterFormats(defaultStory('空章', '空章'));
   const report = evaluateFormatGate(audits, { formats: ['text', 'video'] });
@@ -127,14 +147,14 @@ const storySource: NodeImplementation = {
   },
 };
 
-function gateWorkflow(mode: 'report' | 'enforce'): Workflow {
+function gateWorkflow(mode: 'report' | 'enforce', extra: Record<string, unknown> = {}): Workflow {
   return {
     id: `gate-${mode}`,
     name: '质量门禁',
     version: '2.0',
     nodes: [
       { id: 'src', type: 'test.story_source', params: { story: defaultStory('', '空章') } },
-      { id: 'gate', type: 'quality.format_gate', params: { formats: 'text', mode } },
+      { id: 'gate', type: 'quality.format_gate', params: { formats: 'text', mode, ...extra } },
     ],
     connections: [{ from: 'src:story', to: 'gate:story' }],
   };
@@ -151,6 +171,20 @@ test('质量门禁节点：report 模式输出报告与补齐计划，不阻断�
   assert.equal(summary.outputs['gate']?.['passed'], false);
   assert.ok(Array.isArray(summary.outputs['gate']?.['blocked']));
   assert.ok(Array.isArray(summary.outputs['gate']?.['repairs']));
+});
+
+test('质量门禁节点：params 策略源可以覆盖章级 profiles', async () => {
+  const engine = new Engine({
+    registry: createRegistry([storySource, formatGateNode]),
+    host: new MockHost(),
+  });
+  const summary = await engine.run(
+    gateWorkflow('report', { policySource: 'params', minScore: 0, allowedStatuses: 'ready,empty' }),
+    { runId: 'gate-params' },
+  );
+
+  assert.equal(summary.status, 'completed');
+  assert.equal(summary.outputs['gate']?.['passed'], true, '空章在 0 分门槛下应放行');
 });
 
 test('质量门禁节点：enforce 模式在未达标时抛 validation，阻断发布', async () => {
