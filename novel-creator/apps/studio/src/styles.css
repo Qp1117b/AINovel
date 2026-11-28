@@ -2730,9 +2730,12 @@ button.ghost {
   padding: 8px 18px 9px;
   border-bottom: 1px solid #1d2431;
   background: #090d14;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .cp-tab {
   --cp-accent: #8a94a6;
+  flex: 0 0 auto;
   height: 28px;
   padding: 0 11px;
   display: inline-flex;
@@ -2769,11 +2772,38 @@ button.ghost {
   background: var(--cp-accent);
   box-shadow: 0 0 8px color-mix(in srgb, var(--cp-accent) 60%, transparent);
 }
+.cp-tab-score {
+  min-width: 18px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-family: system-ui, sans-serif;
+  font-size: 8px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.cp-tab-score.pass {
+  background: #102019;
+  color: #74cb96;
+}
+.cp-tab-score.fail {
+  background: #241515;
+  color: #d69a8e;
+}
 .cp-tabs-note {
+  flex: 0 0 auto;
   margin-left: auto;
+  padding-left: 10px;
   color: #6c7588;
   font-size: 9.5px;
   white-space: nowrap;
+}
+.cp-tabs-note b {
+  color: #c3ccda;
+  font-weight: 500;
 }
 .cp-body {
   min-height: 0;

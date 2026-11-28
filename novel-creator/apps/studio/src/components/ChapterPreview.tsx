@@ -17,6 +17,7 @@ import {
   profileNumber,
   profileText,
   type ChapterFormat,
+  type FormatGatePolicy,
   type FormatProfiles,
   type FormatProfile,
   type GameManifest,
@@ -121,6 +122,14 @@ export function ChapterPreview({
       }),
     [audits, currentProfile.gate.allowedStatuses, currentProfile.gate.minScore, format],
   );
+  const gateMatrix = useMemo(() => {
+    const policies = Object.fromEntries(
+      CHAPTER_FORMATS.map((item) => [item.id, profiles[item.id].gate]),
+    ) as Partial<Record<ChapterFormat, FormatGatePolicy>>;
+    return evaluateFormatGate(audits, { policies });
+  }, [audits, profiles]);
+  const gatePassed = gateMatrix.items.filter((item) => item.passed).length;
+  const gateLowest = [...gateMatrix.items].sort((a, b) => a.score - b.score)[0];
   const gateItem = gate.items[0]!;
   const [pendingGate, setPendingGate] = useState(false);
   const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
@@ -401,21 +410,34 @@ export function ChapterPreview({
         )}
 
         <div className="cp-tabs">
-          {CHAPTER_FORMATS.map((item) => (
-            <button
-              key={item.id}
-              className={`cp-tab${format === item.id ? ' active' : ''}${available.includes(item.id) ? ' available' : ''}`}
-              data-format={item.id}
-              onClick={() => setFormat(item.id)}
-              title={available.includes(item.id) ? '本章已启用' : '未勾选，仍可预览'}
-            >
-              <i />
-              {item.short}
-            </button>
-          ))}
+          {CHAPTER_FORMATS.map((item) => {
+            const score = gateMatrix.items.find((entry) => entry.format === item.id);
+            return (
+              <button
+                key={item.id}
+                className={`cp-tab${format === item.id ? ' active' : ''}${available.includes(item.id) ? ' available' : ''}`}
+                data-format={item.id}
+                onClick={() => setFormat(item.id)}
+                title={
+                  score
+                    ? `${item.name}：${score.score} 分 · 门槛 ≥${score.minScore} · ${score.passed ? '通过' : '未通过'}`
+                    : available.includes(item.id)
+                      ? '本章已启用'
+                      : '未勾选，仍可预览'
+                }
+              >
+                <i />
+                {item.short}
+                {score && (
+                  <span className={`cp-tab-score ${score.passed ? 'pass' : 'fail'}`}>{score.score}</span>
+                )}
+              </button>
+            );
+          })}
           <div className="cp-tabs-note">
-            {available.includes(format) ? '本章已启用' : '未勾选 · 样片预览'}
-            {available.length > 1 ? ` · 共 ${available.length} 种形态` : ''}
+            <b>六形态门禁 {gatePassed}/{gateMatrix.items.length}</b>
+            {gateLowest ? ` · 最低 ${gateLowest.score} · ${gateLowest.name}` : ''}
+            {` · ${available.includes(format) ? '当前已启用' : '当前未勾选 · 样片预览'}`}
           </div>
         </div>
 
