@@ -389,6 +389,9 @@ export function ChapterPreview({
     }
   }, [ending, scene, runtime.history.length, endingSceneIds, endingCollectionKey]);
   const totalVideo = shots.reduce((sum, shot) => sum + shot.duration, 0);
+  useEffect(() => {
+    setVideoTick((tick) => (tick > totalVideo ? totalVideo : tick));
+  }, [totalVideo]);
   const videoCursor = useMemo(() => {
     let start = 0;
     for (const shot of shots) {
