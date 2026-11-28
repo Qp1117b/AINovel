@@ -219,6 +219,14 @@ export function ChapterPreview({
   const [autoPlay, setAutoPlay] = useState(false);
   const [fastForward, setFastForward] = useState(false);
   const [cgViewerIndex, setCgViewerIndex] = useState<number | null>(null);
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const [bgmPlaying, setBgmPlaying] = useState(false);
+  const [voicePlaying, setVoicePlaying] = useState(false);
+  const [bgmMuted, setBgmMuted] = useState(false);
+  const [bgmLevel, setBgmLevel] = useState(0.65);
+  const [voiceLevel, setVoiceLevel] = useState(0.9);
+  const bgmRef = useRef<HTMLAudioElement | null>(null);
+  const voiceRef = useRef<HTMLAudioElement | null>(null);
 
   const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
   const galgamePlan = useMemo(() => buildGalgameStagePlan(story, chapterMedia ?? []), [story, chapterMedia]);
@@ -254,6 +262,17 @@ export function ChapterPreview({
   const showStanding = profileBool(profiles.galgame, 'showStanding', true);
   const bgmVolume = profileNumber(profiles.galgame, 'bgmVolume', 0.65);
   const voiceVolume = profileNumber(profiles.galgame, 'voiceVolume', 0.9);
+  useEffect(() => {
+    setBgmLevel(bgmVolume);
+    setVoiceLevel(voiceVolume);
+  }, [bgmVolume, voiceVolume]);
+  useEffect(() => {
+    if (bgmRef.current) {
+      bgmRef.current.volume = bgmLevel;
+      bgmRef.current.muted = bgmMuted;
+    }
+    if (voiceRef.current) voiceRef.current.volume = voiceLevel;
+  }, [bgmLevel, bgmMuted, voiceLevel]);
   const showVariables = profileBool(profiles.interactive, 'showVariables', true);
   const showConditions = profileBool(profiles.interactive, 'showConditions', true);
   const allowBack = profileBool(profiles.interactive, 'allowBack', true);
@@ -295,6 +314,7 @@ export function ChapterPreview({
   useEffect(() => {
     setPendingGate(false);
     setCgViewerIndex(null);
+    setMixerOpen(false);
   }, [format]);
 
   useEffect(() => {
@@ -378,6 +398,23 @@ export function ChapterPreview({
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : String(error));
     }
+  };
+
+  const toggleBgm = (): void => {
+    const audio = bgmRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      void audio.play().catch(() => setNotice('浏览器拦截了音频播放，请再点一次播放。'));
+    } else {
+      audio.pause();
+    }
+  };
+
+  const replayVoice = (): void => {
+    const audio = voiceRef.current;
+    if (!audio) return;
+    audio.currentTime = 0;
+    void audio.play().catch(() => setNotice('语音暂时无法播放，请检查音频地址。'));
   };
 
   useEffect(() => {
@@ -1048,25 +1085,38 @@ export function ChapterPreview({
                         <small>{scene.title}</small>
                       </div>
                       {(bgm || voice) && (
-                        <div className="gal-audio">
+                        <div className="gal-audio-hidden" aria-hidden="true">
                           {bgm && (
                             <audio
+                              key={bgm.url}
                               ref={(element) => {
-                                if (element) element.volume = bgmVolume;
+                                bgmRef.current = element;
+                                if (element) {
+                                  element.volume = bgmLevel;
+                                  element.muted = bgmMuted;
+                                }
                               }}
-                              controls
-                              preload="metadata"
+                              preload="auto"
                               src={bgm.url}
+                              loop
+                              autoPlay
+                              onPlay={() => setBgmPlaying(true)}
+                              onPause={() => setBgmPlaying(false)}
                             />
                           )}
                           {voice && (
                             <audio
+                              key={voice.url}
                               ref={(element) => {
-                                if (element) element.volume = voiceVolume;
+                                voiceRef.current = element;
+                                if (element) element.volume = voiceLevel;
                               }}
-                              controls
-                              preload="metadata"
+                              preload="auto"
                               src={voice.url}
+                              autoPlay
+                              onPlay={() => setVoicePlaying(true)}
+                              onPause={() => setVoicePlaying(false)}
+                              onEnded={() => setVoicePlaying(false)}
                             />
                           )}
                         </div>
@@ -1116,6 +1166,67 @@ export function ChapterPreview({
                             </button>
                           </div>
                         ) : null}
+                        {mixerOpen && (bgm || voice) && (
+                          <div className="gal-mixer" role="group" aria-label="声音控制">
+                            <div className="gal-mixer-head">
+                              <span>声音</span>
+                              <button type="button" onClick={() => setMixerOpen(false)} aria-label="关闭声音控制">
+                                ×
+                              </button>
+                            </div>
+                            {bgm && (
+                              <div className="gal-mixer-row">
+                                <span className="gal-mixer-label">BGM</span>
+                                <button
+                                  type="button"
+                                  className="gal-mixer-play"
+                                  onClick={toggleBgm}
+                                  aria-label={bgmPlaying ? '暂停 BGM' : '播放 BGM'}
+                                >
+                                  {bgmPlaying ? 'Ⅱ' : '▶'}
+                                </button>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={Math.round(bgmLevel * 100)}
+                                  onChange={(event) => setBgmLevel(Number(event.target.value) / 100)}
+                                  aria-label="BGM 音量"
+                                />
+                                <button
+                                  type="button"
+                                  className={`gal-mixer-mute${bgmMuted ? ' is-on' : ''}`}
+                                  onClick={() => setBgmMuted((value) => !value)}
+                                  aria-label={bgmMuted ? '取消静音' : '静音 BGM'}
+                                >
+                                  {bgmMuted ? '静音' : '原声'}
+                                </button>
+                              </div>
+                            )}
+                            {voice && (
+                              <div className="gal-mixer-row">
+                                <span className="gal-mixer-label">VOICE</span>
+                                <button
+                                  type="button"
+                                  className="gal-mixer-play is-text"
+                                  onClick={replayVoice}
+                                  aria-label="重播语音"
+                                >
+                                  重播
+                                </button>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={Math.round(voiceLevel * 100)}
+                                  onChange={(event) => setVoiceLevel(Number(event.target.value) / 100)}
+                                  aria-label="语音音量"
+                                />
+                                <small>{voicePlaying ? '播放中' : '待播'}</small>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div className="gal-controls">
                           <button
                             className={`gal-control${autoPlay ? ' is-on' : ''}`}
@@ -1143,6 +1254,18 @@ export function ChapterPreview({
                           <button className="gal-control" onClick={loadProgress} disabled={!hasSave}>
                             读档
                           </button>
+                          {(bgm || voice) && (
+                            <>
+                              <span className="gal-control-sep" />
+                              <button
+                                className={`gal-control${mixerOpen ? ' is-on' : ''}`}
+                                onClick={() => setMixerOpen((value) => !value)}
+                                aria-expanded={mixerOpen}
+                              >
+                                声音
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
                       {!ending && typingDone && !advanceOnly && choices.length > 0 && (
@@ -1298,7 +1421,7 @@ export function ChapterPreview({
               <div className="gal-caption">
                 <span>
                   演出预览：{galgameSpeed}ms/字 · 对话框 {Math.round(galgameDialogueOpacity * 100)}% · BGM{' '}
-                  {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}% · 布局{' '}
+                  {Math.round(bgmLevel * 100)}% · 语音 {Math.round(voiceLevel * 100)}% · 布局{' '}
                   {galgameLayout.density} {galgameLayout.fontPx}px/{galgameLayout.lineHeight}
                 </span>
                 <small>
