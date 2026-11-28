@@ -216,6 +216,8 @@ export function ChapterPreview({
   const [videoTick, setVideoTick] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [typedChars, setTypedChars] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [fastForward, setFastForward] = useState(false);
 
   const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
   const galgamePlan = useMemo(() => buildGalgameStagePlan(story, chapterMedia ?? []), [story, chapterMedia]);
@@ -225,6 +227,7 @@ export function ChapterPreview({
       ? galgameScene.lines.map((line) => (line.narrative ? line.text : `${line.speaker}：${line.text}`)).join('\n')
       : (scene?.content ?? '');
   const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
+  const advanceOnly = choices.length === 1 && choices[0]?.edge.kind === 'auto';
   const galgameLayout = useMemo(
     () =>
       buildGalgameLayout(profiles.galgame, {
@@ -236,6 +239,7 @@ export function ChapterPreview({
     [profiles.galgame, dialogueContent.length, galgameScene, choices.length],
   );
   const galgameSpeed = profileNumber(profiles.galgame, 'textSpeed', 28);
+  const effectiveSpeed = fastForward ? 10 : galgameSpeed;
   const galgameDialogueOpacity = profileNumber(profiles.galgame, 'dialogueOpacity', 0.88);
   const showStanding = profileBool(profiles.galgame, 'showStanding', true);
   const bgmVolume = profileNumber(profiles.galgame, 'bgmVolume', 0.65);
@@ -307,9 +311,9 @@ export function ChapterPreview({
         }
         return current + 1;
       });
-    }, Math.max(8, galgameSpeed));
+    }, Math.max(8, effectiveSpeed));
     return () => clearInterval(timer);
-  }, [format, galgameSpeed, runtime.sceneId, dialogueContent.length]);
+  }, [format, effectiveSpeed, runtime.sceneId, dialogueContent.length]);
 
   const choose = (edgeId: string): void => {
     try {
@@ -364,6 +368,22 @@ export function ChapterPreview({
       setRuntimeError(error instanceof Error ? error.message : String(error));
     }
   };
+
+  useEffect(() => {
+    if (format !== 'galgame' || (!autoPlay && !fastForward) || !typingDone || !advanceOnly) return;
+    const next = choices.find((choice) => choice.enabled);
+    if (!next) return;
+    const timer = window.setTimeout(() => {
+      try {
+        setRuntime(playerRef.current.choose(next.edge.id));
+        setRuntimeError('');
+        setNotice('');
+      } catch (error) {
+        setRuntimeError(error instanceof Error ? error.message : String(error));
+      }
+    }, fastForward ? 220 : 1600);
+    return () => window.clearTimeout(timer);
+  }, [format, autoPlay, fastForward, typingDone, advanceOnly, choices, runtime.sceneId]);
 
   const downloadManifest = (manifest: GameManifest): void => {
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
@@ -985,17 +1005,6 @@ export function ChapterPreview({
                         <span>CH.{String(chapterIndex).padStart(2, '0')}</span>
                         <small>{scene.title}</small>
                       </div>
-                      <div className="gal-tools">
-                        <button className="ghost" onClick={back} disabled={runtime.history.length === 0}>
-                          回退
-                        </button>
-                        <button className="ghost" onClick={saveProgress}>
-                          存档
-                        </button>
-                        <button className="ghost" onClick={loadProgress} disabled={!hasSave}>
-                          读档
-                        </button>
-                      </div>
                       {(bgm || voice) && (
                         <div className="gal-audio">
                           {bgm && (
@@ -1022,9 +1031,13 @@ export function ChapterPreview({
                       )}
                       <div
                         className="gal-dialogue"
-                        style={{ backgroundColor: `rgba(9, 11, 16, ${galgameDialogueOpacity})` }}
+                        style={{ '--gal-alpha': galgameDialogueOpacity } as CSSProperties}
                       >
-                        <div className="gal-speaker">{scene.title}</div>
+                        <div className="gal-speaker">
+                          <i />
+                          <span>{scene.title}</span>
+                          <i />
+                        </div>
                         <div
                           className="gal-lines"
                           onClick={() => {
@@ -1036,6 +1049,9 @@ export function ChapterPreview({
                           ))}
                           {!typingDone && <span className="gal-caret" />}
                         </div>
+                        {(runtimeError || notice) && (
+                          <div className={`cp-runtime-note${runtimeError ? ' error' : ''}`}>{runtimeError || notice}</div>
+                        )}
                         {ending ? (
                           <div className="gal-ending">
                             <span>本章结束</span>
@@ -1043,24 +1059,62 @@ export function ChapterPreview({
                               从开头重玩
                             </button>
                           </div>
-                        ) : (
-                          <div className="gal-choices">
-                            {choices.map((choice) => (
-                              <button
-                                key={choice.edge.id}
-                                disabled={!choice.enabled}
-                                onClick={() => choose(choice.edge.id)}
-                              >
-                                {choice.label || '继续'}
-                                {choice.edge.condition && <small>{choice.edge.condition}</small>}
-                              </button>
-                            ))}
+                        ) : advanceOnly ? (
+                          <div className="gal-advance-row">
+                            <button
+                              className={`gal-advance${fastForward ? ' is-fast' : ''}`}
+                              onClick={() => choose(choices[0]!.edge.id)}
+                            >
+                              <span>点击继续</span>
+                              <i>▼</i>
+                            </button>
                           </div>
-                        )}
-                        {(runtimeError || notice) && (
-                          <div className={`cp-runtime-note${runtimeError ? ' error' : ''}`}>{runtimeError || notice}</div>
-                        )}
+                        ) : null}
+                        <div className="gal-controls">
+                          <button
+                            className={`gal-control${autoPlay ? ' is-on' : ''}`}
+                            onClick={() => setAutoPlay((value) => !value)}
+                            title="自动播放：台词显示完后自动进入下一句"
+                          >
+                            <i className="gal-dot" />
+                            自动
+                          </button>
+                          <button
+                            className={`gal-control${fastForward ? ' is-on' : ''}`}
+                            onClick={() => setFastForward((value) => !value)}
+                            title="快进：文字瞬时显示并快速推进"
+                          >
+                            <i className="gal-dot" />
+                            快进
+                          </button>
+                          <span className="gal-control-sep" />
+                          <button className="gal-control" onClick={back} disabled={runtime.history.length === 0}>
+                            回退
+                          </button>
+                          <button className="gal-control" onClick={saveProgress}>
+                            存档
+                          </button>
+                          <button className="gal-control" onClick={loadProgress} disabled={!hasSave}>
+                            读档
+                          </button>
+                        </div>
                       </div>
+                      {!ending && !advanceOnly && choices.length > 0 && (
+                        <div className="gal-choice-layer">
+                          {choices.map((choice, index) => (
+                            <button
+                              key={choice.edge.id}
+                              className="gal-choice"
+                              disabled={!choice.enabled}
+                              onClick={() => choose(choice.edge.id)}
+                            >
+                              <span className="gal-choice-index">{String(index + 1).padStart(2, '0')}</span>
+                              <span className="gal-choice-main">{choice.label || '继续'}</span>
+                              {choice.edge.condition && <small>{choice.edge.condition}</small>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </>
                   );
                 })()}
