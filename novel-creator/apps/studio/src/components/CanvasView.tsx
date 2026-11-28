@@ -130,6 +130,10 @@ interface Props {
   onDeleteConnection: (from: string, to: string) => void;
   onDeleteNode: (id: string) => void;
   onResetWorkflow: () => void;
+  /** 变化时自动全览画布（例如插入补齐工作流后） */
+  fitToken?: number;
+  /** 与 fitToken 配合：只把新插入片段纳入视野，避免缩到整张图 */
+  fitNodeIds?: string[];
 }
 
 export function CanvasView({
@@ -146,6 +150,8 @@ export function CanvasView({
   onDeleteConnection,
   onDeleteNode,
   onResetWorkflow,
+  fitToken,
+  fitNodeIds,
 }: Props) {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -153,6 +159,19 @@ export function CanvasView({
   const [focusId, setFocusId] = useState<string | null>(null);
   const positions = useMemo(() => layeredLayout(workflow), [workflow]);
   const dense = workflow.nodes.length > 12;
+
+  useEffect(() => {
+    if (!fitToken || !fitNodeIds || fitNodeIds.length === 0) return;
+    const timer = setTimeout(() => {
+      flowRef.current?.fitView({
+        nodes: fitNodeIds.map((nodeId) => ({ id: nodeId })),
+        padding: 0.16,
+        duration: 500,
+        maxZoom: 0.85,
+      });
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [fitToken, fitNodeIds]);
 
   const filteredSpecs = useMemo(() => {
     const value = query.trim().toLowerCase();

@@ -7,6 +7,7 @@ import {
   auditStatusLabel,
   buildFormatExport,
   buildFormatRepairPlan,
+  buildRepairWorkflowFragment,
   buildGameManifest,
   buildStoryboard,
   buildZip,
@@ -23,6 +24,7 @@ import {
   type FormatProfile,
   type GameManifest,
   type MediaAsset,
+  type RepairWorkflowFragment,
   type StoryChoice,
   type StoryGraph,
   type StoryPlayerState,
@@ -36,6 +38,7 @@ interface Props {
   formats: ChapterFormat[] | undefined;
   profiles: FormatProfiles;
   story: StoryGraph;
+  onInsertWorkflow?: (fragment: RepairWorkflowFragment) => void;
   onClose: () => void;
 }
 
@@ -103,6 +106,7 @@ export function ChapterPreview({
   formats,
   profiles,
   story,
+  onInsertWorkflow,
   onClose,
 }: Props) {
   const available = normalizeFormats(formats);
@@ -312,6 +316,17 @@ export function ChapterPreview({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const insertRepairWorkflow = (): void => {
+    if (!onInsertWorkflow) return;
+    const fragment = buildRepairWorkflowFragment(repairPlan, {
+      chapterTitle,
+      profiles,
+      idPrefix: `repair_${chapterIndex}_${format}`,
+    });
+    onInsertWorkflow(fragment);
+    setPendingGate(false);
+  };
+
   const exportChapter = (force = false): void => {
     if (!force && !gateItem.passed) {
       setPendingGate(true);
@@ -422,15 +437,24 @@ export function ChapterPreview({
                 </div>
               )}
               <div className="cp-gate-actions">
-                <button className="ghost cp-gate-plan" onClick={downloadRepairPlan}>
-                  下载补齐计划
-                </button>
-                <button className="ghost" onClick={() => setPendingGate(false)}>
-                  返回补齐
-                </button>
-                <button className="primary" onClick={() => exportChapter(true)}>
-                  仍导出试玩版
-                </button>
+                <div className="cp-gate-actions-left">
+                  <button className="ghost cp-gate-plan" onClick={downloadRepairPlan}>
+                    下载补齐计划
+                  </button>
+                  {onInsertWorkflow && (
+                    <button className="ghost cp-gate-insert" onClick={insertRepairWorkflow}>
+                      插入补齐工作流
+                    </button>
+                  )}
+                </div>
+                <div className="cp-gate-actions-right">
+                  <button className="ghost" onClick={() => setPendingGate(false)}>
+                    返回补齐
+                  </button>
+                  <button className="primary" onClick={() => exportChapter(true)}>
+                    仍导出试玩版
+                  </button>
+                </div>
               </div>
             </div>
           </div>

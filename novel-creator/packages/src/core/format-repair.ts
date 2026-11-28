@@ -35,8 +35,14 @@ export interface FormatRepairPlan {
   formatName: string;
   score: number;
   minScore: number;
+  allowedStatuses: string[];
   passed: boolean;
   summary: string;
+  target: {
+    bodyChars: number;
+    mediaCoverage: number;
+    shots: number;
+  };
   stages: FormatRepairStage[];
   tasks: FormatRepairTask[];
   /** 必须先完成的 P1 任务与最终复检，按执行顺序 */
@@ -181,8 +187,14 @@ export function buildFormatRepairPlan(audit: FormatAudit, item: FormatGateItem):
     formatName: audit.name,
     score: item.score,
     minScore: item.minScore,
+    allowedStatuses: item.allowedStatuses,
     passed: item.passed,
     summary,
+    target: {
+      bodyChars: audit.target.bodyChars,
+      mediaCoverage: audit.target.mediaCoverage,
+      shots: audit.target.shots,
+    },
     stages,
     tasks,
     criticalPath,

@@ -2713,10 +2713,18 @@ button.ghost {
 }
 .cp-gate-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 16px;
 }
+.cp-gate-actions-left,
+.cp-gate-actions-right {
+  display: flex;
+  gap: 7px;
+}
+.cp-gate-actions-right { margin-left: auto; }
 .cp-gate-actions button {
   height: 30px;
   padding: 0 13px;
@@ -2731,9 +2739,12 @@ button.ghost {
   color: #efd49c;
 }
 .cp-gate-actions .cp-gate-plan {
-  margin-right: auto;
   border-color: #344153;
   color: #aeb9c9;
+}
+.cp-gate-actions .cp-gate-insert {
+  border-color: #3e4b31;
+  color: #b7c79d;
 }
 .cp-export-toast {
   position: absolute;

@@ -15,11 +15,13 @@ import imageGenerate from './media/image.ts';
 import audioGenerate from './media/audio.ts';
 import videoGenerate from './media/video.ts';
 import constant from './util/constant.ts';
+import constantJson from './util/constant-json.ts';
 import characterCompile from './util/character.ts';
 import functionCall from './util/function-call.ts';
 import template from './util/template.ts';
 import formatGate from './quality/format-gate.ts';
 import repairPlan from './quality/repair-plan.ts';
+import fromText from './story/from-text.ts';
 
 export const implementations: NodeImplementation[] = [
   userInput,
@@ -27,10 +29,12 @@ export const implementations: NodeImplementation[] = [
   generate,
   template,
   constant,
+  constantJson,
   characterCompile,
   functionCall,
   formatGate,
   repairPlan,
+  fromText,
   assemble,
   extractEntities,
   checkConsistency,

@@ -114,6 +114,8 @@ export type {
   RepairStageId,
   RepairStageMode,
 } from './format-repair.ts';
+export { buildRepairWorkflowFragment } from './format-repair-workflow.ts';
+export type { RepairWorkflowFragment, RepairWorkflowOptions } from './format-repair-workflow.ts';
 export { buildAllFormatExports, buildFormatExport, buildWebGalScript } from './format-export.ts';
 export type { ExportFile, FormatExportBundle, FormatExportOptions, FormatExportQuality } from './format-export.ts';
 export { buildZip } from './zip.ts';

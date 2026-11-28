@@ -21,6 +21,7 @@ import {
   type MediaKind,
   type NodeSpec,
   type RunSummary,
+  type RepairWorkflowFragment,
   type StoryGraph,
   type Workflow,
 } from '@engine/core';
@@ -143,6 +144,8 @@ export function App() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [formatDefaults, setFormatDefaults] = useState<FormatProfiles>(() => loadFormatDefaults());
+  const [canvasFitToken, setCanvasFitToken] = useState(0);
+  const [canvasFitNodes, setCanvasFitNodes] = useState<string[]>([]);
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -783,6 +786,67 @@ export function App() {
     return id;
   };
 
+  const insertRepairWorkflow = (fragment: RepairWorkflowFragment): void => {
+    setWorkflow((prev) => {
+      const layout = layeredLayout(prev);
+      const maxY = Math.max(0, ...Object.values(layout).map((point) => point.y));
+      const used = new Set(prev.nodes.map((node) => node.id));
+      const idMap = new Map<string, string>();
+      let salt = 0;
+      for (const node of fragment.nodes) {
+        let candidate = node.id;
+        while (used.has(candidate)) {
+          salt += 1;
+          candidate = `${node.id}_${salt}`;
+        }
+        used.add(candidate);
+        idMap.set(node.id, candidate);
+      }
+      const levels = new Map<string, number>([[fragment.entry, 0]]);
+      for (let pass = 0; pass < fragment.nodes.length; pass += 1) {
+        for (const connection of fragment.connections) {
+          const [fromNode = ''] = connection.from.split(':');
+          const [toNode = ''] = connection.to.split(':');
+          const fromLevel = levels.get(fromNode);
+          if (fromLevel === undefined) continue;
+          const next = fromLevel + 1;
+          if (!levels.has(toNode) || (levels.get(toNode) ?? 0) < next) levels.set(toNode, next);
+        }
+      }
+      const rows = new Map<number, number>();
+      const nodes = fragment.nodes.map((node) => {
+        const level = levels.get(node.id) ?? 0;
+        const row = rows.get(level) ?? 0;
+        rows.set(level, row + 1);
+        return {
+          ...node,
+          id: idMap.get(node.id)!,
+          layout: 'manual' as const,
+          position: { x: 40 + level * 280, y: maxY + 160 + row * 150 },
+        };
+      });
+      const connections = fragment.connections.map((connection) => {
+        const [fromNode = '', fromPort = ''] = connection.from.split(':');
+        const [toNode = '', toPort = ''] = connection.to.split(':');
+        return {
+          from: `${idMap.get(fromNode) ?? fromNode}:${fromPort}`,
+          to: `${idMap.get(toNode) ?? toNode}:${toPort}`,
+        };
+      });
+      return {
+        ...prev,
+        nodes: [...prev.nodes, ...nodes],
+        connections: [...prev.connections, ...connections],
+      };
+    });
+    setCanvasFitNodes(fragment.nodes.map((node) => node.id));
+    setCanvasFitToken((token) => token + 1);
+    pushLog({
+      text: `已插入「${fragment.name}」：${fragment.nodes.length} 个节点 / ${fragment.connections.length} 条连线；请检查提示词与媒体供应商`,
+      tone: 'ok',
+    });
+  };
+
   const moveNode = (nodeId: string, position: { x: number; y: number }): void => {
     setWorkflow((prev) => ({
       ...prev,
@@ -986,6 +1050,8 @@ export function App() {
             onDeleteConnection={deleteConnection}
             onDeleteNode={deleteNode}
             onResetWorkflow={resetWorkflow}
+            fitToken={canvasFitToken}
+            fitNodeIds={canvasFitNodes}
           />
         </Suspense>
       ) : (
@@ -1157,6 +1223,7 @@ export function App() {
           formats={displayFormats}
           profiles={displayProfiles}
           story={displayStory}
+          onInsertWorkflow={insertRepairWorkflow}
           onClose={() => setPreviewOpen(false)}
         />
       )}
