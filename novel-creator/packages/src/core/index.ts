@@ -44,6 +44,31 @@ export type {
 } from './host-port.ts';
 export { isMediaAsset } from './media.ts';
 export type { MediaAsset, MediaKind, MediaRole, MediaUsageDraft } from './media.ts';
+export {
+  CHAPTER_FORMATS,
+  chapterFormatSpec,
+  defaultStory,
+  ensureStory,
+  linearizeStory,
+  mainlineSceneIds,
+  normalizeFormats,
+  outgoingEdges,
+  reachableSceneIds,
+  validateStory,
+} from './story.ts';
+export type {
+  ChapterFormat,
+  ChapterFormatSpec,
+  StoryEdge,
+  StoryEdgeKind,
+  StoryEffect,
+  StoryGraph,
+  StoryIssue,
+  StoryScene,
+  StoryVariable,
+} from './story.ts';
+export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
+export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export type {
   Connection,
   Issue,

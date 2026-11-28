@@ -2184,3 +2184,333 @@ button.ghost {
   max-height: 176px;
   overflow: auto;
 }
+
+/* 章节实现形态 */
+.formats-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid #202736;
+  background: #0a0d14;
+}
+.format-count {
+  color: #727b8f;
+  font-size: 9.5px;
+}
+.format-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.format-chip {
+  --chip-accent: #8a94a6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid #252e3e;
+  background: #0f141e;
+  color: #858ea2;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.format-chip i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #536078;
+}
+.format-chip[data-format='text'] { --chip-accent: #9aa7c0; }
+.format-chip[data-format='illustrated'] { --chip-accent: #e8bf7a; }
+.format-chip[data-format='interactive'] { --chip-accent: #b48df0; }
+.format-chip[data-format='galgame'] { --chip-accent: #ef8b9f; }
+.format-chip[data-format='video'] { --chip-accent: #5ec6d9; }
+.format-chip[data-format='game'] { --chip-accent: #69d39a; }
+.format-chip.active {
+  border-color: color-mix(in srgb, var(--chip-accent) 55%, #252e3e);
+  background: color-mix(in srgb, var(--chip-accent) 12%, #0f141e);
+  color: #e4e8f2;
+}
+.format-chip.active i {
+  background: var(--chip-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--chip-accent) 65%, transparent);
+}
+.format-chip:hover:not(:disabled) {
+  border-color: #405582;
+}
+.story-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.story-bar span {
+  color: #788296;
+  font-size: 9.5px;
+}
+.story-bar button {
+  padding: 5px 9px;
+  font-size: 10px;
+}
+.format-hint {
+  color: #6d7689;
+  font-size: 9.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 分支编辑器 */
+.branch-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 26px;
+  background: rgba(4, 6, 10, 0.76);
+  backdrop-filter: blur(8px);
+}
+.branch-modal {
+  width: min(1180px, 100%);
+  height: min(860px, 100%);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border-radius: 16px;
+  border: 1px solid #2a3446;
+  background: #0c1018;
+  box-shadow: 0 30px 100px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+.branch-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid #1d2431;
+}
+.branch-head b {
+  display: block;
+  margin-top: 3px;
+  color: #edf0f7;
+  font-size: 18px;
+  font-weight: 650;
+}
+.branch-head small {
+  display: block;
+  margin-top: 4px;
+  color: #747d91;
+  font-size: 10.5px;
+}
+.branch-head > button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 18px;
+}
+.branch-body {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+}
+.branch-scenes {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #1d2431;
+  background: #090c12;
+}
+.branch-scenes-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 13px 8px;
+  color: #7d8598;
+  font-size: 10px;
+}
+.branch-scenes-head button {
+  padding: 4px 7px;
+  font-size: 10px;
+}
+.branch-entry {
+  flex: none;
+  padding: 0 12px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #7d8598;
+  font-size: 9.5px;
+}
+.branch-scene-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 9px 10px;
+}
+.branch-scene {
+  display: block;
+  width: 100%;
+  margin-bottom: 5px;
+  padding: 9px 10px;
+  text-align: left;
+  border-radius: 9px;
+  border: 1px solid #202736;
+  background: #0e131d;
+}
+.branch-scene:hover {
+  border-color: #405582;
+}
+.branch-scene.active {
+  border-color: #6079c8;
+  background: #131b2b;
+  box-shadow: inset 2px 0 #93a9ff;
+}
+.branch-scene span {
+  display: block;
+  color: #d9deea;
+  font-size: 11.5px;
+}
+.branch-scene small {
+  display: block;
+  margin-top: 3px;
+  color: #6f788b;
+  font-size: 9px;
+}
+.branch-entry-preview {
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid #1d2431;
+}
+.branch-entry-preview span {
+  color: #6f788b;
+  font-size: 9px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+.branch-entry-preview p {
+  margin: 5px 0 0;
+  color: #8992a5;
+  font-size: 10px;
+  line-height: 1.55;
+  max-height: 56px;
+  overflow: hidden;
+}
+.branch-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.branch-scene-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.branch-content textarea {
+  min-height: 118px !important;
+  max-height: 220px !important;
+}
+.branch-edges-head,
+.branch-vars-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+}
+.branch-edges-head b,
+.branch-vars-head b {
+  color: #cfd5e3;
+  font-size: 12px;
+}
+.branch-edges,
+.branch-vars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.branch-edge {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #202736;
+  background: #0a0e16;
+}
+.branch-edge-main,
+.branch-edge-extra {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.branch-edge-extra {
+  margin-top: 6px;
+}
+.branch-edge-kind {
+  width: 78px !important;
+  flex: none;
+}
+.branch-edge-main > input {
+  flex: 1;
+}
+.branch-edge-main > select:not(.branch-edge-kind) {
+  width: 180px !important;
+  flex: none;
+}
+.branch-edge-del,
+.branch-var > button {
+  width: 28px !important;
+  height: 28px;
+  padding: 0 !important;
+  flex: none;
+}
+.branch-edge-extra > input:first-child {
+  flex: 1;
+}
+.branch-effect-var { width: 148px !important; flex: none; }
+.branch-effect-op { width: 72px !important; flex: none; }
+.branch-effect-value { width: 70px !important; flex: none; }
+.branch-vars > small {
+  color: #6f788b;
+  font-size: 10px;
+}
+.branch-var {
+  display: grid;
+  grid-template-columns: 110px 1fr 80px 90px 28px;
+  gap: 6px;
+}
+.branch-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid #1d2431;
+  background: #0a0e16;
+}
+.branch-issues {
+  color: #8b94a6;
+  font-size: 10px;
+}
+.branch-issues .branch-error { color: #ef8b8b; }
+.branch-issues .ok { color: #69d39a; }
+.branch-foot .row {
+  display: flex;
+  gap: 8px;
+}
+.branch-foot button {
+  min-width: 82px;
+}

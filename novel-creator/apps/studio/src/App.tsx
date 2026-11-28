@@ -2,9 +2,12 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Engine,
+  ensureStory,
   isPublishedChapter,
   isReviewableChapter,
+  normalizeFormats,
   parseWorkflow,
+  type ChapterFormat,
   type ContextReport,
   type EngineEvent,
   type EntityRecord,
@@ -14,6 +17,7 @@ import {
   type MediaKind,
   type NodeSpec,
   type RunSummary,
+  type StoryGraph,
   type Workflow,
 } from '@engine/core';
 import { createDefaultRegistry } from '@engine/nodes';
@@ -31,6 +35,8 @@ import configJson from '../../../configs/互动小说无图配置.json';
 import type { NodeStatus } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
+import { ChapterFormsPanel } from './components/ChapterFormsPanel';
+import { BranchEditor } from './components/BranchEditor';
 import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
 import { IndexedDbRepo } from './repo/indexeddb';
@@ -111,6 +117,8 @@ export function App() {
   const [longSaving, setLongSaving] = useState(false);
   const [longMediaBusy, setLongMediaBusy] = useState<MediaKind | null>(null);
   const [longMediaError, setLongMediaError] = useState('');
+  const [formatBusy, setFormatBusy] = useState(false);
+  const [branchOpen, setBranchOpen] = useState(false);
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -161,6 +169,10 @@ export function App() {
       : (summary?.status ?? 'idle');
   const latestChapter = chapters.length > 0 ? (chapters[chapters.length - 1] ?? null) : null;
   const displayChapter = mode === 'long' ? (longDraft ?? latestChapter) : latestChapter;
+  const displayStory = displayChapter
+    ? ensureStory(displayChapter.story, displayChapter.content, displayChapter.title)
+    : null;
+  const displayFormats = displayChapter ? normalizeFormats(displayChapter.formats) : [];
   const runCost = mode === 'long' ? longTotalCost : (summary?.usage.cost ?? null);
 
   const pushLog = (line: Omit<LogLine, 'time'>): void => {
@@ -548,6 +560,37 @@ export function App() {
     }
   };
 
+  const toggleChapterFormat = async (format: ChapterFormat): Promise<void> => {
+    if (!displayChapter || formatBusy) return;
+    const current = normalizeFormats(displayChapter.formats);
+    const next = current.includes(format)
+      ? current.filter((item) => item !== format)
+      : [...current, format];
+    setFormatBusy(true);
+    try {
+      const saved = await ensureLongService().setFormats(displayChapter.index, next);
+      await refreshProject();
+      pushLog({
+        text: `第 ${saved.index} 章形态：${normalizeFormats(saved.formats).join(' / ')}`,
+        tone: 'ok',
+      });
+    } catch (e) {
+      pushLog({ text: `形态保存失败：${e instanceof Error ? e.message : String(e)}`, tone: 'err' });
+    } finally {
+      setFormatBusy(false);
+    }
+  };
+
+  const saveChapterStory = async (story: StoryGraph): Promise<void> => {
+    if (!displayChapter) return;
+    const saved = await ensureLongService().saveStory(displayChapter.index, story);
+    await refreshProject();
+    pushLog({
+      text: `第 ${saved.index} 章分支已保存：${story.scenes.length} 场景 / ${story.edges.length} 条边`,
+      tone: 'ok',
+    });
+  };
+
   const openResource = (): void => {
     setResourceDraft(resource);
     setProbe(IDLE_PROBE);
@@ -925,6 +968,15 @@ export function App() {
               {longFindings.length} 条{longBlocking ? '（含阻断）' : ''}
             </span>
           </div>
+          {displayChapter && displayStory && (
+            <ChapterFormsPanel
+              formats={displayFormats}
+              story={displayStory}
+              busy={formatBusy}
+              onToggle={(format) => void toggleChapterFormat(format)}
+              onEditStory={() => setBranchOpen(true)}
+            />
+          )}
           <div className="panel-head">
             <h3 style={{ margin: 0 }}>{longPending ? '待审草稿' : '本章正文'}</h3>
             {displayChapter && !longPending && !longEditing && (
@@ -1005,6 +1057,16 @@ export function App() {
             </div>
           )}
         </aside>
+      )}
+
+      {branchOpen && displayChapter && displayStory && (
+        <BranchEditor
+          chapterTitle={displayChapter.title}
+          chapterIndex={displayChapter.index}
+          story={displayStory}
+          onSave={saveChapterStory}
+          onClose={() => setBranchOpen(false)}
+        />
       )}
 
       <ResourcePanel

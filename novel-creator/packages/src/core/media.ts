@@ -6,7 +6,17 @@
 
 export type MediaKind = 'image' | 'audio' | 'video';
 
-export type MediaRole = 'illustration' | 'voiceover' | 'clip' | 'reference';
+export type MediaRole =
+  | 'illustration'
+  | 'voiceover'
+  | 'clip'
+  | 'reference'
+  | 'background'
+  | 'standing'
+  | 'cg'
+  | 'bgm'
+  | 'sfx'
+  | 'voice';
 
 export interface MediaAsset {
   id: string;

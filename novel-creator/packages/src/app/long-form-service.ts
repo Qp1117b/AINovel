@@ -20,6 +20,7 @@ import type { ConsistencyIssue } from '../nodes/llm/check-consistency.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
+import { defaultStory, normalizeFormats, validateStory, type ChapterFormat, type StoryGraph } from '../core/story.ts';
 import type { Workflow } from '../core/types.ts';
 import { extractEntitiesWorkflow } from '../templates/extract-entities.ts';
 import { checkConsistencyWorkflow } from '../templates/check-consistency.ts';
@@ -196,6 +197,8 @@ export class LongFormService {
         title: draft.title,
         content: draft.content,
         ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
+        formats: ['text'],
+        story: defaultStory(draft.content, draft.title),
         createdAt: Date.now(),
         status: 'draft',
       };
@@ -422,6 +425,49 @@ export class LongFormService {
       if (position >= 0) this.chapters[position] = updated;
     }
     return updated;
+  }
+
+  /** 设置本章要产出的实现形态（六选多） */
+  async setFormats(index: number, formats: ChapterFormat[]): Promise<ChapterRecord> {
+    await this.init();
+    const source = this.findChapter(index);
+    if (!source) throw new EngineError('validation', `找不到第 ${index} 章，无法设置形态`);
+    const updated: ChapterRecord = {
+      ...source,
+      formats: normalizeFormats(formats),
+      updatedAt: Date.now(),
+    };
+    await this.persistChapter(updated);
+    return updated;
+  }
+
+  /** 保存章节故事图；有错误级问题时不落库 */
+  async saveStory(index: number, story: StoryGraph): Promise<ChapterRecord> {
+    await this.init();
+    const source = this.findChapter(index);
+    if (!source) throw new EngineError('validation', `找不到第 ${index} 章，无法保存分支`);
+    const errors = validateStory(story).filter((issue) => issue.severity === 'error');
+    if (errors.length > 0) {
+      throw new EngineError('validation', errors.map((issue) => issue.message).join('；'));
+    }
+    const updated: ChapterRecord = { ...source, story, updatedAt: Date.now() };
+    await this.persistChapter(updated);
+    return updated;
+  }
+
+  private findChapter(index: number): ChapterRecord | null {
+    if (this.pendingChapter?.chapter.index === index) return this.pendingChapter.chapter;
+    return this.chapters.find((item) => item.index === index) ?? null;
+  }
+
+  private async persistChapter(updated: ChapterRecord): Promise<void> {
+    await this.repo.putChapter(updated);
+    if (this.pendingChapter?.chapter.index === updated.index) {
+      this.pendingChapter.chapter = updated;
+      return;
+    }
+    const position = this.chapters.findIndex((item) => item.id === updated.id);
+    if (position >= 0) this.chapters[position] = updated;
   }
 
   get hasPending(): boolean {
