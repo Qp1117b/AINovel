@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   CHAPTER_FORMATS,
+  CAMERA_MOVE_LABELS,
   QUALITY_LABELS,
+  SHOT_SIZE_LABELS,
   StoryPlayer,
+  applyShotDirections,
   auditChapterFormats,
   auditStatusLabel,
   buildFormatExport,
@@ -18,6 +21,7 @@ import {
   mainlineScenes,
   mergeStoryDraft,
   normalizeFormats,
+  normalizeShotDirections,
   profileBool,
   profileNumber,
   profileText,
@@ -29,7 +33,8 @@ import {
   normalizeStorySaveSlots,
   storyEndingCollectionKey,
   storySaveSlotsKey,
-  type StorySaveRecord,
+  videoShotDirectionsKey,
+  type CameraMove,
   type ChapterFormat,
   type FormatGatePolicy,
   type FormatProfiles,
@@ -39,11 +44,14 @@ import {
   type GameManifest,
   type MediaAsset,
   type RepairWorkflowFragment,
+  type ShotDirectionMap,
+  type ShotSize,
   type StoryChoice,
   type StoryGraph,
   type StoryMergeMode,
   type StoryMergeResult,
   type StoryPlayerState,
+  type StorySaveRecord,
   type StoryScene,
 } from '@engine/core';
 import type { StoryRevision } from '@engine/repo';
@@ -211,10 +219,23 @@ export function ChapterPreview({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
-  const shots = useMemo(
+  const baseShots = useMemo(
     () => buildStoryboard(story, { secondsPerShot: videoSeconds }),
     [story, videoSeconds],
   );
+  const shotDirectionsKey = videoShotDirectionsKey(chapterIndex);
+  const [shotDirections, setShotDirections] = useState<ShotDirectionMap>(() => {
+    try {
+      const raw = localStorage.getItem(shotDirectionsKey);
+      return normalizeShotDirections(
+        raw ? JSON.parse(raw) : null,
+        baseShots.map((shot) => shot.sceneId),
+      );
+    } catch {
+      return {};
+    }
+  });
+  const shots = useMemo(() => applyShotDirections(baseShots, shotDirections), [baseShots, shotDirections]);
   const playerRef = useRef<StoryPlayer>(new StoryPlayer(story));
   const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
   const [runtimeError, setRuntimeError] = useState('');
@@ -627,6 +648,7 @@ export function ChapterPreview({
       const bundle = buildFormatExport(story, chapterTitle, format, {
         profiles,
         chapterMedia,
+        shotDirections,
         generatedAt: new Date(),
         quality: {
           score: gateItem.score,
@@ -672,6 +694,47 @@ export function ChapterPreview({
     const target = shots.slice(0, index).reduce((sum, shot) => sum + shot.duration, 0);
     setVideoTick(target);
     setVideoPlaying(false);
+  };
+
+  const updateShotDirection = (
+    sceneId: string,
+    patch: { duration?: number; size?: ShotSize; move?: CameraMove },
+  ): void => {
+    const current = shots.find((shot) => shot.sceneId === sceneId);
+    if (!current) return;
+    const duration =
+      patch.duration === undefined
+        ? current.duration
+        : Math.max(1, Math.min(60, Math.round(patch.duration)));
+    const next = normalizeShotDirections(
+      {
+        ...shotDirections,
+        [sceneId]: {
+          sceneId,
+          duration,
+          size: patch.size ?? current.size,
+          move: patch.move ?? current.move,
+        },
+      },
+      baseShots.map((shot) => shot.sceneId),
+    );
+    try {
+      localStorage.setItem(shotDirectionsKey, JSON.stringify(next));
+      setShotDirections(next);
+      setNotice(`镜头 ${current.index + 1} 调度已保存`);
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const resetShotDirections = (): void => {
+    try {
+      localStorage.removeItem(shotDirectionsKey);
+      setShotDirections({});
+      setNotice('已恢复自动分镜时长与默认景别/运镜');
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const previewMerge = (): void => {
@@ -1649,12 +1712,84 @@ export function ChapterPreview({
                       </button>
                     ))}
                   </div>
+                  <div className="cp-shot-board">
+                    <div className="cp-shot-board-head">
+                      <div>
+                        <span>镜头调度</span>
+                        <b>{shots.length} 镜</b>
+                        <small>{Object.keys(shotDirections).length} 个手工覆盖 · 未覆盖沿用自动时长/中景固定</small>
+                      </div>
+                      <button
+                        className="ghost"
+                        disabled={Object.keys(shotDirections).length === 0}
+                        onClick={resetShotDirections}
+                      >
+                        恢复自动
+                      </button>
+                    </div>
+                    <div className="cp-shot-table">
+                      {shots.map((shot) => (
+                        <div
+                          key={shot.id}
+                          className={`cp-shot-row${shotDirections[shot.sceneId] ? ' is-directed' : ''}`}
+                        >
+                          <span className="cp-shot-row-no">{String(shot.index + 1).padStart(2, '0')}</span>
+                          <b title={shot.title}>{shot.title}</b>
+                          <label>
+                            <span>时长</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={60}
+                              value={shot.duration}
+                              onChange={(event) =>
+                                updateShotDirection(shot.sceneId, { duration: Number(event.target.value) })
+                              }
+                            />
+                          </label>
+                          <label>
+                            <span>景别</span>
+                            <select
+                              value={shot.size}
+                              onChange={(event) =>
+                                updateShotDirection(shot.sceneId, { size: event.target.value as ShotSize })
+                              }
+                            >
+                              {(Object.entries(SHOT_SIZE_LABELS) as Array<[ShotSize, string]>).map(([id, label]) => (
+                                <option key={id} value={id}>
+                                  {label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            <span>运镜</span>
+                            <select
+                              value={shot.move}
+                              onChange={(event) =>
+                                updateShotDirection(shot.sceneId, { move: event.target.value as CameraMove })
+                              }
+                            >
+                              {(Object.entries(CAMERA_MOVE_LABELS) as Array<[CameraMove, string]>).map(([id, label]) => (
+                                <option key={id} value={id}>
+                                  {label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <button className="ghost cp-shot-seek" onClick={() => seekShot(shot.index)}>
+                            定位
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                   <div className="cp-video-note">
                     <span>
-                      {profiles.video.width}×{profiles.video.height} · {videoFps}fps · 单镜 {videoSeconds}s ·{' '}
+                      {profiles.video.width}×{profiles.video.height} · {videoFps}fps · 默认单镜 {videoSeconds}s ·{' '}
                       {burnSubtitles ? '烧录字幕' : '软字幕'} {subtitleSize}px
                     </span>
-                    <small>分镜预演不是最终成片；镜头时长、旁白、字幕、转场与合成在 V5 接时间线与渲染器。</small>
+                    <small>逐镜时长、景别、运镜已写入 SRT / CSV / render.json；旁白、转场与合成待接渲染器。</small>
                   </div>
                 </>
               )}

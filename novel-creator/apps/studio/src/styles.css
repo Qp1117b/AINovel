@@ -4936,6 +4936,108 @@ button.ghost {
   color: #5f7181;
   font-size: 8.5px;
 }
+.cp-shot-board {
+  margin-top: 9px;
+  border: 1px solid #1e2938;
+  border-radius: 9px;
+  background: #09111a;
+  overflow: hidden;
+}
+.cp-shot-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-bottom: 1px solid #1b2534;
+  background: linear-gradient(180deg, #0d1722, #0a121b);
+}
+.cp-shot-board-head span {
+  color: #8fa9bd;
+  font-size: 10px;
+  letter-spacing: 1.4px;
+}
+.cp-shot-board-head b {
+  margin-left: 7px;
+  color: #d6e3ee;
+  font-size: 11px;
+  font-weight: 600;
+}
+.cp-shot-board-head small {
+  display: block;
+  margin-top: 3px;
+  color: #5f7688;
+  font-size: 8.5px;
+}
+.cp-shot-board-head button {
+  flex: none;
+  padding: 5px 9px;
+  font-size: 9px;
+}
+.cp-shot-table {
+  overflow-x: auto;
+}
+.cp-shot-row {
+  display: grid;
+  grid-template-columns: 38px minmax(110px, 1fr) 90px 100px 100px 54px;
+  align-items: center;
+  gap: 8px;
+  min-width: 680px;
+  padding: 7px 10px;
+  border-bottom: 1px solid #141e2a;
+  color: #8fa2b3;
+  font-size: 9.5px;
+}
+.cp-shot-row:last-child {
+  border-bottom: 0;
+}
+.cp-shot-row.is-directed {
+  background: linear-gradient(90deg, rgba(73, 145, 160, 0.08), transparent 55%);
+}
+.cp-shot-row-no {
+  color: #4f91a0;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.cp-shot-row b {
+  overflow: hidden;
+  color: #cbd9e5;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-shot-row label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  color: #647c8d;
+  font-size: 8.5px;
+}
+.cp-shot-row input,
+.cp-shot-row select {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid #253447;
+  background: #0b141f;
+  color: #c4d6e3;
+  font-size: 9.5px;
+  outline: none;
+}
+.cp-shot-row input:focus,
+.cp-shot-row select:focus {
+  border-color: #4d8794;
+}
+.cp-shot-row input {
+  color: #8fd3dc;
+  font-variant-numeric: tabular-nums;
+}
+.cp-shot-seek {
+  padding: 4px 7px;
+  font-size: 8.5px;
+}
 .cp-video-note {
   display: flex;
   align-items: center;

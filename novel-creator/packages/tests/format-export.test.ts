@@ -208,6 +208,38 @@ test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () 
   assert.equal(manifest.shots.length, 3);
 });
 
+test('video export：逐镜调度覆盖时长、景别与运镜，并同步 CSV/manifest/SRT', () => {
+  const bundle = buildFormatExport(story, '第 6 章', 'video', {
+    profiles,
+    generatedAt,
+    shotDirections: {
+      s1: { sceneId: 's1', duration: 3, size: 'close', move: 'push' },
+      s2: { sceneId: 's2', duration: 5, size: 'wide', move: 'pan_left' },
+      s9: { sceneId: 's9', duration: 40, size: 'detail', move: 'pull' },
+    },
+  });
+  const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;
+  const csv = bundle.files.find((file) => file.name.endsWith('.csv'))!.content;
+  const manifest = JSON.parse(bundle.files.find((file) => file.name.endsWith('render.json'))!.content);
+  assert.match(srt, /00:00:00,000 --> 00:00:03,000/);
+  assert.match(srt, /00:00:03,000 --> 00:00:08,000/);
+  assert.match(csv, /"近景","推镜"/);
+  assert.match(csv, /"远景","左摇"/);
+  assert.equal(manifest.settings.shotDirections, 2);
+  assert.equal(manifest.duration, 20);
+  assert.deepEqual(
+    manifest.shots.slice(0, 2).map((shot: { size: string; move: string; duration: number }) => [
+      shot.duration,
+      shot.size,
+      shot.move,
+    ]),
+    [
+      [3, 'close', 'push'],
+      [5, 'wide', 'pan_left'],
+    ],
+  );
+});
+
 test('game export：Godot 工程骨架与 manifest 使用游戏规格', () => {
   const bundle = buildFormatExport(story, '第 6 章', 'game', { profiles, generatedAt });
   const manifest = JSON.parse(bundle.files.find((file) => file.name === 'godot/story.json')!.content);

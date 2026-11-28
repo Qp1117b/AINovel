@@ -25,6 +25,13 @@ import {
 } from './story.ts';
 import type { StoryValue } from './story-player.ts';
 import { buildGameManifest, buildStoryboard, type GameManifest, type StoryboardShot } from './story-export.ts';
+import {
+  CAMERA_MOVE_LABELS,
+  SHOT_SIZE_LABELS,
+  applyShotDirections,
+  normalizeShotDirections,
+  type ShotDirectionMap,
+} from './video-directing.ts';
 
 export interface ExportFile {
   name: string;
@@ -59,6 +66,8 @@ export interface FormatExportOptions {
   generatedAt?: Date;
   /** 导出时的质量门禁快照；写入 export.json，便于区分正式版与试玩版 */
   quality?: FormatExportQuality;
+  /** 视频逐镜调度；只影响 video 形态 */
+  shotDirections?: ShotDirectionMap | undefined;
 }
 
 const IMAGE_ROLES = new Set(['illustration', 'background', 'cg']);
@@ -946,12 +955,18 @@ function buildVideoExport(
   title: string,
   profiles: FormatProfiles,
   generatedAt: Date,
+  shotDirections: ShotDirectionMap = {},
 ): FormatExportBundle {
   const slug = slugify(title);
   const secondsPerShot = profileNumber(profiles.video, 'secondsPerShot', 8);
   const shots = buildStoryboard(graph, { secondsPerShot });
+  const directed = normalizeShotDirections(
+    shotDirections,
+    shots.map((shot) => shot.sceneId),
+  );
+  const directedShots = applyShotDirections(shots, directed);
   let cursor = 0;
-  const cues = shots.map((shot) => {
+  const cues = directedShots.map((shot) => {
     const start = cursor;
     const end = cursor + shot.duration;
     cursor = end;
@@ -961,7 +976,7 @@ function buildVideoExport(
     .map(({ shot, start, end }, index) => `${index + 1}\n${srtTime(start)} --> ${srtTime(end)}\n${shot.text.trim() || shot.title}\n`)
     .join('\n');
   const csv = [
-    '\ufeff序号,场景ID,标题,开始(秒),结束(秒),时长(秒),画面,片段,字幕',
+    '\ufeff序号,场景ID,标题,开始(秒),结束(秒),时长(秒),景别,运镜,画面,片段,字幕',
     ...cues.map(({ shot, start, end }) =>
       [
         shot.index + 1,
@@ -970,6 +985,8 @@ function buildVideoExport(
         start.toFixed(2),
         end.toFixed(2),
         shot.duration,
+        SHOT_SIZE_LABELS[shot.size],
+        CAMERA_MOVE_LABELS[shot.move],
         shot.image?.url ?? '',
         shot.clip?.url ?? '',
         shot.text.replace(/\n/g, ' ').slice(0, 120),
@@ -992,6 +1009,7 @@ function buildVideoExport(
       subtitleSize: profileNumber(profiles.video, 'subtitleSize', 18),
       burnSubtitles: profileBool(profiles.video, 'burnSubtitles', true),
       letterbox: profileBool(profiles.video, 'letterbox', false),
+      shotDirections: Object.keys(directed).length,
     },
     duration: cursor,
     shots: cues.map(({ shot, start, end }) => ({
@@ -1001,6 +1019,10 @@ function buildVideoExport(
       start,
       end,
       duration: shot.duration,
+      size: shot.size,
+      sizeLabel: SHOT_SIZE_LABELS[shot.size],
+      move: shot.move,
+      moveLabel: CAMERA_MOVE_LABELS[shot.move],
       image: shot.image?.url ?? null,
       clip: shot.clip?.url ?? null,
       voice: shot.voice?.url ?? null,
@@ -1401,7 +1423,7 @@ export function buildFormatExport(
       bundle = buildGalgameExport(graph, title, profiles, chapterMedia, generatedAt);
       break;
     case 'video':
-      bundle = buildVideoExport(graph, title, profiles, generatedAt);
+      bundle = buildVideoExport(graph, title, profiles, generatedAt, options.shotDirections ?? {});
       break;
     case 'game':
       bundle = buildGameExport(graph, title, profiles, generatedAt);

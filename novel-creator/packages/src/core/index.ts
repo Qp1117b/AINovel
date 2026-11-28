@@ -280,6 +280,20 @@ export type {
   StoryboardOptions,
   StoryboardShot,
 } from './story-export.ts';
+export {
+  CAMERA_MOVE_LABELS,
+  SHOT_SIZE_LABELS,
+  applyShotDirections,
+  normalizeShotDirections,
+  videoShotDirectionsKey,
+} from './video-directing.ts';
+export type {
+  CameraMove,
+  DirectedShot,
+  ShotDirection,
+  ShotDirectionMap,
+  ShotSize,
+} from './video-directing.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export {
