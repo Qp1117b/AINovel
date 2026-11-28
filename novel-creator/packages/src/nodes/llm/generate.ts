@@ -25,6 +25,7 @@ const spec: NodeSpec = {
     { id: 'model', name: '模型', type: 'string', default: 'mock-1' },
     { id: 'temperature', name: '温度', type: 'number', default: 0.7, min: 0, max: 2 },
     { id: 'maxTokens', name: '最大 Token', type: 'number', default: 2000, min: 1, max: 32000 },
+    { id: 'system', name: '系统提示', type: 'string', default: '' },
   ],
 };
 
@@ -36,7 +37,8 @@ const implementation: NodeImplementation = {
     }
 
     const prompt = ctx.input<string>('prompt');
-    const system = ctx.inputOptional<string>('system');
+    const system =
+      ctx.inputOptional<string>('system') ?? ctx.paramOrDefault<string>('system', '') ?? '';
     const model = ctx.paramOrDefault<string>('model', 'mock-1');
     const temperature = ctx.paramOrDefault<number>('temperature', 0.7);
     const maxTokens = ctx.paramOrDefault<number>('maxTokens', 2000);

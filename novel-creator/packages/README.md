@@ -9,8 +9,9 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 61 个用例，node:test
+npm test             # 65 个用例，node:test
 npm run accept:long  # Mock 连写 10 章：预算不越界、实体不漂移、30 条运行记录合账
+npm run accept:real  # 真实模型冒烟（默认 Pollinations 免费端点，只跑主链 1 次调用）
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
 npm run demo:long    # 连写 3 章：预算账 + BM25 命中
 npm run demo:migrate # 把 configs/ 里的真实 v1 配置迁移成图，并列出 warning
@@ -68,7 +69,7 @@ npm run build    # 产物 dist/
 
 ![工作台](../../docs/studio-preview.png)
 
-当前能力：点节点看参数/端口/产物、改参数下一次运行生效、运行一章并实时看到节点状态与成本、章节与运行记录落 IndexedDB、断点/重试/取消由内核负责。
+当前能力：点节点看参数/端口/产物、改参数下一次运行生效、运行一章并实时看到节点状态与成本、章节与运行记录落 IndexedDB、断点/重试/取消由内核负责；顶栏「资源」切 Mock / Pollinations 免费 / OpenRouter / DeepSeek / Ollama，检测连接、拉模型并配置计费与预算。本地一体化启动用 `npm start`（构建 + 静态服务 + `/api/llm` 反代）。
 
 ## 修掉的 v2 硬伤
 
@@ -89,10 +90,11 @@ npm run build    # 产物 dist/
 
 有损语义不静默：`X.last` 与 `auto` 落为常量占位并写 warning，媒体 agent 落为常量占位并写 warning。
 
-**2. 两个宿主适配器，都不碰全局对象**
+**2. 三个宿主适配器，都不碰全局对象**
 
 - `SillyTavernHost`：注入 `runText / requestInput / saveChapter / getLorebookEntries`；按实际注入的函数计算 `capabilities()`，缺用户输入通道时在运行前就明确降级成 `host` 错误，而不是整章跑一半才炸。
 - `ElectronHost`：全部出站走 `nc:*` IPC；主进程回传 `usage` 就采用，不回传就按字符估算。
+- `OpenAICompatHost`：只依赖 fetch，覆盖 OpenAI Chat Completions 兼容端点；baseUrl + chatPath 支持 DeepSeek/OpenRouter/Ollama/Pollinations，usage 缺失时按字符估算，`listModels()` 供资源面板拉模型。
 
 **3. 存储与章节服务**
 
@@ -154,7 +156,7 @@ packages/
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
 ├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
-├─ tests/            # 61 个场景用例
+├─ tests/            # 65 个场景用例
 └─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
 ```
 

@@ -20,7 +20,13 @@ export const longStory: Workflow = {
     {
       id: 'draft',
       type: 'llm.generate',
-      params: { model: 'mock-1', temperature: 0.8, maxTokens: 900 },
+      params: {
+        model: 'mock-1',
+        temperature: 0.8,
+        maxTokens: 900,
+        system:
+          '你是中文小说作者。只输出下一章正文，不要解释、不要复述资料、不要向用户提问；保持人物、地点与已有事实一致。',
+      },
       position: { x: 280, y: 0 },
     },
     {
