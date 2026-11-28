@@ -138,6 +138,8 @@ interface Props {
   onSaveTemplate: (name: string) => void;
   onApplyTemplate: (templateId: string) => void;
   onDeleteTemplate: (templateId: string) => void;
+  onExportTemplatePack: () => void;
+  onImportTemplatePack: (file: File) => void;
 }
 
 export function CanvasView({
@@ -160,6 +162,8 @@ export function CanvasView({
   onSaveTemplate,
   onApplyTemplate,
   onDeleteTemplate,
+  onExportTemplatePack,
+  onImportTemplatePack,
 }: Props) {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryTab, setLibraryTab] = useState<'nodes' | 'templates'>('nodes');
@@ -418,6 +422,23 @@ export function CanvasView({
                 <p className="template-hint">
                   模板只存节点、连线与入口，不存运行状态和产物；相同模板可反复插入，节点 id 会自动加后缀避让。
                 </p>
+                <div className="template-pack-actions">
+                  <button className="ghost" disabled={templates.length === 0} onClick={onExportTemplatePack}>
+                    导出模板包
+                  </button>
+                  <label className="ghost template-import">
+                    导入模板包
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) onImportTemplatePack(file);
+                        event.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
                 <div className="template-list">
                   {templates.length === 0 && (
                     <div className="empty">还没有模板。先把画布调顺，再保存成可复用的起点。</div>

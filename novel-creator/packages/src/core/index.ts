@@ -118,6 +118,16 @@ export type {
 export { buildRepairWorkflowFragment } from './format-repair-workflow.ts';
 export type { RepairWorkflowFragment, RepairWorkflowOptions } from './format-repair-workflow.ts';
 export {
+  WORKFLOW_TEMPLATE_PACK_LIMIT,
+  WORKFLOW_TEMPLATE_PACK_META,
+  WORKFLOW_TEMPLATE_PACK_SCHEMA,
+  createWorkflowTemplatePack,
+  mergeWorkflowTemplatePack,
+  parseWorkflowTemplatePack,
+  serializeWorkflowTemplatePack,
+} from './workflow-pack.ts';
+export type { WorkflowTemplateImportResult, WorkflowTemplatePack } from './workflow-pack.ts';
+export {
   WORKFLOW_TEMPLATE_SCHEMA,
   createWorkflowTemplate,
   instantiateWorkflowTemplate,

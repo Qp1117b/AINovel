@@ -6,15 +6,19 @@ import {
   MemoryContentCache,
   buildFunctionAccess,
   createWorkflowTemplate,
+  createWorkflowTemplatePack,
   defaultFormatProfiles,
   ensureStory,
   isPublishedChapter,
   isReviewableChapter,
+  mergeWorkflowTemplatePack,
   normalizeFormats,
   normalizeFormatProfiles,
   parseWorkflow,
   parseWorkflowTemplate,
+  parseWorkflowTemplatePack,
   registerFunctionBindings,
+  serializeWorkflowTemplatePack,
   summarizeWorkflowTemplate,
   type ChapterFormat,
   type CharacterFunctionBinding,
@@ -990,6 +994,48 @@ export function App() {
     pushLog({ text: `已删除模板「${target.name}」`, tone: 'plain' });
   };
 
+  const exportWorkflowTemplatePack = (): void => {
+    if (templates.length === 0) {
+      pushLog({ text: '模板库为空，先保存一个模板再导出', tone: 'warn' });
+      return;
+    }
+    try {
+      const pack = createWorkflowTemplatePack(templates, {
+        name: `${PROJECT_ID} 工作流模板包`,
+        description: `包含 ${templates.length} 个模板：并行、串行、补齐与角色函数片段`,
+      });
+      const payload = serializeWorkflowTemplatePack(pack);
+      const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+      const anchor = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      anchor.href = url;
+      anchor.download = `workflow-templates-${stamp}.json`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      pushLog({
+        text: `已导出模板包：${pack.templates.length} 个模板 · ${new Blob([payload]).size} 字节`,
+        tone: 'ok',
+      });
+    } catch (error) {
+      pushLog({ text: `导出模板包失败：${error instanceof Error ? error.message : String(error)}`, tone: 'err' });
+    }
+  };
+
+  const importWorkflowTemplatePack = async (file: File): Promise<void> => {
+    try {
+      const text = await file.text();
+      const pack = parseWorkflowTemplatePack(text);
+      const result = mergeWorkflowTemplatePack(templates, pack.templates);
+      setTemplates(result.templates);
+      pushLog({
+        text: `已导入「${pack.name}」：新增 ${result.imported} 个 · 改名 ${result.renamed} 个 · 跳过 ${result.skipped} 个`,
+        tone: result.skipped > 0 ? 'warn' : 'ok',
+      });
+    } catch (error) {
+      pushLog({ text: `导入模板包失败：${error instanceof Error ? error.message : String(error)}`, tone: 'err' });
+    }
+  };
+
   const moveNode = (nodeId: string, position: { x: number; y: number }): void => {
     setWorkflow((prev) => ({
       ...prev,
@@ -1204,6 +1250,8 @@ export function App() {
             onSaveTemplate={saveWorkflowTemplate}
             onApplyTemplate={applyWorkflowTemplate}
             onDeleteTemplate={deleteWorkflowTemplate}
+            onExportTemplatePack={exportWorkflowTemplatePack}
+            onImportTemplatePack={importWorkflowTemplatePack}
           />
         </Suspense>
       ) : (
