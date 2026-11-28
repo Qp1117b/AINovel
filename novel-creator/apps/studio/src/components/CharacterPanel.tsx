@@ -4,10 +4,12 @@ import {
   CHARACTER_CARD_SCHEMA,
   FUNCTION_BINDING_PROTOCOLS,
   FUNCTION_BINDING_SCHEMA,
+  buildCharacterApiBundle,
   buildCharacterCompatibilityReport,
   buildCharacterFunctionChainFragment,
   buildCharacterFunctionFragment,
   buildCharacterFunctionGroupFragment,
+  buildZip,
   compileCharacterNote,
   createCharacterCard,
   parseCharacterCard,
@@ -259,13 +261,16 @@ export function CharacterPanel({
   const [bindingMessage, setBindingMessage] = useState('');
   const [parallelIds, setParallelIds] = useState<string[]>([]);
   const { profile, report, compile } = useMemo(() => {
-    const result = compileCharacterNote(note, { now: 1764000000000 });
+    const result = compileCharacterNote(note, {
+      now: 1764000000000,
+      ...(activeId ? { id: activeId } : {}),
+    });
     return {
       profile: result.profile,
       report: buildCharacterCompatibilityReport(result.profile, { now: 1764000000000 }),
       compile: result.report,
     };
-  }, [note]);
+  }, [note, activeId]);
 
   const dirty = note !== baseline;
 
@@ -451,8 +456,29 @@ export function CharacterPanel({
     }
   };
 
-  const importCard = async (file: File): Promise<void> => {
+  const exportInterfaceBundle = (): void => {
     try {
+      const bundle = buildCharacterApiBundle(profile, { now: Date.now() });
+      const files = [
+        { name: 'openapi.json', content: JSON.stringify(bundle.openapi, null, 2) },
+        { name: 'mcp-tools.json', content: JSON.stringify(bundle.mcp, null, 2) },
+        { name: 'interface-catalog.json', content: JSON.stringify(bundle.catalog, null, 2) },
+        { name: 'README.md', content: bundle.readme },
+      ];
+      const bytes = buildZip(files);
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${profile.id.replace(/[^\w.-]+/g, '_') || 'character'}.api.zip`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setLibraryError('');
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const importCard = async (file: File): Promise<void> => {    try {
       const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
       const card = parseCharacterCard(parsed['card'] ?? parsed);
       if (dirty && !window.confirm('导入会覆盖当前纪要，继续？')) return;
@@ -553,6 +579,14 @@ export function CharacterPanel({
         </button>
         <button className="ghost" onClick={() => fileInput.current?.click()}>导入</button>
         <button className="ghost" onClick={exportCard}>导出契约</button>
+        <button
+          className="ghost"
+          disabled={profile.functions.length === 0}
+          title={profile.functions.length === 0 ? '先在纪要里声明可调用功能' : '导出 OpenAPI / MCP / 接口清单 ZIP'}
+          onClick={exportInterfaceBundle}
+        >
+          导出接口包
+        </button>
         <button className="ghost" disabled={!activeId || !deleteCard} onClick={() => void remove()}>
           删除
         </button>

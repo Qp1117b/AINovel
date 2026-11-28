@@ -184,6 +184,19 @@ export type {
   CharacterNoteSection,
 } from './character-note.ts';
 export {
+  CHARACTER_API_BUNDLE_SCHEMA,
+  MCP_TOOLS_SCHEMA,
+  buildCharacterApiBundle,
+} from './character-api.ts';
+export type {
+  CharacterApiBundle,
+  CharacterApiOptions,
+  CharacterInterfaceCatalog,
+  McpTool,
+  McpToolManifest,
+  OpenApiDocument,
+} from './character-api.ts';
+export {
   CHARACTER_CARD_SCHEMA,
   createCharacterCard,
   parseCharacterCard,
