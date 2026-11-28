@@ -3,6 +3,7 @@
  * 浏览器用 IndexedDB、桌面端用 SQLite/JSON 文件实现同一套接口（P3 接 UI 时补）。
  */
 
+import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
 import type { RunStatus } from '../core/types.ts';
 
@@ -44,12 +45,17 @@ export interface Repo {
 
   putRun(run: RunRecord): Promise<void>;
   listRuns(projectId: string): Promise<RunRecord[]>;
+
+  /** 实体档案（可选能力：不支持的后端可以只放内存） */
+  loadEntities?(projectId: string): Promise<EntityRecord[]>;
+  saveEntities?(projectId: string, entities: EntityRecord[]): Promise<void>;
 }
 
 export class MemoryRepo implements Repo {
   private readonly projects = new Map<string, ProjectRecord>();
   private readonly chapters = new Map<string, ChapterRecord>();
   private readonly runs = new Map<string, RunRecord>();
+  private readonly entities = new Map<string, EntityRecord[]>();
 
   async putProject(project: ProjectRecord): Promise<void> {
     this.projects.set(project.id, { ...project });
@@ -81,5 +87,13 @@ export class MemoryRepo implements Repo {
     return [...this.runs.values()]
       .filter((r) => r.projectId === projectId)
       .sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  async loadEntities(projectId: string): Promise<EntityRecord[]> {
+    return structuredClone(this.entities.get(projectId) ?? []);
+  }
+
+  async saveEntities(projectId: string, entities: EntityRecord[]): Promise<void> {
+    this.entities.set(projectId, structuredClone(entities));
   }
 }

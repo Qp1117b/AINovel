@@ -15,7 +15,15 @@ archive.upsert({ name: '林风', type: '主角', facts: ['左臂有旧伤', '能
 archive.upsert({ name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜', '不相信林风已死'] });
 
 const repo = new MemoryRepo();
-const host = new MockHost();
+const host = new MockHost({
+  respond: (request) => {
+    if (!request.prompt.includes('设定管理员')) return undefined;
+    return JSON.stringify([
+      { name: '林风', type: '主角', facts: ['听见墓碑下的第二次敲击', `最近线索：${request.prompt.slice(-18)}`] },
+      { name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜'] },
+    ]);
+  },
+});
 const engine = new Engine({
   registry: createDefaultRegistry(),
   host,
@@ -28,6 +36,7 @@ const service = new LongFormService(repo, engine, {
   worldbook: '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。',
   budgetTokens: 900,
   archive,
+  extractEntities: true,
 });
 
 const instructions = [
@@ -47,7 +56,10 @@ for (const instruction of instructions) {
       ` · 丢弃 ${report?.dropped.join(',') || '无'}`,
   );
   console.log(`检索命中：${result.retrievedIds.join(' / ') || '无'}`);
-  console.log(`正文：${result.chapter?.content.length ?? 0} 字 · 成本 ¥${(result.summary.usage.cost ?? 0).toFixed(6)}`);
+  console.log(
+    `正文：${result.chapter?.content.length ?? 0} 字 · 成本 ¥${(result.summary.usage.cost ?? 0).toFixed(6)}` +
+      ` · 实体 +${result.entitiesAdded}（档案 ${archive.size}）`,
+  );
 }
 
 console.log(`\n章节总数：${(await repo.listChapters('demo-long')).length}  运行记录：${(await repo.listRuns('demo-long')).length}`);

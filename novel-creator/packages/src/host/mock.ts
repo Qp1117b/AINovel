@@ -34,6 +34,8 @@ export interface MockHostOptions {
   fail?: MockFailure;
   failSaveChapter?: boolean;
   provider?: string;
+  /** 自定义应答：返回 undefined 时回落到默认模拟正文 */
+  respond?: (request: GenerateTextRequest) => string | undefined;
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -67,6 +69,7 @@ interface ResolvedOptions {
   failSaveChapter: boolean;
   provider: string;
   fail: MockFailure | null;
+  respond: ((request: GenerateTextRequest) => string | undefined) | null;
 }
 
 export class MockHost implements HostPort {
@@ -89,6 +92,7 @@ export class MockHost implements HostPort {
       failSaveChapter: options.failSaveChapter ?? false,
       provider: options.provider ?? 'mock',
       fail: options.fail ?? null,
+      respond: options.respond ?? null,
     };
     this.failRemaining = this.options.fail ? this.options.fail.times : 0;
   }
@@ -114,7 +118,9 @@ export class MockHost implements HostPort {
       }
 
       const seed = hashOf(req.prompt);
-      const text = `【模拟正文·${seed.slice(0, 6)}】\n${req.prompt.slice(0, 60)}……（由 MockHost 生成，用于验证引擎链路）`;
+      const text =
+        this.options.respond?.(req) ??
+        `【模拟正文·${seed.slice(0, 6)}】\n${req.prompt.slice(0, 60)}……（由 MockHost 生成，用于验证引擎链路）`;
 
       if (this.options.streaming && req.onToken) {
         for (let i = 0; i < text.length; i += this.options.chunkSize) {

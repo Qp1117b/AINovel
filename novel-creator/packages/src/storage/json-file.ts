@@ -6,6 +6,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { EngineError } from '../core/errors.ts';
+import type { EntityRecord } from '../core/entities.ts';
 import type { ChapterRecord, ProjectRecord, Repo, RunRecord } from './repo.ts';
 
 interface Snapshot {
@@ -13,9 +14,10 @@ interface Snapshot {
   projects: ProjectRecord[];
   chapters: ChapterRecord[];
   runs: RunRecord[];
+  entities: Record<string, EntityRecord[]>;
 }
 
-const EMPTY: Snapshot = { version: 1, projects: [], chapters: [], runs: [] };
+const EMPTY: Snapshot = { version: 1, projects: [], chapters: [], runs: [], entities: {} };
 
 function isSnapshot(value: unknown): value is Snapshot {
   if (!value || typeof value !== 'object') return false;
@@ -41,7 +43,13 @@ export class JsonFileRepo implements Repo {
       if (!isSnapshot(parsed)) {
         throw new EngineError('validation', `仓储文件结构不合法：${this.filePath}`);
       }
-      this.data = parsed;
+      this.data = {
+        version: 1,
+        projects: parsed.projects,
+        chapters: parsed.chapters,
+        runs: parsed.runs,
+        entities: parsed.entities ?? {},
+      };
     } catch (e) {
       const err = e as NodeJS.ErrnoException;
       if (err.code === 'ENOENT') {
@@ -106,5 +114,16 @@ export class JsonFileRepo implements Repo {
     return this.data.runs
       .filter((r) => r.projectId === projectId)
       .sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  async loadEntities(projectId: string): Promise<EntityRecord[]> {
+    await this.load();
+    return structuredClone(this.data.entities[projectId] ?? []);
+  }
+
+  async saveEntities(projectId: string, entities: EntityRecord[]): Promise<void> {
+    await this.load();
+    this.data.entities[projectId] = structuredClone(entities);
+    await this.flush();
   }
 }

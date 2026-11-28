@@ -54,6 +54,27 @@ test('JsonFileRepo：跨实例持久化，坏文件不静默吞掉', async () =>
   }
 });
 
+test('JsonFileRepo：实体档案跨实例持久化', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nc-entity-'));
+  const file = join(dir, 'store.json');
+
+  try {
+    const first = new JsonFileRepo(file);
+    await first.saveEntities('p3', [
+      { name: '林风', type: '主角', facts: ['左臂有旧伤'] },
+      { name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜'] },
+    ]);
+
+    const second = new JsonFileRepo(file);
+    const records = await second.loadEntities('p3');
+    assert.equal(records.length, 2);
+    assert.deepEqual(records.find((r) => r.name === '林风')?.facts, ['左臂有旧伤']);
+    assert.deepEqual(await second.loadEntities('missing'), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('ChapterService：跑完一章同时落章节、落运行记录', async () => {
   const repo = new MemoryRepo();
   const host = new MockHost();

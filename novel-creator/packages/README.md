@@ -9,7 +9,7 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 46 个用例，node:test
+npm test             # 53 个用例，node:test
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
 npm run demo:long    # 连写 3 章：预算账 + BM25 命中
 npm run demo:migrate # 把 configs/ 里的真实 v1 配置迁移成图，并列出 warning
@@ -115,18 +115,20 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 - **运行变量**：`engine.run(workflow, { vars })`，节点用 `ctx.var()` 读；变量计入断点指纹，指令变了不会复用旧上下文。
 - **预算装配**：`context.assemble` 按优先级 0/10/20/30/40 装 instruction / pinned / memory / recent / retrieved；必保段装不下就截断，非必保段直接丢弃，并逐段报告 token 与 used/budget。
 - **检索**：`Bm25Index` 零依赖，中文按字二元组切词；`EntityArchive` 只存稳定事实，增量合并去重。
-- **编排**：`LongFormService.nextChapter()` 负责「装配 → 生成 → 落库 → 新章进索引」，UI 不需要自己拼上下文。
+- **实体闭环**：`extractEntities: true` 时章节落库后自动跑 `llm.extract_entities`，坏 JSON 降级为空数组，不拖垮章节；档案写入仓储（JSON / IndexedDB 均可）。
+- **一致性审校**：`checkConsistency: true` 时对照档案审校本章，返回 issues 与 blocking；只报告，不撤回已落库章节。
+- **编排**：`LongFormService.nextChapter()` 负责「装配 → 生成 → 落库 → 新章进索引 → 抽取/审校」，UI 不需要自己拼上下文。
 
 `npm run demo:long` 的真实输出（节选）：
 
 ```
-第 1 章  completed  上下文：66/900 tokens · 检索命中：无
-第 2 章  completed  上下文：170/900 tokens · 检索命中：第1章
-第 3 章  completed  上下文：226/900 tokens · 检索命中：第2章 / 第1章
+第 1 章  completed  上下文：66/900 tokens · 检索命中：无 · 实体 +2（档案 2）
+第 2 章  completed  上下文：189/900 tokens · 检索命中：第1章 · 实体 +2（档案 2）
+第 3 章  completed  上下文：245/900 tokens · 检索命中：第2章 / 第1章 · 实体 +2（档案 2）
 章节总数：3  运行记录：3
 ```
 
-当前边界：实体档案靠调用方 `remember()` 写入，**还没有 LLM 自动抽取**；“连跑 10 章无漂移”尚未验收；工作台仍只跑单章，长篇模式还没接 UI。
+当前边界：抽取/审校是**独立辅助运行**，其花费不计入章节 summary 的成本；“连跑 10 章无漂移”尚未验收；工作台仍只跑单章，长篇模式还没接 UI。
 
 ## 目录
 
@@ -134,12 +136,12 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 packages/
 ├─ src/core/         # graph / context / scheduler / checkpoint / ledger / engine
 ├─ src/host/         # MockHost · SillyTavernHost · ElectronHost · tokens
-├─ src/nodes/        # io.user_input · util.template · util.constant · llm.generate · io.chapter · context.assemble
-├─ src/templates/    # simple-story · long-story（端口名全部来自 NodeSpec）
+├─ src/nodes/        # io.* · util.* · llm.generate · llm.extract_entities · llm.check_consistency · context.assemble
+├─ src/templates/    # simple-story · long-story · extract-entities · check-consistency
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
 ├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
-├─ tests/            # 46 个场景用例
+├─ tests/            # 53 个场景用例
 └─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
 ```
 

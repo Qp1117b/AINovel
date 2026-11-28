@@ -8,6 +8,8 @@ export type { MockFailure, MockHostOptions } from './host/mock.ts';
 export { implementations, createDefaultRegistry } from './nodes/index.ts';
 export { simpleStory } from './templates/simple-story.ts';
 export { longStory } from './templates/long-story.ts';
+export { extractEntitiesWorkflow } from './templates/extract-entities.ts';
+export { checkConsistencyWorkflow } from './templates/check-consistency.ts';
 export { migrateV1Config } from './migrate/v1-config.ts';
 export type { MigrationResult, MigrationStats } from './migrate/v1-config.ts';
 

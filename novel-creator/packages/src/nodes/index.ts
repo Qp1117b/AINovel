@@ -8,11 +8,22 @@ import { createRegistry } from '../core/registry.ts';
 import assemble from './context/assemble.ts';
 import chapter from './io/chapter.ts';
 import userInput from './io/user-input.ts';
+import checkConsistency from './llm/check-consistency.ts';
+import extractEntities from './llm/extract-entities.ts';
 import generate from './llm/generate.ts';
 import constant from './util/constant.ts';
 import template from './util/template.ts';
 
-export const implementations: NodeImplementation[] = [userInput, chapter, generate, template, constant, assemble];
+export const implementations: NodeImplementation[] = [
+  userInput,
+  chapter,
+  generate,
+  template,
+  constant,
+  assemble,
+  extractEntities,
+  checkConsistency,
+];
 
 export function createDefaultRegistry() {
   return createRegistry(implementations);

@@ -12,6 +12,8 @@ import { EngineError } from '../core/errors.ts';
 import { EntityArchive, type EntityRecord } from '../core/entities.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
 import type { Workflow } from '../core/types.ts';
+import { extractEntitiesWorkflow } from '../templates/extract-entities.ts';
+import { checkConsistencyWorkflow } from '../templates/check-consistency.ts';
 import type { ChapterRecord, Repo, RunRecord } from '../storage/repo.ts';
 
 export interface LongFormOptions {
@@ -25,6 +27,10 @@ export interface LongFormOptions {
   /** 上一章尾部截取字符数 */
   recentChars?: number;
   archive?: EntityArchive;
+  /** 章节落库后自动抽取实体并合并进档案（默认关闭，避免额外花费） */
+  extractEntities?: boolean;
+  /** 章节落库后做一致性审校（默认关闭） */
+  checkConsistency?: boolean;
 }
 
 export interface NextChapterOptions {
@@ -41,6 +47,14 @@ export interface NextChapterResult {
   chapter: ChapterRecord | null;
   contextReport: ContextReport | null;
   retrievedIds: string[];
+  /** 本章自动抽取并合并的实体数量 */
+  entitiesAdded: number;
+  /** 抽取失败原因；不拖垮章节 */
+  extractionError: string | null;
+  /** 一致性问题数量与是否存在 error 级问题 */
+  consistencyIssues: number;
+  blocking: boolean;
+  consistencyError: string | null;
 }
 
 export class LongFormService {
@@ -75,6 +89,10 @@ export class LongFormService {
     this.chapters = await this.repo.listChapters(this.options.projectId);
     for (const chapter of this.chapters) {
       this.index.add({ id: `第${chapter.index}章`, text: chapter.content, meta: { index: chapter.index } });
+    }
+    if (this.repo.loadEntities) {
+      const records = await this.repo.loadEntities(this.options.projectId);
+      for (const record of records) this.archive.upsert(record);
     }
     this.loaded = true;
   }
@@ -145,12 +163,63 @@ export class LongFormService {
 
     await this.repo.putRun(buildRunRecord(summary, this.options.projectId));
 
+    let entitiesAdded = 0;
+    let extractionError: string | null = null;
+    if (chapter && this.options.extractEntities === true) {
+      try {
+        const extraction = await this.engine.run(extractEntitiesWorkflow, {
+          vars: { chapter: chapter.content },
+        });
+        const records = extraction.outputs['extract']?.['entities'];
+        const valid = Array.isArray(records) ? records.filter(isEntityRecord) : [];
+        for (const record of valid) this.archive.upsert(record);
+        entitiesAdded = valid.length;
+        if (valid.length > 0 && this.repo.saveEntities) {
+          await this.repo.saveEntities(this.options.projectId, this.archive.all());
+        }
+        if (extraction.status !== 'completed') {
+          extractionError = extraction.error
+            ? `${extraction.error.kind}: ${extraction.error.message}`
+            : '实体抽取未完成';
+        }
+      } catch (e) {
+        extractionError = e instanceof Error ? e.message : String(e);
+      }
+    }
+
     const report = summary.outputs[contextNode.id]?.['report'];
+
+    let consistencyIssues = 0;
+    let blocking = false;
+    let consistencyError: string | null = null;
+    if (chapter && this.options.checkConsistency === true) {
+      try {
+        const review = await this.engine.run(checkConsistencyWorkflow, {
+          vars: { chapter: chapter.content, memory: this.archive.render() },
+        });
+        const issues = review.outputs['check']?.['issues'];
+        consistencyIssues = Array.isArray(issues) ? issues.length : 0;
+        blocking = review.outputs['check']?.['blocking'] === true;
+        if (review.status !== 'completed') {
+          consistencyError = review.error
+            ? `${review.error.kind}: ${review.error.message}`
+            : '一致性审校未完成';
+        }
+      } catch (e) {
+        consistencyError = e instanceof Error ? e.message : String(e);
+      }
+    }
+
     return {
       summary,
       chapter,
       contextReport: isContextReport(report) ? report : null,
       retrievedIds: hits.map((h) => h.id),
+      entitiesAdded,
+      extractionError,
+      consistencyIssues,
+      blocking,
+      consistencyError,
     };
   }
 }
@@ -188,4 +257,16 @@ function isContextReport(value: unknown): value is ContextReport {
   if (!value || typeof value !== 'object') return false;
   const rec = value as Record<string, unknown>;
   return typeof rec['budget'] === 'number' && typeof rec['used'] === 'number' && Array.isArray(rec['sections']);
+}
+
+function isEntityRecord(value: unknown): value is EntityRecord {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec['name'] === 'string' &&
+    rec['name'] !== '' &&
+    typeof rec['type'] === 'string' &&
+    Array.isArray(rec['facts']) &&
+    rec['facts'].every((f) => typeof f === 'string')
+  );
 }
