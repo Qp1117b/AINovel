@@ -15,6 +15,7 @@ import {
   type FormatProfiles,
 } from './format-settings.ts';
 import { parseGalgameBeats } from './galgame-stage.ts';
+import { buildGalgameLayout } from './galgame-layout.ts';
 import {
   mainlineScenes,
   type ChapterFormat,
@@ -864,6 +865,15 @@ function buildGalgameExport(
   const script = buildWebGalScript(graph, title, chapterMedia);
   const scriptName = `chapter_${slug}.txt`;
   const sceneCount = graph.scenes.length;
+  const layout = buildGalgameLayout(profiles.galgame, {
+    chars: graph.scenes.reduce((sum, scene) => sum + scene.content.replace(/\s/g, '').length, 0),
+    lines: graph.scenes.reduce((sum, scene) => sum + parseGalgameBeats(scene.content).beats.filter((beat) => beat.line).length, 0),
+    choices: graph.edges.filter((edge) => edge.kind === 'choice').length,
+    figures: Math.max(
+      0,
+      ...graph.scenes.map((scene) => (scene.media ?? []).filter((asset) => asset.kind === 'image' && asset.role === 'standing').length),
+    ),
+  });
   return {
     format: 'galgame',
     title,
@@ -894,9 +904,22 @@ function buildGalgameExport(
         ),
       },
       {
+        name: 'layout.json',
+        mime: 'application/json',
+        content: JSON.stringify(
+          {
+            schema: 'novel-creator/galgame-layout@1',
+            chapter: title,
+            ...layout,
+          },
+          null,
+          2,
+        ),
+      },
+      {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
-        content: `# ${title} · WebGAL 导出\n\n## 导入\n1. 在 WebGAL Terre 新建项目。\n2. 把 \`${scriptName}\` 放到项目的 \`game/scene/\` 目录。\n3. 按 \`assets.json\` 的 \`file\` 字段把背景放入 \`game/background/\`，立绘放入 \`game/figure/\`，音频放入 \`game/bgm/\`。\n4. 在项目入口场景中执行 \`changeScene:${slug};\`（文件名去掉 .txt）。\n\n## 已生成\n- ${sceneCount} 个场景 label、选择分支、变量初值与边效果。\n- 背景、立绘、BGM 指令；语音资产列在 assets.json，可在 WebGAL 中手动绑定。\n- 演出参数：${profileNumber(profiles.galgame, 'textSpeed', 28)}ms/字、对话框 ${Math.round(profileNumber(profiles.galgame, 'dialogueOpacity', 0.88) * 100)}%、BGM ${Math.round(profileNumber(profiles.galgame, 'bgmVolume', 0.65) * 100)}%。\n`,
+        content: `# ${title} · WebGAL 导出\n\n## 导入\n1. 在 WebGAL Terre 新建项目。\n2. 把 \`${scriptName}\` 放到项目的 \`game/scene/\` 目录。\n3. 按 \`assets.json\` 的 \`file\` 字段把背景放入 \`game/background/\`，立绘放入 \`game/figure/\`，音频放入 \`game/bgm/\`。\n4. 在项目入口场景中执行 \`changeScene:${slug};\`（文件名去掉 .txt）。\n\n## 已生成\n- ${sceneCount} 个场景 label、选择分支、变量初值与边效果。\n- 背景、立绘、BGM 指令；语音资产列在 assets.json，可在 WebGAL 中手动绑定。\n- 演出参数：${profileNumber(profiles.galgame, 'textSpeed', 28)}ms/字、对话框 ${Math.round(profileNumber(profiles.galgame, 'dialogueOpacity', 0.88) * 100)}%、BGM ${Math.round(profileNumber(profiles.galgame, 'bgmVolume', 0.65) * 100)}%。\n- 布局 token 见 layout.json：${layout.density} · ${layout.fontPx}px/${layout.lineHeight} · 对话框上限 ${layout.dialogueMaxHeightPct}%。\n`,
       },
     ],
     notes: ['WebGAL 脚本已生成；远程媒体 URL 需先按 assets.json 下载成本地资源。'],

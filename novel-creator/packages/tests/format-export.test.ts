@@ -186,6 +186,11 @@ test('galgame 演出指令：背景、CG、立绘、等待、语音按正文顺�
   assert.match(script, /label:ending_s3;/);
   assert.match(script, /; ENDING 1: 门后/);
   assert.match(script, /end;/);
+  const bundle = buildFormatExport(directed, '第 6 章', 'galgame', { profiles, generatedAt });
+  const layout = JSON.parse(bundle.files.find((file) => file.name === 'layout.json')!.content);
+  assert.equal(layout.schema, 'novel-creator/galgame-layout@1');
+  assert.equal(layout.fontPx, 12.5);
+  assert.ok(layout.dialogueMaxHeightPct >= 42);
 });
 
 test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () => {
