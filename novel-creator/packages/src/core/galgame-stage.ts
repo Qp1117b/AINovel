@@ -61,9 +61,16 @@ export interface GalgameCgEntry {
   caption: string;
 }
 
+export interface GalgameEnding {
+  sceneId: string;
+  title: string;
+  label: string;
+}
+
 export interface GalgameStagePlan {
   scenes: GalgameStageScene[];
   cgGallery: GalgameCgEntry[];
+  endings: GalgameEnding[];
   warnings: string[];
 }
 
@@ -188,5 +195,12 @@ export function buildGalgameStagePlan(graph: StoryGraph, chapterMedia: MediaAsse
       beats: parsed.beats,
     };
   });
-  return { scenes, cgGallery, warnings };
+  const endings = graph.scenes
+    .filter((scene) => !graph.edges.some((edge) => edge.from === scene.id))
+    .map((scene, index) => ({
+      sceneId: scene.id,
+      title: scene.title,
+      label: `结局 ${index + 1}`,
+    }));
+  return { scenes, cgGallery, endings, warnings };
 }

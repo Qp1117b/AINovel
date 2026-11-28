@@ -96,4 +96,7 @@ test('galgame 舞台：CG 独立于背景，场景级 CG 进入鉴赏', () => {
   assert.deepEqual(plan.cgGallery.map((entry) => [entry.sceneId, entry.asset.id, entry.caption]), [
     ['s1', 'cg1', '苏婉婉回眸 CG'],
   ]);
+  assert.deepEqual(plan.endings.map((ending) => [ending.sceneId, ending.title, ending.label]), [
+    ['s2', '地下敲击', '结局 1'],
+  ]);
 });

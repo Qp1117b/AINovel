@@ -801,6 +801,11 @@ export function buildWebGalScript(graph: StoryGraph, chapterTitle: string, chapt
     lines.push('');
 
     const outgoing = graph.edges.filter((edge) => edge.from === scene.id);
+    if (outgoing.length === 0) {
+      lines.push(`jumpLabel:ending_${safeId(scene.id)};`);
+      lines.push('');
+      continue;
+    }
     const choices = outgoing.filter((edge) => edge.kind === 'choice');
     if (choices.length > 0) {
       const options = choices.map((edge) => {
@@ -836,7 +841,14 @@ export function buildWebGalScript(graph: StoryGraph, chapterTitle: string, chapt
     lines.push(`jumpLabel:${webGalSceneLabel(edge.to)};`);
     lines.push('');
   }
-  lines.push('label:end;', '');
+  const endings = graph.scenes.filter((scene) => !graph.edges.some((edge) => edge.from === scene.id));
+  endings.forEach((scene, index) => {
+    lines.push(`label:ending_${safeId(scene.id)};`);
+    lines.push(`; ENDING ${index + 1}: ${scene.title}`);
+    lines.push('end;');
+    lines.push('');
+  });
+  lines.push('label:end;', 'end;', '');
   return lines.join('\n');
 }
 

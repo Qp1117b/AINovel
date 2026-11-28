@@ -190,6 +190,7 @@ export type {
   GalgameCgEntry,
   GalgameDirective,
   GalgameDirectiveType,
+  GalgameEnding,
   GalgameLine,
   GalgameStagePlan,
   GalgameStageScene,

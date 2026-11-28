@@ -1074,6 +1074,16 @@ export function ChapterPreview({
                         </span>
                       ))}
                     </div>
+                    {galgamePlan.endings.length > 0 && (
+                      <div className="gal-endings">
+                        <span>终局</span>
+                        {galgamePlan.endings.map((ending) => (
+                          <b key={ending.sceneId}>
+                            {ending.label} · {ending.title}
+                          </b>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -1102,7 +1112,7 @@ export function ChapterPreview({
                   {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}%
                 </span>
                 <small>
-                  WebGAL 导出按“角色：台词”解析；演出指令支持背景 / CG / 立绘 / BGM / 语音 / 等待。多结局仍在后续。
+                  WebGAL 导出按“角色：台词”解析；演出指令支持背景 / CG / 立绘 / BGM / 语音 / 等待；终局场景自动生成结局。
                 </small>
               </div>
             </div>

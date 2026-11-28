@@ -182,6 +182,10 @@ test('galgame 演出指令：背景、CG、立绘、等待、语音按正文顺�
   assert.match(script, /changeFigure:none -next;/);
   assert.match(script, /苏婉婉:你终于来了。;/);
   assert.match(script, /林风:听见了吗？;/);
+  assert.match(script, /jumpLabel:ending_s3;/);
+  assert.match(script, /label:ending_s3;/);
+  assert.match(script, /; ENDING 1: 门后/);
+  assert.match(script, /end;/);
 });
 
 test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () => {

@@ -3875,6 +3875,24 @@ button.ghost {
   background: #1b1117;
   color: #e0aeb8;
 }
+.gal-endings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed #263042;
+  color: #6f7a8d;
+  font-size: 9px;
+}
+.gal-endings b {
+  padding: 2px 6px;
+  border: 1px solid #46402c;
+  border-radius: 4px;
+  color: #d8c48d;
+  font-weight: 500;
+}
 .gal-caption {
   display: flex;
   align-items: center;
