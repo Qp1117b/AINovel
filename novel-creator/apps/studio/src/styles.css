@@ -1,0 +1,411 @@
+/* Novel Studio 设计 token —— 深色工作台，五区（顶栏 / 左栏 / 画布 / 右属性 / 底部运行台） */
+:host,
+.nc-studio {
+  --bg: #0b0e14;
+  --panel: #121826;
+  --panel-2: #0e1420;
+  --line: #233048;
+  --line-soft: #1a2436;
+  --text: #e6edf7;
+  --muted: #8b9bb4;
+  --accent: #7aa2ff;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --cost: #f5c46b;
+}
+
+.nc-studio {
+  height: 100vh;
+  display: grid;
+  grid-template-columns: 248px 1fr 336px;
+  grid-template-rows: 52px 1fr 208px;
+  grid-template-areas:
+    'top top top'
+    'rail canvas insp'
+    'rail console insp';
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.5 -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  overflow: hidden;
+}
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+.brand span {
+  color: var(--accent);
+}
+.topbar .meta {
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 560px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topbar .spacer {
+  flex: 1;
+}
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.badge.warn {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+.badge.ok {
+  color: var(--ok);
+  border-color: rgba(74, 222, 128, 0.35);
+}
+.budget {
+  font-variant-numeric: tabular-nums;
+  color: var(--cost);
+}
+
+/* ---------- 左栏 ---------- */
+.rail {
+  grid-area: rail;
+  background: var(--panel-2);
+  border-right: 1px solid var(--line);
+  padding: 14px 12px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rail h3 {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--muted);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.project-card {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.project-card .title {
+  font-weight: 600;
+}
+.project-card .sub {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.chapter {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: default;
+}
+.chapter:hover {
+  background: rgba(122, 162, 255, 0.06);
+  border-color: var(--line-soft);
+}
+.chapter .idx {
+  width: 22px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.chapter .t {
+  flex: 1;
+  min-width: 0;
+}
+.chapter .t small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.empty {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+/* ---------- 画布 ---------- */
+.canvas {
+  grid-area: canvas;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: radial-gradient(1200px 600px at 30% 0%, #131b2b 0%, var(--bg) 70%);
+}
+.node {
+  width: 196px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #172033 0%, #121a29 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  padding: 9px 10px;
+}
+.node.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(122, 162, 255, 0.35), 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+.node .type {
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.4px;
+}
+.node .name {
+  margin-top: 2px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.node .foot {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38455c;
+}
+.dot.running {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+.dot.done {
+  background: var(--ok);
+}
+.dot.failed {
+  background: var(--err);
+}
+.dot.reused {
+  background: var(--warn);
+}
+.react-flow__edge-text {
+  fill: var(--muted);
+  font-size: 10px;
+}
+.react-flow__attribution {
+  display: none;
+}
+.react-flow__controls {
+  background: rgba(18, 24, 38, 0.92);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.react-flow__controls-button {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--line-soft);
+  width: 26px;
+  height: 26px;
+}
+.react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+.react-flow__controls-button:hover {
+  background: rgba(122, 162, 255, 0.14);
+}
+.react-flow__controls-button svg {
+  fill: #c7d3e6;
+}
+.react-flow__minimap {
+  background: rgba(10, 14, 22, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.react-flow__handle {
+  width: 8px;
+  height: 8px;
+  background: #24334d;
+  border: 1px solid #51648a;
+}
+.react-flow__handle:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.react-flow__edge-text {
+  fill: #8b9bb4;
+  font-size: 10px;
+}
+.react-flow__connection-path {
+  stroke: var(--accent);
+}
+
+/* ---------- 右属性 ---------- */
+.inspector {
+  grid-area: insp;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.inspector h3 {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 6px 8px;
+  font-size: 12px;
+}
+.kv .k {
+  color: var(--muted);
+}
+.kv .v {
+  word-break: break-all;
+}
+textarea {
+  width: 100%;
+  min-height: 120px;
+  background: #0d1420;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font: 12px/1.55 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  resize: vertical;
+}
+button {
+  background: #1b2740;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--accent);
+}
+button.primary {
+  background: linear-gradient(180deg, #3f63c4, #3454ab);
+  border-color: #4d76dd;
+  font-weight: 600;
+}
+button.danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.preview {
+  background: #0d1420;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 12px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: #c7d3e6;
+}
+.ports {
+  display: flex;
+  gap: 20px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ports ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+/* ---------- 底部运行台 ---------- */
+.console {
+  grid-area: console;
+  background: var(--panel-2);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.console .head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.console .head .status {
+  font-weight: 600;
+}
+.status.completed {
+  color: var(--ok);
+}
+.status.failed {
+  color: var(--err);
+}
+.status.cancelled {
+  color: var(--warn);
+}
+.status.running {
+  color: var(--accent);
+}
+.console .log {
+  flex: 1;
+  overflow: auto;
+  padding: 8px 12px;
+  font: 11.5px/1.55 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  color: #aebbd2;
+}
+.console .log div {
+  white-space: pre-wrap;
+}
+.console .log .t {
+  color: #5d6b83;
+  margin-right: 8px;
+}
+.console .log .ok {
+  color: var(--ok);
+}
+.console .log .err {
+  color: var(--err);
+}
+.console .log .warn {
+  color: var(--warn);
+}

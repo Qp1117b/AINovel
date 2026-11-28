@@ -53,6 +53,21 @@ const { summary, chapter } = await service.runChapter({
 });
 ```
 
+## 工作台（P3 MVP）
+
+`apps/studio`：React 19 + React Flow + Shadow DOM，五区布局（顶栏 / 左项目栏 / 中画布 / 右属性 / 底部运行台）。启动时直接导入 `configs/互动小说无图配置.json` 并调用 `migrateV1Config`，所以画布上看到的就是迁移后的真实图。
+
+```powershell
+cd ../apps/studio
+npm install
+npm run dev      # 本地工作台
+npm run build    # 产物 dist/
+```
+
+![工作台](../../docs/studio-preview.png)
+
+当前能力：点节点看参数/端口/产物、改参数下一次运行生效、运行一章并实时看到节点状态与成本、章节与运行记录落 IndexedDB、断点/重试/取消由内核负责。
+
 ## 修掉的 v2 硬伤
 
 | v2 的坑 | 现在的做法 | 对应用例 |

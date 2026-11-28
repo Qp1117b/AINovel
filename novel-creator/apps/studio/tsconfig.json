@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "types": ["vite/client", "node"],
+    "baseUrl": ".",
+    "paths": {
+      "@engine/core": ["../../packages/src/core/index.ts"],
+      "@engine/nodes": ["../../packages/src/nodes/index.ts"],
+      "@engine/mock": ["../../packages/src/host/mock.ts"],
+      "@engine/migrate": ["../../packages/src/migrate/v1-config.ts"],
+      "@engine/repo": ["../../packages/src/storage/repo.ts"],
+      "@engine/app": ["../../packages/src/app/chapter-service.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}
