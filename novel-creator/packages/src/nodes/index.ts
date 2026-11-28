@@ -16,6 +16,7 @@ import audioGenerate from './media/audio.ts';
 import videoGenerate from './media/video.ts';
 import constant from './util/constant.ts';
 import characterCompile from './util/character.ts';
+import functionCall from './util/function-call.ts';
 import template from './util/template.ts';
 
 export const implementations: NodeImplementation[] = [
@@ -25,6 +26,7 @@ export const implementations: NodeImplementation[] = [
   template,
   constant,
   characterCompile,
+  functionCall,
   assemble,
   extractEntities,
   checkConsistency,

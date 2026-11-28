@@ -19,6 +19,21 @@ export type { GraphIndex } from './graph.ts';
 export { checkParams, parseWorkflow } from './schema.ts';
 export { createNodeContext } from './context.ts';
 export type { LogLevel, NodeContext, NodeLogger } from './context.ts';
+export {
+  CharacterFunctionRegistry,
+  defaultFunctionAccess,
+  invokeCharacterFunction,
+} from './function-registry.ts';
+export type {
+  CharacterFunctionHandler,
+  FunctionAccessPolicy,
+  FunctionCallContext,
+  FunctionCallResult,
+  FunctionLogger,
+  FunctionProfile,
+  InvokeFunctionArgs,
+} from './function-registry.ts';
+export { validateJsonSchema } from './json-schema.ts';
 export type { EngineEvent, EventSink } from './events.ts';
 export { assembleContext } from './context-budget.ts';
 export type { AssembledContext, ContextReport, ContextSection, SectionReport } from './context-budget.ts';

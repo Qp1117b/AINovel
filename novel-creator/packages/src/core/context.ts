@@ -4,6 +4,12 @@
  */
 
 import { EngineError, MissingInputError } from './errors.ts';
+import { CharacterFunctionRegistry, invokeCharacterFunction } from './function-registry.ts';
+import type {
+  FunctionAccessPolicy,
+  FunctionCallResult,
+  FunctionProfile,
+} from './function-registry.ts';
 import type { GraphIndex } from './graph.ts';
 import { parseRef, refToString } from './graph.ts';
 import type { HostPort } from './host-port.ts';
@@ -27,6 +33,11 @@ export interface NodeContext {
   paramOrDefault<T>(id: string, fallback: T): T;
   /** 运行级变量（如长篇的 memory / recent / retrieved），不参与端口连线 */
   var<T>(name: string): T | undefined;
+  /**
+   * 调用角色卡 functions 中声明的函数。
+   * 必须已有 handler；会校验 input/output schema、permissions 与 sideEffect。
+   */
+  callFunction(profile: FunctionProfile, functionId: string, input: unknown): Promise<FunctionCallResult>;
   readonly host: HostPort;
   readonly signal: AbortSignal;
   log: NodeLogger;
@@ -46,6 +57,10 @@ export interface NodeContextInit {
   logger: NodeLogger;
   onToken?: (delta: string) => void;
   vars?: Readonly<Record<string, unknown>>;
+  /** 角色 functions 的 handler 注册表；不传则调用函数时会报未注册 */
+  functions?: CharacterFunctionRegistry;
+  /** 本次运行允许的权限与副作用 */
+  functionAccess?: FunctionAccessPolicy;
 }
 
 export interface NodeContextHandle {
@@ -58,6 +73,7 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
   const { runId, node, spec, index, upstreamOutputs, host, signal, logger } = init;
   const localOutputs = new Map<string, unknown>();
   const usages: UsageDraft[] = [];
+  const functions = init.functions ?? new CharacterFunctionRegistry();
 
   const specParam = (id: string) => spec.params.find((p) => p.id === id);
 
@@ -161,6 +177,23 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
 
     var<T>(name: string): T | undefined {
       return init.vars?.[name] as T | undefined;
+    },
+
+    async callFunction(profile, functionId, input): Promise<FunctionCallResult> {
+      return invokeCharacterFunction({
+        registry: functions,
+        profile,
+        functionId,
+        input,
+        ...(init.functionAccess ? { access: init.functionAccess } : {}),
+        host,
+        signal,
+        runId,
+        nodeId: node.id,
+        vars: init.vars ?? {},
+        addUsage: (usage) => usages.push(usage),
+        log: (level, message, data) => logger(level, `[${node.id}] ${message}`, data),
+      });
     },
 
     stream(delta: string): void {

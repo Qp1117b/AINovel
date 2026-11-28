@@ -11,6 +11,8 @@ import { MemoryCheckpointStore } from './checkpoint.ts';
 import { createNodeContext } from './context.ts';
 import { CancelledError, EngineError, isRetryable, toEngineError } from './errors.ts';
 import type { EngineEvent, EventSink } from './events.ts';
+import { CharacterFunctionRegistry } from './function-registry.ts';
+import type { FunctionAccessPolicy } from './function-registry.ts';
 import { buildIndex, parseRef, refToString, topologicalOrder, validateWorkflow } from './graph.ts';
 import type { GraphIndex } from './graph.ts';
 import { hashOf } from './hash.ts';
@@ -44,6 +46,8 @@ export interface EngineOptions {
   checkpoint?: CheckpointStore;
   /** 跨运行内容缓存；不填则节点缓存声明不生效，断点恢复仍可用 */
   cache?: ContentCache;
+  /** 角色 functions 的 handler 注册表；不填则 functions 只能投影，不能执行 */
+  functions?: CharacterFunctionRegistry;
   prices?: PriceRule[];
   budget?: BudgetConfig;
   onEvent?: EventSink;
@@ -63,6 +67,8 @@ export interface RunOptions {
   cacheNamespace?: string;
   /** 强制本次运行不读内容缓存，但仍写入新结果 */
   bypassCache?: boolean;
+  /** 本次运行的角色函数权限与副作用策略；不填只允许 none/read、不授予额外权限 */
+  functionAccess?: FunctionAccessPolicy;
 }
 
 export interface RunSummary {
@@ -130,6 +136,7 @@ export class Engine {
   private readonly host: HostPort;
   private readonly checkpoint: CheckpointStore;
   private readonly cache: ContentCache;
+  private readonly functions: CharacterFunctionRegistry;
   private readonly prices: PriceRule[];
   private readonly budget: BudgetConfig;
   private readonly onEvent: EventSink;
@@ -141,6 +148,7 @@ export class Engine {
     this.host = options.host;
     this.checkpoint = options.checkpoint ?? new MemoryCheckpointStore();
     this.cache = options.cache ?? new MemoryContentCache({ maxEntries: 0 });
+    this.functions = options.functions ?? new CharacterFunctionRegistry();
     this.prices = options.prices ?? [];
     this.budget = options.budget ?? { limit: null, warnRatio: 0.8 };
     this.onEvent = options.onEvent ?? (() => {});
@@ -219,6 +227,7 @@ export class Engine {
             vars,
             cacheNamespace: options.cacheNamespace,
             bypassCache: options.bypassCache === true,
+            functionAccess: options.functionAccess,
             reuse,
             degraded,
           });
@@ -272,6 +281,7 @@ export class Engine {
     vars: Record<string, unknown>;
     cacheNamespace: string | undefined;
     bypassCache: boolean;
+    functionAccess: FunctionAccessPolicy | undefined;
     reuse: { checkpoint: number; cache: number };
     degraded: Set<string>;
   }): Promise<void> {
@@ -380,6 +390,8 @@ export class Engine {
         logger: () => {},
         onToken: (delta) => emit({ type: 'token', nodeId: node.id, delta }),
         vars: args.vars,
+        functions: this.functions,
+        ...(args.functionAccess ? { functionAccess: args.functionAccess } : {}),
       });
 
       emit({ type: 'node.start', runId: args.runId, nodeId: node.id, nodeType: node.type, attempt });
