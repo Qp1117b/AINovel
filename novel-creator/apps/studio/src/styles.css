@@ -4872,6 +4872,32 @@ button.ghost {
   overflow: hidden;
   background: #090e16;
 }
+.character-parallel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-top: 1px solid #16202e;
+  color: #7f8c9f;
+  font-family: system-ui, sans-serif;
+  font-size: 8.5px;
+}
+.character-parallel-bar button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-family: system-ui, sans-serif;
+  font-size: 9px;
+  cursor: pointer;
+}
+.character-parallel-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+.character-function-pick {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.character-function-pick input { accent-color: #8a744c; }
 .character-function-empty {
   padding: 12px 10px;
   color: #6f7c8f;

@@ -192,8 +192,13 @@ export type {
   CharacterFunctionBinding,
   HttpFunctionBridgeOptions,
 } from './function-binding.ts';
-export { buildCharacterFunctionFragment } from './character-workflow.ts';
+export {
+  buildCharacterFunctionFragment,
+  buildCharacterFunctionGroupFragment,
+} from './character-workflow.ts';
 export type {
+  CharacterFunctionGroupCall,
+  CharacterFunctionGroupWorkflowOptions,
   CharacterFunctionWorkflowOptions,
   CharacterWorkflowFragment,
 } from './character-workflow.ts';

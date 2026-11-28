@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildCharacterFunctionFragment } from '../src/core/character-workflow.ts';
+import { buildCharacterFunctionFragment, buildCharacterFunctionGroupFragment } from '../src/core/character-workflow.ts';
 
 const NOTE = '# 苏婉婉\n\n## 身份\n姓名：苏婉婉\n';
 
@@ -37,4 +37,34 @@ test('角色工作流片段：前缀净化、空 functionId 拒绝、默认空�
   const call = fragment.nodes.find((node) => node.type === 'util.function_call')!;
   assert.deepEqual(call.params['input'], {});
   assert.throws(() => buildCharacterFunctionFragment({ note: NOTE, functionId: '   ' }), /functionId/);
+});
+
+test('角色并行片段：profile 扇出到多路调用，再由 util.collect 收齐', () => {
+  const fragment = buildCharacterFunctionGroupFragment({
+    note: NOTE,
+    profileId: 'character.su_wanwan',
+    calls: [
+      { functionId: 'guide_in_graveyard', input: { from: '入口', to: '第七排' } },
+      { functionId: 'read_epitaph' },
+      { functionId: 'guide_in_graveyard', input: { from: '第七排', to: '出口' } },
+    ],
+    idPrefix: 'entries',
+  });
+  assert.equal(fragment.entry, 'entries_note');
+  assert.equal(fragment.exit, 'entries_collect');
+  assert.equal(fragment.nodes.length, 6);
+  assert.equal(fragment.nodes.filter((node) => node.type === 'util.function_call').length, 3);
+  const collect = fragment.nodes.find((node) => node.type === 'util.collect')!;
+  assert.deepEqual(collect.params, {});
+  const inbound = fragment.connections.filter((item) => item.to === 'entries_collect:values');
+  assert.equal(inbound.length, 3);
+  assert.deepEqual(inbound[0], { from: 'entries_call_1:result', to: 'entries_collect:values' });
+  assert.deepEqual(inbound[1], { from: 'entries_call_2:result', to: 'entries_collect:values' });
+  assert.deepEqual(inbound[2], { from: 'entries_call_3:result', to: 'entries_collect:values' });
+  const call2 = fragment.nodes.find((node) => node.id === 'entries_call_2')!;
+  assert.deepEqual(call2.params['input'], {});
+  const call3 = fragment.nodes.find((node) => node.id === 'entries_call_3')!;
+  assert.equal(call3.params['functionId'], 'guide_in_graveyard');
+  assert.deepEqual(call3.params['input'], { from: '第七排', to: '出口' });
+  assert.throws(() => buildCharacterFunctionGroupFragment({ note: NOTE, calls: [] }), /至少需要 2 个函数/);
 });

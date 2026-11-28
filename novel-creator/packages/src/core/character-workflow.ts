@@ -29,6 +29,19 @@ export interface CharacterFunctionWorkflowOptions {
   idPrefix?: string;
 }
 
+export interface CharacterFunctionGroupCall {
+  functionId: string;
+  input?: unknown;
+}
+
+export interface CharacterFunctionGroupWorkflowOptions {
+  note: string;
+  calls: CharacterFunctionGroupCall[];
+  profileId?: string;
+  name?: string;
+  idPrefix?: string;
+}
+
 function safePrefix(value: string | undefined): string {
   const cleaned = (value ?? 'character').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
   return cleaned || 'character';
@@ -66,6 +79,55 @@ export function buildCharacterFunctionFragment(
     format: 'character',
     entry: noteId,
     exit: callId,
+    nodes,
+    connections,
+  };
+}
+
+/**
+ * 多函数并行片段：同一次编译出的 profile 扇出到 N 个 util.function_call，
+ * 再用 util.collect（join=all）显式收齐并行结果。
+ */
+export function buildCharacterFunctionGroupFragment(
+  options: CharacterFunctionGroupWorkflowOptions,
+): CharacterWorkflowFragment {
+  if (!Array.isArray(options.calls) || options.calls.length < 2) {
+    throw new EngineError('validation', '并行函数片段至少需要 2 个函数');
+  }
+  const prefix = safePrefix(options.idPrefix);
+  const noteId = `${prefix}_note`;
+  const compileId = `${prefix}_compile`;
+  const collectId = `${prefix}_collect`;
+  const nodes: NodeInstance[] = [
+    { id: noteId, type: 'util.constant', params: { value: options.note } },
+    {
+      id: compileId,
+      type: 'util.character_compile',
+      params: options.profileId ? { id: options.profileId } : {},
+    },
+  ];
+  const connections: Connection[] = [{ from: `${noteId}:text`, to: `${compileId}:note` }];
+  const callIds: string[] = [];
+  options.calls.forEach((call, index) => {
+    const functionId = call.functionId.trim();
+    if (!functionId) throw new EngineError('validation', `第 ${index + 1} 个并行调用缺少 functionId`);
+    const callId = `${prefix}_call_${index + 1}`;
+    callIds.push(callId);
+    nodes.push({
+      id: callId,
+      type: 'util.function_call',
+      params: { functionId, input: call.input ?? {} },
+    });
+    connections.push({ from: `${compileId}:profile`, to: `${callId}:profile` });
+    connections.push({ from: `${callId}:result`, to: `${collectId}:values` });
+  });
+  nodes.push({ id: collectId, type: 'util.collect', params: {} });
+  return {
+    id: `character-fn-group-${prefix}`,
+    name: options.name ?? `角色函数并行 · ${callIds.length} 路`,
+    format: 'character',
+    entry: noteId,
+    exit: collectId,
     nodes,
     connections,
   };

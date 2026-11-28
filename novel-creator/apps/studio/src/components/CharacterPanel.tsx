@@ -5,6 +5,7 @@ import {
   FUNCTION_BINDING_SCHEMA,
   buildCharacterCompatibilityReport,
   buildCharacterFunctionFragment,
+  buildCharacterFunctionGroupFragment,
   compileCharacterNote,
   createCharacterCard,
   parseCharacterCard,
@@ -131,6 +132,22 @@ tags: 女主, 灵魂体
     },
     "permissions": ["read:graveyard"],
     "sideEffect": "read"
+  },
+  {
+    "id": "read_epitaph",
+    "name": "读碑",
+    "description": "读取指定墓碑上的死者残念",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "row": { "type": "integer" }, "name": { "type": "string" } },
+      "required": ["row"]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": { "memory": { "type": "string" }, "diedAt": { "type": "string" } }
+    },
+    "permissions": ["read:epitaph"],
+    "sideEffect": "read"
   }
 ]
 \`\`\`
@@ -143,7 +160,7 @@ tags: 女主, 灵魂体
     "name": "工作流工具",
     "protocol": "workflow.port",
     "endpoint": "character://su-wanwan/tools",
-    "functionIds": ["guide_in_graveyard"],
+    "functionIds": ["guide_in_graveyard", "read_epitaph"],
     "description": "供工作流节点调用"
   }
 ]
@@ -216,6 +233,7 @@ export function CharacterPanel({
   const [bindingGrants, setBindingGrants] = useState<string[]>([]);
   const [bindingSaving, setBindingSaving] = useState(false);
   const [bindingMessage, setBindingMessage] = useState('');
+  const [parallelIds, setParallelIds] = useState<string[]>([]);
   const { profile, report, compile } = useMemo(() => {
     const result = compileCharacterNote(note, { now: 1764000000000 });
     return {
@@ -431,6 +449,31 @@ export function CharacterPanel({
     onClose();
   };
 
+  const parallelSelected = profile.functions.filter(
+    (item) => parallelIds.includes(item.id) && bindingFor(item.id)?.enabled,
+  );
+
+  const toggleParallel = (functionId: string): void => {
+    setParallelIds((prev) =>
+      prev.includes(functionId)
+        ? prev.filter((item) => item !== functionId)
+        : [...prev, functionId],
+    );
+  };
+
+  const insertParallelWorkflow = (): void => {
+    if (!onInsertFunctionWorkflow || parallelSelected.length < 2) return;
+    const fragment = buildCharacterFunctionGroupFragment({
+      note,
+      profileId: profile.id,
+      calls: parallelSelected.map((item) => ({ functionId: item.id })),
+      name: `${profile.identity.name || profile.displayName} · 并行 ${parallelSelected.length} 路`,
+      idPrefix: `${profile.id.replace(/^character\./, 'char_')}_group`,
+    });
+    onInsertFunctionWorkflow(fragment);
+    onClose();
+  };
+
   const bindingFunction = profile.functions.find((item) => item.id === bindingTarget);
 
   return (
@@ -573,6 +616,16 @@ export function CharacterPanel({
               <span>函数接入 · 宿主桥</span>
               <span>{profile.functions.length} 个声明 / {bindings.filter((item) => item.profileId === profile.id).length} 条绑定</span>
             </div>
+            <div className="character-parallel-bar">
+              <span>并行片段：已选 {parallelSelected.length} 路</span>
+              <button
+                className="ghost"
+                disabled={parallelSelected.length < 2 || !onInsertFunctionWorkflow}
+                onClick={insertParallelWorkflow}
+              >
+                生成并行片段
+              </button>
+            </div>
             {profile.functions.length === 0 && (
               <div className="character-function-empty">
                 纪要的「## 功能」还没有 JSON 声明。先写 functions，才谈授权与执行。
@@ -595,6 +648,14 @@ export function CharacterPanel({
                       接口 {interfaces.map((item) => `${item.name}(${item.protocol})`).join('、') || '未声明'}
                     </small>
                   </div>
+                  <label className="character-function-pick" title="加入并行片段">
+                    <input
+                      type="checkbox"
+                      disabled={!binding?.enabled}
+                      checked={parallelIds.includes(fn.id)}
+                      onChange={() => toggleParallel(fn.id)}
+                    />
+                  </label>
                   <span className={`character-function-state ${binding?.enabled ? 'on' : binding ? 'off' : 'none'}`}>
                     {binding?.enabled ? '已接入' : binding ? '已停用' : '未接入'}
                   </span>
