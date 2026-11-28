@@ -3,6 +3,7 @@
 > **v3 重构进行中。** 旧 `src/*.js` 已冻结存档（tag `v2-freeze`）。新引擎在 `packages/`（纯 TS 内核 + 宿主 + 迁移），工作台在 `apps/studio/`（React 19 + Shadow DOM）。入口：
 > - `packages/README.md` —— 引擎用法、v2 硬伤对照、验收命令
 > - `docs/重构总纲.md` —— 决策、路线图、进度
+> - `docs/六形态产品架构.md` —— 小说 / 有图小说 / 互动小说 / Galgame / 视频 / 游戏的内容模型、能力矩阵与实施顺序
 > - `apps/studio` —— `npm install && npm run dev` 打开五区工作台；顶栏切「长篇」或加 `?mode=long`：先审后落库（草稿状态机）、预算账、一致性面板；顶栏「资源」四类配置：文本 / 图像 / 音频 / 视频，支持 Mock、OpenRouter、DeepSeek、Moonshot、智谱、SiliconFlow、MiniMax、Seedream、OpenAI、Pollinations、Seedance、Hailuo 等预设
 > - 多模态 —— `MediaAsset` + `MediaHost` + `CompositeHost`；章节媒体随章节持久化；图像/音频/视频节点接入工作流；浏览器媒体请求走 `/api/media` 同源反代
 > - 工作流 —— 节点库插入、端口级连线、拖拽布局、Delete 删除、localStorage 持久化、重置迁移图；截图 `docs/studio-canvas-library.png`、`docs/studio-canvas-node.png`
