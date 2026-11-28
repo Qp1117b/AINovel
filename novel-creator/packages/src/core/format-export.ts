@@ -37,10 +37,26 @@ export interface FormatExportBundle {
   notes: string[];
 }
 
+export interface FormatExportQuality {
+  score: number;
+  status: string;
+  passed: boolean;
+  minScore: number;
+  allowedStatuses: string[];
+  repairs?: Array<{
+    checkId: string;
+    label: string;
+    priority: number;
+    action: string;
+  }>;
+}
+
 export interface FormatExportOptions {
   profiles?: FormatProfiles;
   chapterMedia?: MediaAsset[];
   generatedAt?: Date;
+  /** 导出时的质量门禁快照；写入 export.json，便于区分正式版与试玩版 */
+  quality?: FormatExportQuality;
 }
 
 const IMAGE_ROLES = new Set(['illustration', 'background', 'cg']);
@@ -1303,6 +1319,7 @@ export function buildFormatExport(
         title,
         generatedAt: generatedAt.toISOString(),
         profile: profiles[format],
+        quality: options.quality ?? null,
         notes: bundle.notes,
       },
       null,

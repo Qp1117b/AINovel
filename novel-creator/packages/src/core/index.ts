@@ -107,7 +107,7 @@ export type {
   RepairPriority,
 } from './format-gate.ts';
 export { buildAllFormatExports, buildFormatExport, buildWebGalScript } from './format-export.ts';
-export type { ExportFile, FormatExportBundle, FormatExportOptions } from './format-export.ts';
+export type { ExportFile, FormatExportBundle, FormatExportOptions, FormatExportQuality } from './format-export.ts';
 export { buildZip } from './zip.ts';
 export type { ZipEntry } from './zip.ts';
 export {

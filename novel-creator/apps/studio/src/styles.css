@@ -2619,6 +2619,93 @@ button.ghost {
   border-color: #8a6d3d !important;
   color: #f1ddb4 !important;
 }
+.cp-gate-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #263243;
+  border-radius: 999px;
+  color: #8a96a8;
+  font-family: system-ui, sans-serif;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cp-gate-badge.pass { border-color: #1d3528; background: #0f1f17; color: #78d29a; }
+.cp-gate-badge.fail { border-color: #3a2024; background: #211314; color: #d98a8a; }
+.cp-gate-dialog {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(4, 6, 10, 0.72);
+  backdrop-filter: blur(4px);
+}
+.cp-gate-card {
+  width: min(480px, 100%);
+  padding: 20px 22px;
+  border: 1px solid #3a2d1d;
+  border-radius: 12px;
+  background: #11100d;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+.cp-gate-card h3 {
+  margin: 7px 0 8px;
+  color: #e6c98e;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 550;
+}
+.cp-gate-card p {
+  margin: 0;
+  color: #9ba5b4;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.cp-gate-repairs {
+  display: grid;
+  gap: 7px;
+  margin-top: 13px;
+  padding-top: 11px;
+  border-top: 1px solid #262018;
+}
+.cp-gate-repairs > div { display: grid; gap: 2px; }
+.cp-gate-repairs b {
+  color: #d3a96a;
+  font-family: system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+}
+.cp-gate-repairs small {
+  color: #6f7988;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+.cp-gate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.cp-gate-actions button {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-family: system-ui, sans-serif;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.cp-gate-actions .primary {
+  border: 1px solid #6d542f;
+  background: #2a1f0f;
+  color: #efd49c;
+}
 .cp-export-toast {
   position: absolute;
   top: 66px;

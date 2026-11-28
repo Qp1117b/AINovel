@@ -3,11 +3,14 @@ import {
   CHAPTER_FORMATS,
   QUALITY_LABELS,
   StoryPlayer,
+  auditChapterFormats,
+  auditStatusLabel,
   buildFormatExport,
   buildGameManifest,
   buildStoryboard,
   buildZip,
   describeProfile,
+  evaluateFormatGate,
   mainlineScenes,
   normalizeFormats,
   profileBool,
@@ -105,6 +108,21 @@ export function ChapterPreview({
   const spec = CHAPTER_FORMATS.find((item) => item.id === format) ?? CHAPTER_FORMATS[0]!;
   const currentProfile = profiles[format];
   const mainline = useMemo(() => mainlineScenes(story), [story]);
+  const audits = useMemo(
+    () => auditChapterFormats(story, chapterMedia ?? [], profiles),
+    [chapterMedia, profiles, story],
+  );
+  const gate = useMemo(
+    () =>
+      evaluateFormatGate(audits, {
+        formats: [format],
+        minScore: currentProfile.gate.minScore,
+        allowedStatuses: currentProfile.gate.allowedStatuses,
+      }),
+    [audits, currentProfile.gate.allowedStatuses, currentProfile.gate.minScore, format],
+  );
+  const gateItem = gate.items[0]!;
+  const [pendingGate, setPendingGate] = useState(false);
   const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
   const shots = useMemo(
     () => buildStoryboard(story, { secondsPerShot: videoSeconds }),
@@ -172,6 +190,10 @@ export function ChapterPreview({
   useEffect(() => () => {
     if (exportTimer.current) window.clearTimeout(exportTimer.current);
   }, []);
+
+  useEffect(() => {
+    setPendingGate(false);
+  }, [format]);
 
   useEffect(() => {
     if (format !== 'video' || !videoPlaying) return;
@@ -266,12 +288,30 @@ export function ChapterPreview({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
-  const exportChapter = (): void => {
+  const exportChapter = (force = false): void => {
+    if (!force && !gateItem.passed) {
+      setPendingGate(true);
+      return;
+    }
+    setPendingGate(false);
     try {
       const bundle = buildFormatExport(story, chapterTitle, format, {
         profiles,
         chapterMedia,
         generatedAt: new Date(),
+        quality: {
+          score: gateItem.score,
+          status: gateItem.status,
+          passed: gateItem.passed,
+          minScore: gateItem.minScore,
+          allowedStatuses: gateItem.allowedStatuses,
+          repairs: gate.repairs.map((item) => ({
+            checkId: item.checkId,
+            label: item.label,
+            priority: item.priority,
+            action: item.repair,
+          })),
+        },
       });
       const bytes = buildZip(bundle.files.map((file) => ({ name: file.name, content: file.content })));
       const blob = new Blob([bytes], { type: 'application/zip' });
@@ -282,7 +322,9 @@ export function ChapterPreview({
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       if (exportTimer.current) window.clearTimeout(exportTimer.current);
-      setExportNotice(`已导出 ${spec.name} · ${bundle.files.length} 个文件`);
+      setExportNotice(
+        `已导出 ${spec.name} · ${bundle.files.length} 个文件${gateItem.passed ? '' : ' · 试玩版（门禁未通过）'}`,
+      );
       exportTimer.current = window.setTimeout(() => {
         setExportNotice('');
         exportTimer.current = null;
@@ -315,7 +357,10 @@ export function ChapterPreview({
             </small>
           </div>
           <div className="cp-head-actions">
-            <button className="ghost cp-export" onClick={exportChapter} title="按当前形态导出 ZIP">
+            <span className={`cp-gate-badge ${gateItem.passed ? 'pass' : 'fail'}`}>
+              {gateItem.passed ? '门禁通过' : '门禁未通过'} · {gateItem.score}
+            </span>
+            <button className="ghost cp-export" onClick={() => exportChapter()} title="按当前形态导出 ZIP">
               导出 ZIP
             </button>
             <button className="ghost cp-close" onClick={onClose} title="关闭预览">
@@ -324,6 +369,36 @@ export function ChapterPreview({
           </div>
         </header>
         {exportNotice && <div className="cp-export-toast">{exportNotice}</div>}
+        {pendingGate && (
+          <div className="cp-gate-dialog" role="dialog" aria-modal="true">
+            <div className="cp-gate-card">
+              <span className="eyebrow">RELEASE PREFLIGHT</span>
+              <h3>质量门禁未通过</h3>
+              <p>
+                {spec.name} 当前 {gateItem.score} 分，门槛 ≥{gateItem.minScore}，状态
+                {auditStatusLabel(gateItem.status)}。导出仍会带上门禁快照，但只能算试玩版。
+              </p>
+              {gate.repairs.length > 0 && (
+                <div className="cp-gate-repairs">
+                  {gate.repairs.slice(0, 3).map((item) => (
+                    <div key={item.checkId}>
+                      <b>P{item.priority} · {item.label}</b>
+                      <small>{item.repair}</small>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="cp-gate-actions">
+                <button className="ghost" onClick={() => setPendingGate(false)}>
+                  返回补齐
+                </button>
+                <button className="primary" onClick={() => exportChapter(true)}>
+                  仍导出试玩版
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="cp-tabs">
           {CHAPTER_FORMATS.map((item) => (

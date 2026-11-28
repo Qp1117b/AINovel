@@ -181,6 +181,29 @@ test('all formats：六种形态都能导出，单形态内文件名不重复', 
   }
 });
 
+test('export.json：记录质量门禁快照与补齐项，区分正式版和试玩版', () => {
+  const bundle = buildFormatExport(story, '第 6 章', 'text', {
+    profiles,
+    generatedAt,
+    quality: {
+      score: 72,
+      status: 'partial',
+      passed: false,
+      minScore: 80,
+      allowedStatuses: ['ready'],
+      repairs: [
+        { checkId: 'body', label: '正文体量', priority: 1, action: '补正文至 ≥ 180 字' },
+      ],
+    },
+  });
+  const meta = JSON.parse(bundle.files.find((file) => file.name === 'export.json')!.content);
+  assert.equal(meta.quality.score, 72);
+  assert.equal(meta.quality.passed, false);
+  assert.equal(meta.quality.minScore, 80);
+  assert.equal(meta.quality.repairs[0].checkId, 'body');
+  assert.deepEqual(meta.quality.allowedStatuses, ['ready']);
+});
+
 test('zip：store 格式可写出，EOCD 记录正确条目数', () => {
   const bytes = buildZip(
     [
