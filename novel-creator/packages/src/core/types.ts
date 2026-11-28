@@ -3,6 +3,8 @@
  * 刻意与 v2 的 types.ts 保持同一语汇，降低迁移成本。
  */
 
+import type { ErrorKind } from './errors.ts';
+
 export type PortType =
   | 'string'
   | 'number'
@@ -50,6 +52,19 @@ export interface NodeCachePolicy {
   keyFields?: string[];
 }
 
+/**
+ * 节点降级策略。默认 fail：重试耗尽后运行失败。
+ * fallback：遇到 `on` 允许的错误且重试耗尽时，写入 `outputs` 作为降级产物，
+ * 让下游继续，运行状态标记 partial。`cancelled` / `budget` 永不降级。
+ */
+export interface NodeFailurePolicy {
+  mode: 'fail' | 'fallback';
+  /** 允许降级的错误类型；不填默认 host / timeout / unknown */
+  on?: ErrorKind[];
+  /** 降级时写入的输出端口值；key 必须是 NodeSpec.outputs 的端口 */
+  outputs?: Record<string, unknown>;
+}
+
 export interface ParamSpec {
   id: string;
   name: string;
@@ -76,6 +91,8 @@ export interface NodeSpec {
   cache?: NodeCachePolicy;
   /** 上游汇合策略；不填等价 all */
   join?: NodeJoinPolicy;
+  /** 失败降级策略；不填等价 fail */
+  failure?: NodeFailurePolicy;
   /** 节点依赖的角色槽位（用于可接入性提示，不参与端口类型校验） */
   requiresSlots?: string[];
   /** 节点产出的角色槽位；下游适配器按槽位对接，而不是猜字段名 */
@@ -135,12 +152,12 @@ export interface UsageRecord extends UsageDraft {
   ms: number;
 }
 
-export type RunStatus = 'completed' | 'failed' | 'cancelled';
+export type RunStatus = 'completed' | 'partial' | 'failed' | 'cancelled';
 
 export interface NodeExecutionRecord {
   nodeId: string;
   nodeType: string;
-  status: 'completed' | 'reused' | 'failed' | 'skipped';
+  status: 'completed' | 'reused' | 'degraded' | 'failed' | 'skipped';
   /** 复用来历：断点恢复 / 内容缓存 */
   reuse?: 'checkpoint' | 'cache';
   attempts: number;

@@ -151,6 +151,29 @@ export function validateWorkflow(
         });
       }
     }
+
+    // 降级输出不能凭空捏端口：拼错应在运行前暴露
+    if (spec.failure?.mode === 'fallback') {
+      const keys = Object.keys(spec.failure.outputs ?? {});
+      if (keys.length === 0) {
+        issues.push({
+          code: 'NODE_FALLBACK_INVALID',
+          message: `节点 ${node.id}（${spec.name}）声明 fallback，但没有给出任何降级输出`,
+          nodeId: node.id,
+        });
+      }
+      for (const portId of keys) {
+        if (spec.outputs.some((p) => p.id === portId)) continue;
+        issues.push({
+          code: 'NODE_FALLBACK_INVALID',
+          message: `节点 ${node.id} 的降级输出 "${portId}" 不是有效输出端口（可用：${
+            spec.outputs.map((p) => p.id).join(', ') || '无'
+          }）`,
+          nodeId: node.id,
+          portId,
+        });
+      }
+    }
   }
 
   // 3. 连线两端合法 + 类型兼容

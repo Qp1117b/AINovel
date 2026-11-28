@@ -146,6 +146,32 @@ function resolveRequirement(
   return { value, usedFallback, empty: slotIsEmpty(value) };
 }
 
+/**
+ * 功能/接口声明的跨表一致性：
+ * 接口引用的 function id 必须真实存在，同一张卡里 id 不能重复。
+ * 这类问题不阻断 V2/V3 文本卡，但会让 AgentManifest 无法被安全调用。
+ */
+function interfaceConsistencyIssues(profile: CharacterProfile): string[] {
+  const issues: string[] = [];
+  const functionIds = new Set<string>();
+  for (const fn of profile.functions) {
+    if (functionIds.has(fn.id)) issues.push(`function id 重复：${fn.id}`);
+    functionIds.add(fn.id);
+  }
+
+  const interfaceIds = new Set<string>();
+  for (const iface of profile.interfaces) {
+    if (interfaceIds.has(iface.id)) issues.push(`interface id 重复：${iface.id}`);
+    interfaceIds.add(iface.id);
+    for (const functionId of iface.functionIds) {
+      if (!functionIds.has(functionId)) {
+        issues.push(`接口 ${iface.id} 引用了不存在的 function：${functionId}`);
+      }
+    }
+  }
+  return issues;
+}
+
 function cardData(profile: CharacterProfile): Record<string, unknown> {
   const extensions = { ...profile.extensions };
   const characterBook = record(extensions['character_book']);
@@ -370,6 +396,19 @@ export function checkCharacterTarget(
     if (resolved.usedFallback) {
       fallbacks.push(requirement.slot);
       warnings.push(`${requirement.slot} 缺失，已使用 fallback`);
+    }
+  }
+
+  // AgentManifest 是唯一真正执行 functions/interfaces 的目标：
+  // 声明了这两张表，就必须自洽；V2/V3 只做扩展投影，不因此阻断。
+  if (contract.id === 'workflow.agent' && (profile.functions.length > 0 || profile.interfaces.length > 0)) {
+    requiredCount += 1;
+    const issues = interfaceConsistencyIssues(profile);
+    if (issues.length === 0) {
+      requiredSatisfied += 1;
+    } else {
+      missingRequired.push('functions.interfaces');
+      warnings.push(...issues);
     }
   }
 

@@ -13,6 +13,7 @@ export type EngineEvent =
   | { type: 'node.retry'; nodeId: string; attempt: number; delayMs: number; reason: string }
   | { type: 'node.complete'; nodeId: string; nodeType: string; outputs: string[]; ms: number; cost: number | null }
   | { type: 'node.reuse'; nodeId: string; source: 'checkpoint' | 'cache'; cacheKey?: string }
+  | { type: 'node.degraded'; nodeId: string; nodeType: string; error: EngineErrorInfo; outputs: string[] }
   | { type: 'node.error'; nodeId: string; nodeType: string; error: EngineErrorInfo }
   | { type: 'usage'; inputTokens: number; outputTokens: number; cost: number | null; warning: boolean }
   | { type: 'token'; nodeId: string; delta: string };

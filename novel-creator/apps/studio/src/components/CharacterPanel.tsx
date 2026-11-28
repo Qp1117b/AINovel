@@ -175,6 +175,9 @@ export function CharacterPanel({ onClose }: { onClose: () => void }) {
                 {target.missingOptional.length > 0 && (
                   <div className="character-missing soft">可选槽为空：{target.missingOptional.join(', ')}</div>
                 )}
+                {target.warnings.length > 0 && (
+                  <div className="character-missing soft">{target.warnings.slice(0, 3).join('；')}</div>
+                )}
                 {target.compiled && (
                   <details>
                     <summary>查看契约</summary>

@@ -224,6 +224,13 @@ export function App() {
       case 'node.retry':
         pushLog({ text: `↻ ${event.nodeId} 第 ${event.attempt} 次重试（${event.reason}）`, tone: 'warn' });
         break;
+      case 'node.degraded':
+        setStatuses((prev) => ({ ...prev, [event.nodeId]: 'degraded' }));
+        pushLog({
+          text: `▲ ${event.nodeId} 降级继续（${event.error.kind}: ${event.error.message}）`,
+          tone: 'warn',
+        });
+        break;
       case 'node.error':
         setStatuses((prev) => ({ ...prev, [event.nodeId]: 'failed' }));
         pushLog({ text: `✗ ${event.nodeId} ${event.error.kind}: ${event.error.message}`, tone: 'err' });
@@ -235,7 +242,10 @@ export function App() {
         if (event.warning) pushLog({ text: '⚠ 已接近本次预算上限', tone: 'warn' });
         break;
       case 'run.finish':
-        pushLog({ text: `■ ${event.status} · ${event.durationMs}ms`, tone: event.status === 'failed' ? 'err' : 'ok' });
+        pushLog({
+          text: `■ ${event.status} · ${event.durationMs}ms`,
+          tone: event.status === 'failed' ? 'err' : event.status === 'partial' ? 'warn' : 'ok',
+        });
         break;
     }
   };

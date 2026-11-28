@@ -254,6 +254,10 @@
 .dot.done {
   background: var(--ok);
 }
+.dot.degraded {
+  background: var(--warn);
+  box-shadow: 0 0 6px rgba(232, 191, 122, 0.5);
+}
 .dot.failed {
   background: var(--err);
 }
@@ -445,6 +449,9 @@ textarea.revision {
 }
 .status.completed {
   color: var(--ok);
+}
+.status.partial {
+  color: var(--warn);
 }
 .status.failed {
   color: var(--err);
@@ -1439,6 +1446,11 @@ textarea.revision {
   border-color: rgba(105, 211, 154, 0.24);
   background: rgba(105, 211, 154, 0.06);
 }
+.status.partial {
+  border-color: rgba(232, 191, 122, 0.3);
+  background: rgba(232, 191, 122, 0.08);
+  color: var(--warn);
+}
 .status.failed {
   border-color: rgba(239, 139, 139, 0.26);
   background: rgba(239, 139, 139, 0.07);
@@ -1717,6 +1729,9 @@ button.ghost {
 }
 .node.done {
   border-left-color: #69d39a;
+}
+.node.degraded {
+  border-left-color: #e8bf7a;
 }
 .node.failed {
   border-left-color: #ef8b8b;

@@ -17,7 +17,7 @@ import {
 import type { NodeInstance, NodeSpec, Port, Workflow } from '@engine/core';
 import { layeredLayout } from '../layout';
 
-export type NodeStatus = 'idle' | 'running' | 'done' | 'failed' | 'reused';
+export type NodeStatus = 'idle' | 'running' | 'done' | 'degraded' | 'failed' | 'reused';
 
 interface NodeData extends Record<string, unknown> {
   label: string;
@@ -37,6 +37,8 @@ function statusText(status: NodeStatus): string {
       return '运行中';
     case 'done':
       return '完成';
+    case 'degraded':
+      return '降级';
     case 'failed':
       return '失败';
     case 'reused':

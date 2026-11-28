@@ -170,6 +170,7 @@ export type {
   Connection,
   Issue,
   NodeCachePolicy,
+  NodeFailurePolicy,
   NodeJoinPolicy,
   NodeCategory,
   NodeExecutionRecord,

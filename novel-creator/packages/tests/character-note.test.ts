@@ -206,6 +206,39 @@ test('角色功能与接口：纪要声明 JSON Schema 后进入 AgentManifest �
   assert.equal((nc['functions'] as unknown[]).length, 1);
 });
 
+test('character contracts：接口引用不存在的功能时只阻断 AgentManifest', () => {
+  const profile = defaultCharacterProfile({ id: 'character.dangling', displayName: '悬空接口' });
+  profile.identity.name = '悬空接口';
+  profile.functions.push({
+    id: 'known',
+    name: '已知功能',
+    description: '存在',
+    inputSchema: { type: 'object', properties: {} },
+    outputSchema: { type: 'object', properties: {} },
+    permissions: [],
+    sideEffect: 'none',
+    tags: [],
+  });
+  profile.interfaces.push({
+    id: 'tools',
+    name: '工具接口',
+    protocol: 'openai.tools',
+    endpoint: 'character://dangling/tools',
+    functionIds: ['known', 'ghost'],
+    description: '其中一个引用不存在',
+  });
+
+  const report = buildCharacterCompatibilityReport(profile);
+  const agent = report.targets.find((target) => target.targetId === 'workflow.agent');
+  const v2 = report.targets.find((target) => target.targetId === 'sillytavern.v2');
+
+  assert.equal(v2?.ready, true, '文本卡不应被 agent 工具表拖死');
+  assert.equal(agent?.ready, false);
+  assert.ok(agent?.missingRequired.includes('functions.interfaces'));
+  assert.ok(agent?.warnings.some((warning) => warning.includes('ghost')));
+  assert.equal(report.overall, 'partial');
+});
+
 test('character contracts：可接入性报告区分主契约与投影', () => {
   const profile = compileCharacterNote(note).profile;
   const report = buildCharacterCompatibilityReport(profile, { now: 1700000000000 });

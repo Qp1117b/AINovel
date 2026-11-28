@@ -59,6 +59,9 @@ export function RunConsole({
             {summary.usage.outputTokens} 出 ·{' '}
             {summary.cacheHits > 0 && <span style={{ color: 'var(--cost)' }}>缓存 {summary.cacheHits} · </span>}
             {summary.checkpointHits > 0 && <span>断点 {summary.checkpointHits} · </span>}
+            {(summary.degradedNodes?.length ?? 0) > 0 && (
+              <span style={{ color: 'var(--warn)' }}>降级 {summary.degradedNodes.length} · </span>
+            )}
             <span style={{ color: 'var(--cost)' }}>
               {cost === null ? `${header}待定价` : `${header} ¥${cost.toFixed(4)}`}
             </span>

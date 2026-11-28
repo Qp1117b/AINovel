@@ -81,6 +81,8 @@ export interface RunSummary {
   checkpointHits: number;
   /** 内容缓存命中的节点数 */
   cacheHits: number;
+  /** 本次运行中走降级输出的节点 id */
+  degradedNodes: string[];
 }
 
 const DEFAULT_RETRY: RetryPolicy = { attempts: 3, baseDelayMs: 120, maxDelayMs: 2000 };
@@ -101,6 +103,26 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/**
+ * 只有“外部依赖没给出结果”的错误才允许降级。
+ * 取消、预算、校验/编程错误永远不能靠 fallback 掩盖。
+ */
+function fallbackFor(
+  spec: NodeSpec,
+  error: EngineError,
+  aborted: boolean,
+): Record<string, unknown> | null {
+  const policy = spec.failure;
+  if (!policy || policy.mode !== 'fallback' || !policy.outputs) return null;
+  if (aborted || error.kind === 'cancelled' || error.kind === 'budget' || error.kind === 'validation') {
+    return null;
+  }
+  const allowed = policy.on ?? (['host', 'timeout', 'unknown'] as const);
+  if (!allowed.some((kind) => kind === error.kind)) return null;
+  const entries = Object.entries(policy.outputs);
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
 }
 
 export class Engine {
@@ -164,6 +186,7 @@ export class Engine {
 
     const startedAt = this.now();
     const reuse = { checkpoint: 0, cache: 0 };
+    const degraded = new Set<string>();
     this.onEvent({ type: 'run.start', runId, nodeCount: workflow.nodes.length });
 
     let status: RunStatus = 'completed';
@@ -197,9 +220,11 @@ export class Engine {
             cacheNamespace: options.cacheNamespace,
             bypassCache: options.bypassCache === true,
             reuse,
+            degraded,
           });
         },
       });
+      status = degraded.size > 0 ? 'partial' : 'completed';
     } catch (e) {
       const err = toEngineError(e, null);
       status = err.kind === 'cancelled' ? 'cancelled' : 'failed';
@@ -227,6 +252,7 @@ export class Engine {
       durationMs,
       checkpointHits: reuse.checkpoint,
       cacheHits: reuse.cache,
+      degradedNodes: [...degraded],
     };
   }
 
@@ -247,6 +273,7 @@ export class Engine {
     cacheNamespace: string | undefined;
     bypassCache: boolean;
     reuse: { checkpoint: number; cache: number };
+    degraded: Set<string>;
   }): Promise<void> {
     const { nodeId, index, outputs, records, ledger, runSignal, emit, retry, nodeTimeoutMs } = args;
     const node = index.nodeById.get(nodeId);
@@ -446,6 +473,43 @@ export class Engine {
         lastError = mapped;
 
         if (attempt >= retry.attempts || !isRetryable(mapped)) {
+          const fallback = fallbackFor(spec, mapped, runSignal.aborted);
+          if (fallback) {
+            const ports = Object.keys(fallback);
+            const unknown = ports.filter((portId) => !spec.outputs.some((p) => p.id === portId));
+            if (unknown.length > 0) {
+              throw new EngineError(
+                'validation',
+                `节点 ${node.id} 的降级输出端口无效：${unknown.join(', ')}`,
+                node.id,
+              );
+            }
+            for (const [portId, value] of Object.entries(fallback)) {
+              outputs.set(`${node.id}:${portId}`, value);
+            }
+            const endedAt = this.now();
+            records.push({
+              nodeId: node.id,
+              nodeType: node.type,
+              status: 'degraded',
+              attempts: attempt,
+              startedAt,
+              endedAt,
+              inputHash,
+              usage: null,
+              error: { kind: mapped.kind, message: mapped.message },
+            });
+            args.degraded.add(node.id);
+            emit({
+              type: 'node.degraded',
+              nodeId: node.id,
+              nodeType: node.type,
+              error: mapped.toInfo(),
+              outputs: ports,
+            });
+            return;
+          }
+
           records.push({
             nodeId: node.id,
             nodeType: node.type,
