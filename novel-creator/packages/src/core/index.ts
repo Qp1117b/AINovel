@@ -69,6 +69,10 @@ export type {
 } from './format-settings.ts';
 export { auditChapterFormats, auditStatusLabel } from './format-audit.ts';
 export type { AuditCheckStatus, AuditStatus, FormatAudit, FormatAuditCheck } from './format-audit.ts';
+export { buildAllFormatExports, buildFormatExport, buildWebGalScript } from './format-export.ts';
+export type { ExportFile, FormatExportBundle, FormatExportOptions } from './format-export.ts';
+export { buildZip } from './zip.ts';
+export type { ZipEntry } from './zip.ts';
 export {
   CHAPTER_FORMATS,
   chapterFormatSpec,

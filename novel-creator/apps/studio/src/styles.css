@@ -2545,6 +2545,7 @@ button.ghost {
   backdrop-filter: blur(10px);
 }
 .chapter-preview {
+  position: relative;
   width: min(1240px, 100%);
   height: min(860px, 100%);
   display: grid;
@@ -2583,6 +2584,42 @@ button.ghost {
   border-radius: 50%;
   font-size: 18px;
   flex: none;
+}
+.cp-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.cp-export {
+  height: 30px;
+  padding: 0 12px !important;
+  border-radius: 7px;
+  font-size: 11px;
+  color: #d8c39a !important;
+  border-color: #4a3d28 !important;
+  background: #171208 !important;
+}
+.cp-export:hover {
+  border-color: #8a6d3d !important;
+  color: #f1ddb4 !important;
+}
+.cp-export-toast {
+  position: absolute;
+  top: 66px;
+  right: 22px;
+  z-index: 6;
+  max-width: min(420px, 70%);
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #5c4a2f;
+  background: #1d1609;
+  color: #e4c98f;
+  font-family: system-ui, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.5;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
 .cp-tabs {
   display: flex;

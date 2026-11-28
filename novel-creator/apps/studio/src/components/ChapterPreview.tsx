@@ -3,8 +3,10 @@ import {
   CHAPTER_FORMATS,
   QUALITY_LABELS,
   StoryPlayer,
+  buildFormatExport,
   buildGameManifest,
   buildStoryboard,
+  buildZip,
   describeProfile,
   mainlineScenes,
   normalizeFormats,
@@ -112,6 +114,8 @@ export function ChapterPreview({
   const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
   const [runtimeError, setRuntimeError] = useState('');
   const [notice, setNotice] = useState('');
+  const [exportNotice, setExportNotice] = useState('');
+  const exportTimer = useRef<number | null>(null);
   const saveKey = `${SAVE_PREFIX}${chapterIndex}`;
   const [hasSave, setHasSave] = useState(() => {
     try {
@@ -164,6 +168,10 @@ export function ChapterPreview({
     }
     return { shot: shots[0], start: 0, elapsed: 0 };
   }, [shots, videoTick]);
+
+  useEffect(() => () => {
+    if (exportTimer.current) window.clearTimeout(exportTimer.current);
+  }, []);
 
   useEffect(() => {
     if (format !== 'video' || !videoPlaying) return;
@@ -258,6 +266,37 @@ export function ChapterPreview({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const exportChapter = (): void => {
+    try {
+      const bundle = buildFormatExport(story, chapterTitle, format, {
+        profiles,
+        chapterMedia,
+        generatedAt: new Date(),
+      });
+      const bytes = buildZip(bundle.files.map((file) => ({ name: file.name, content: file.content })));
+      const blob = new Blob([bytes], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${chapterTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '-') || 'chapter'}-${format}.zip`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      if (exportTimer.current) window.clearTimeout(exportTimer.current);
+      setExportNotice(`已导出 ${spec.name} · ${bundle.files.length} 个文件`);
+      exportTimer.current = window.setTimeout(() => {
+        setExportNotice('');
+        exportTimer.current = null;
+      }, 2800);
+    } catch (error) {
+      if (exportTimer.current) window.clearTimeout(exportTimer.current);
+      setExportNotice(error instanceof Error ? error.message : String(error));
+      exportTimer.current = window.setTimeout(() => {
+        setExportNotice('');
+        exportTimer.current = null;
+      }, 3600);
+    }
+  };
+
   const seekShot = (index: number): void => {
     const target = shots.slice(0, index).reduce((sum, shot) => sum + shot.duration, 0);
     setVideoTick(target);
@@ -275,10 +314,16 @@ export function ChapterPreview({
               {spec.name} · {story.scenes.length} 场景 / {story.edges.length} 条边 · {describeProfile(currentProfile)}
             </small>
           </div>
-          <button className="ghost cp-close" onClick={onClose} title="关闭预览">
-            ×
-          </button>
+          <div className="cp-head-actions">
+            <button className="ghost cp-export" onClick={exportChapter} title="按当前形态导出 ZIP">
+              导出 ZIP
+            </button>
+            <button className="ghost cp-close" onClick={onClose} title="关闭预览">
+              ×
+            </button>
+          </div>
         </header>
+        {exportNotice && <div className="cp-export-toast">{exportNotice}</div>}
 
         <div className="cp-tabs">
           {CHAPTER_FORMATS.map((item) => (

@@ -1,0 +1,198 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { buildAllFormatExports, buildFormatExport, buildWebGalScript } from '../src/core/format-export.ts';
+import { defaultFormatProfiles } from '../src/core/format-settings.ts';
+import type { MediaAsset } from '../src/core/media.ts';
+import type { StoryGraph } from '../src/core/story.ts';
+import { buildZip } from '../src/core/zip.ts';
+
+const at = 1_700_000_000_000;
+const image = (id: string, role: NonNullable<MediaAsset['role']>, prompt: string, url = `https://example.test/${id}.png`): MediaAsset => ({
+  id,
+  kind: 'image',
+  url,
+  mime: 'image/png',
+  provider: 'seedream',
+  model: 'seedream-5',
+  prompt,
+  role,
+  createdAt: at,
+});
+const audio = (id: string, role: NonNullable<MediaAsset['role']>): MediaAsset => ({
+  id,
+  kind: 'audio',
+  url: `https://example.test/${id}.mp3`,
+  mime: 'audio/mpeg',
+  provider: 'minimax',
+  model: 'speech-2.5',
+  role,
+  createdAt: at,
+});
+
+const story: StoryGraph = {
+  version: '1.0',
+  entry: 's1',
+  scenes: [
+    {
+      id: 's1',
+      title: '墓碑前',
+      content: '子时将近，墓园里的风忽然停了。\n苏婉婉把半枚铜镜攥在掌心，镜面映出墓道尽头的一点冷光。',
+      media: [image('bg1', 'background', '午夜墓园，冷雾'), image('st1', 'standing', '苏婉婉，黑裙，提灯')],
+    },
+    {
+      id: 's2',
+      title: '地下敲击',
+      content: '墓碑下传来第二声敲击。\n林风按住左臂旧伤，听见泥土深处有东西在翻身。',
+      media: [image('bg2', 'background', '墓碑下的石阶'), image('st2', 'standing', '林风，风衣')],
+    },
+    {
+      id: 's3',
+      title: '门后',
+      content: '铜镜照向门缝。\n门后没有路，只有一片正在呼吸的黑暗。',
+      media: [image('bg3', 'background', '门后的深渊')],
+    },
+  ],
+  edges: [
+    { id: 'e1', from: 's1', to: 's2', kind: 'choice', label: '跟下去', condition: 'fear < 3', effects: [{ variable: 'fear', op: 'add', value: 1 }] },
+    { id: 'e2', from: 's2', to: 's3', kind: 'auto' },
+  ],
+  variables: [{ id: 'fear', name: '恐惧', type: 'number', initial: 0 }],
+};
+
+const profiles = defaultFormatProfiles();
+profiles.text.values.fontSize = 16;
+profiles.illustrated.values.layout = 'stacked';
+profiles.illustrated.values.imageAspect = '4 / 3';
+profiles.illustrated.values.imageFit = 'contain';
+profiles.illustrated.values.captionDetail = 'prompt';
+profiles.interactive.values.showVariables = false;
+profiles.video.values.secondsPerShot = 12;
+profiles.video.values.fps = '60';
+profiles.video.values.subtitleSize = 20;
+profiles.video.values.letterbox = true;
+profiles.game.width = 1920;
+profiles.game.height = 1080;
+
+const generatedAt = new Date('2026-11-28T12:00:00+08:00');
+
+test('text export：TXT/Markdown/HTML 三件套，HTML 应用字号版心', () => {
+  const bundle = buildFormatExport(story, '第 6 章：墓碑试炼', 'text', { profiles, generatedAt });
+  const txt = bundle.files.find((file) => file.name.endsWith('.txt'))!.content;
+  const md = bundle.files.find((file) => file.name.endsWith('.md'))!.content;
+  const html = bundle.files.find((file) => file.name.endsWith('.html'))!.content;
+  assert.match(txt, /墓碑前/);
+  assert.match(txt, /地下敲击/);
+  assert.match(md, /^# 第 6 章/m);
+  assert.match(html, /font-size:16px/);
+  assert.match(html, /text-indent:2em/);
+  assert.match(html, /本章完/);
+});
+
+test('illustrated export：比例、裁切、布局、图注都进 HTML', () => {
+  const bundle = buildFormatExport(story, '第 6 章', 'illustrated', { profiles, generatedAt });
+  const html = bundle.files.find((file) => file.name.endsWith('.html'))!.content;
+  const assets = bundle.files.find((file) => file.name.endsWith('assets.json'))!.content;
+  assert.match(html, /aspect-ratio:4 \/ 3/);
+  assert.match(html, /object-fit:contain/);
+  assert.match(html, /stacked/);
+  assert.match(html, /午夜墓园，冷雾/);
+  assert.match(html, /https:\/\/example\.test\/bg1\.png/);
+  assert.match(assets, /s1/);
+});
+
+test('interactive export：单文件运行时，嵌入故事并关闭变量面板', () => {
+  const unsafeStory: StoryGraph = {
+    ...story,
+    scenes: story.scenes.map((scene, index) =>
+      index === 0 ? { ...scene, content: `${scene.content}\n</script><script>alert(1)</script>` } : scene,
+    ),
+  };
+  const bundle = buildFormatExport(unsafeStory, '第 6 章', 'interactive', { profiles, generatedAt });
+  const html = bundle.files.find((file) => file.name.endsWith('.html'))!.content;
+  assert.match(html, /Interactive Edition/);
+  assert.match(html, /SHOW_VARIABLES = false/);
+  assert.match(html, /function evalCondition/);
+  assert.match(html, /story-data/);
+  assert.match(html, /\\u003c\/script/);
+  assert.ok(!html.includes('</script><script>alert(1)</script>'), '故事内容不能提前闭合 script');
+  const json = bundle.files.find((file) => file.name.endsWith('story.json'))!.content;
+  assert.match(json, /"entry": "s1"/);
+});
+
+test('galgame export：WebGAL label/choose/setVar 与资源清单', () => {
+  const script = buildWebGalScript(story, '第 6 章');
+  assert.match(script, /label:scene_s1;/);
+  assert.match(script, /changeBg:bg_s1_1\.png -next;/);
+  assert.match(script, /changeFigure:fig_s1_1\.png -left -next;/);
+  assert.match(script, /choose:\(fear < 3\)->跟下去:edge_e1;/);
+  assert.match(script, /label:edge_e1;/);
+  assert.match(script, /setVar:fear=fear\+1;/);
+  assert.match(script, /jumpLabel:scene_s3;/);
+
+  const bundle = buildFormatExport(story, '第 6 章', 'galgame', { profiles, generatedAt, chapterMedia: [audio('bgm', 'bgm'), audio('voice', 'voice')] });
+  const assets = bundle.files.find((file) => file.name === 'assets.json')!.content;
+  assert.match(assets, /webgal-assets@1/);
+  assert.match(assets, /"role": "bgm"/);
+  assert.match(assets, /"role": "voice"/);
+});
+
+test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () => {
+  const bundle = buildFormatExport(story, '第 6 章', 'video', { profiles, generatedAt });
+  const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;
+  const csv = bundle.files.find((file) => file.name.endsWith('.csv'))!.content;
+  const manifest = JSON.parse(bundle.files.find((file) => file.name.endsWith('render.json'))!.content);
+  assert.match(srt, /00:00:00,000 --> 00:00:12,000/);
+  assert.match(srt, /子时将近/);
+  assert.ok(csv.startsWith('\ufeff序号'));
+  assert.equal(manifest.settings.fps, '60');
+  assert.equal(manifest.settings.secondsPerShot, 12);
+  assert.equal(manifest.settings.letterbox, true);
+  assert.equal(manifest.duration, 36);
+  assert.equal(manifest.shots.length, 3);
+});
+
+test('game export：Godot 工程骨架与 manifest 使用游戏规格', () => {
+  const bundle = buildFormatExport(story, '第 6 章', 'game', { profiles, generatedAt });
+  const manifest = JSON.parse(bundle.files.find((file) => file.name === 'godot/story.json')!.content);
+  const project = bundle.files.find((file) => file.name === 'godot/project.godot')!.content;
+  const script = bundle.files.find((file) => file.name === 'godot/main.gd')!.content;
+  const assets = bundle.files.find((file) => file.name === 'godot/assets.json')!.content;
+  assert.equal(manifest.settings.width, 1920);
+  assert.equal(manifest.settings.height, 1080);
+  assert.match(project, /viewport_width=1920/);
+  assert.match(project, /run\/main_scene="res:\/\/main.tscn"/);
+  assert.match(script, /func _eval_condition/);
+  assert.match(script, /choice\.get\("condition"/);
+  assert.match(assets, /res:\/\/assets\/asset_s1_1\.png/);
+});
+
+test('all formats：六种形态都能导出，单形态内文件名不重复', () => {
+  const bundles = buildAllFormatExports(story, '第 6 章', ['text', 'illustrated', 'interactive', 'galgame', 'video', 'game'], { profiles, generatedAt });
+  assert.equal(bundles.length, 6);
+  for (const bundle of bundles) {
+    const names = bundle.files.map((file) => file.name);
+    assert.equal(new Set(names).size, names.length, `${bundle.format} 内文件名重复`);
+    assert.ok(bundle.files.every((file) => file.content.length > 0));
+    const meta = JSON.parse(bundle.files.find((file) => file.name === 'export.json')!.content);
+    assert.equal(meta.format, bundle.format);
+    assert.equal(meta.profile.width, profiles[bundle.format].width);
+    assert.equal(meta.profile.height, profiles[bundle.format].height);
+  }
+});
+
+test('zip：store 格式可写出，EOCD 记录正确条目数', () => {
+  const bytes = buildZip(
+    [
+      { name: 'README.md', content: '# export' },
+      { name: 'story.json', content: '{"ok":true}' },
+    ],
+    new Date('2024-01-02T03:04:06'),
+  );
+  const view = new DataView(bytes.buffer);
+  assert.equal(view.getUint32(0, true), 0x04034b50);
+  const eocd = bytes.length - 22;
+  assert.equal(view.getUint32(eocd, true), 0x06054b50);
+  assert.equal(view.getUint16(eocd + 10, true), 2);
+  assert.equal(view.getUint16(eocd + 8, true), 2);
+});
