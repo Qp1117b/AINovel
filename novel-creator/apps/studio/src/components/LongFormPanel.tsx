@@ -48,24 +48,30 @@ export function LongFormPanel({
   onApprove,
   onDiscard,
 }: Props) {
+  const nextIndex = draft?.index ?? (chapter?.index ?? 0) + 1;
+  const usedRatio = report ? Math.min(1, report.used / Math.max(1, report.budget)) : 0;
+
   return (
     <div className="longform">
-      <div className="lf-head">
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>长篇模式 · 下一章</div>
-          <div style={{ color: 'var(--muted)', fontSize: 11, marginTop: 2 }}>
-            档案 {archiveSize} 个实体 · 装配预算 {budget} tokens
-          </div>
+      <header className="lf-head">
+        <div className="lf-title">
+          <span className="eyebrow">LONG FORM · CHAPTER {String(nextIndex).padStart(2, '0')}</span>
+          <h1>下一章</h1>
+          <p>
+            档案 {archiveSize} 个实体 · 装配预算 {budget} tokens · {gate ? '先审后落库' : '生成后直接落库'}
+          </p>
         </div>
         <label className="gate-toggle">
           <input type="checkbox" checked={gate} onChange={(e) => onGate(e.target.checked)} disabled={pending} />
+          <span className="switch" />
           先审后落库
         </label>
-      </div>
+      </header>
 
       {pending && (
         <div className="gate-banner">
           <div className="gate-text">
+            <span className="eyebrow warn">REVIEW REQUIRED</span>
             <strong>草稿待审</strong>
             <span>
               {draft?.title ?? '未命名'} · {draft?.content.length ?? 0} 字 · 待并入实体 {pendingEntities} 个
@@ -84,51 +90,53 @@ export function LongFormPanel({
       )}
 
       <div className="lf-grid">
-        <div className="lf-col">
-          <h3>本章指令</h3>
+        <section className="lf-card brief">
+          <div className="card-head">
+            <h2>本章指令</h2>
+            <span>{instruction.length} 字</span>
+          </div>
           <textarea
             value={instruction}
             onChange={(e) => onInstruction(e.target.value)}
             rows={4}
             placeholder="这一章要推进什么？"
           />
-          <div className="row" style={{ marginTop: 8 }}>
-            <span style={{ color: 'var(--muted)', fontSize: 11 }}>预算</span>
-            <input
-              className="num"
-              type="number"
-              min={600}
-              max={3000}
-              step={100}
-              value={budget}
-              onChange={(e) => onBudget(Number(e.target.value))}
-            />
-            <span style={{ color: 'var(--muted)', fontSize: 11 }}>
-              世界书 {worldbook.length} 字（必保）
-            </span>
+          <div className="field-row">
+            <label className="inline-field">
+              <span>上下文预算</span>
+              <input
+                className="num"
+                type="number"
+                min={600}
+                max={3000}
+                step={100}
+                value={budget}
+                onChange={(e) => onBudget(Number(e.target.value))}
+              />
+            </label>
+            <span className="worldbook-chip">世界书 {worldbook.length} 字 · 必保</span>
           </div>
-          <h3 style={{ marginTop: 14 }}>上一章</h3>
-          {chapter ? (
-            <div className="preview">{chapter.content.slice(0, 600)}</div>
-          ) : (
-            <div className="empty">还没有章节，写完第一章后这里显示上一章尾部。</div>
-          )}
-        </div>
+        </section>
 
-        <div className="lf-col">
-          <h3>上下文预算账</h3>
+        <section className="lf-card budget">
+          <div className="card-head">
+            <h2>上下文预算</h2>
+            {report ? (
+              <span className={`pill ${usedRatio > 0.9 ? 'warn' : 'ok'}`}>{Math.round(usedRatio * 100)}%</span>
+            ) : (
+              <span className="pill">未运行</span>
+            )}
+          </div>
           {report ? (
             <>
               <div className="budget-line">
-                <span>
-                  {report.used} / {report.budget} tokens
-                </span>
+                <span>{report.used} / {report.budget} tokens</span>
                 <span style={{ color: report.used > report.budget * 0.9 ? 'var(--warn)' : 'var(--ok)' }}>
                   丢弃 {report.dropped.length} · 截断 {report.truncated.length}
                 </span>
               </div>
               <div className="budget-bar">
-                <div style={{ width: `${Math.min(100, (report.used / Math.max(1, report.budget)) * 100)}%` }} />
+                <div style={{ width: `${usedRatio * 100}%` }} />
               </div>
               <div className="section-list">
                 {report.sections.map((section) => (
@@ -145,10 +153,29 @@ export function LongFormPanel({
               </div>
             </>
           ) : (
-            <div className="empty">写完一章后，这里逐段显示谁进了上下文、谁被截断、谁被丢弃。</div>
+            <div className="empty">运行一章后，这里逐段显示谁进了上下文、谁被截断、谁被丢弃。</div>
           )}
+        </section>
 
-          <h3 style={{ marginTop: 14 }}>一致性</h3>
+        <section className="lf-card prev">
+          <div className="card-head">
+            <h2>上一章</h2>
+            {chapter && <span>CH.{String(chapter.index).padStart(2, '0')}</span>}
+          </div>
+          {chapter ? (
+            <div className="chapter-prose">{chapter.content.slice(0, 600)}</div>
+          ) : (
+            <div className="empty">还没有章节，写完第一章后这里显示上一章尾部。</div>
+          )}
+        </section>
+
+        <section className="lf-card consistency">
+          <div className="card-head">
+            <h2>一致性</h2>
+            {findings.length > 0 && (
+              <span className={`pill ${blocking ? 'err' : 'warn'}`}>{findings.length} 条</span>
+            )}
+          </div>
           {findings.length === 0 ? (
             <div className="empty">本章没有发现与档案矛盾的地方。</div>
           ) : (
@@ -163,7 +190,7 @@ export function LongFormPanel({
               {blocking && <div style={{ color: 'var(--err)', fontSize: 11 }}>存在 error 级问题，建议人工复核。</div>}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

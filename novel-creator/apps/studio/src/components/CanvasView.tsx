@@ -3,6 +3,7 @@ import {
   Background,
   Controls,
   Handle,
+  MiniMap,
   Position,
   ReactFlow,
   type Edge,
@@ -42,12 +43,14 @@ function statusText(status: NodeStatus): string {
 function StudioNodeView({ data, selected }: NodeProps) {
   const d = data as NodeData;
   return (
-    <div className={`node${selected ? ' selected' : ''}`}>
+    <div className={`node ${d.status}${selected ? ' selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <div className="type">{d.type}</div>
+      <div className="node-head">
+        <div className="type">{d.type}</div>
+        <span className={`dot ${d.status}`} />
+      </div>
       <div className="name">{d.label}</div>
       <div className="foot">
-        <span className={`dot ${d.status}`} />
         <span>{statusText(d.status)}</span>
         <span style={{ flex: 1 }} />
         {d.cost !== null && <span style={{ color: 'var(--cost)' }}>¥{d.cost.toFixed(4)}</span>}
@@ -69,6 +72,7 @@ interface Props {
 
 export function CanvasView({ workflow, statuses, costs, selectedId, onSelect }: Props) {
   const positions = useMemo(() => layeredLayout(workflow), [workflow]);
+  const dense = workflow.nodes.length > 12;
 
   const nodes = useMemo<StudioNode[]>(
     () =>
@@ -104,20 +108,40 @@ export function CanvasView({ workflow, statuses, costs, selectedId, onSelect }: 
   );
 
   return (
-    <div className="canvas">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        onNodeClick={(_, node) => onSelect(node.id)}
-        defaultViewport={{ x: 28, y: 40, zoom: 0.72 }}
-        minZoom={0.2}
-        maxZoom={1.4}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background gap={18} size={1} color="#1c2740" />
-        <Controls showInteractive={false} />
-      </ReactFlow>
+    <div className="canvas-shell">
+      <header className="canvas-head">
+        <div>
+          <b>工作流画布</b>
+          <span>
+            {workflow.nodes.length} 个节点 · {workflow.connections.length} 条连线
+          </span>
+        </div>
+        <span className="canvas-tip">拖动节点 · 滚轮缩放 · 点选查看参数</span>
+      </header>
+      <div className="canvas">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          onNodeClick={(_, node) => onSelect(node.id)}
+          fitView={!dense}
+          fitViewOptions={{ padding: 0.18, maxZoom: 0.85 }}
+          defaultViewport={dense ? { x: 22, y: 30, zoom: 0.78 } : undefined}
+          minZoom={0.2}
+          maxZoom={1.4}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background gap={22} size={1.2} color="#1d283c" />
+          <Controls showInteractive={false} />
+          <MiniMap
+            pannable
+            zoomable
+            nodeColor="#3d4d68"
+            nodeStrokeColor="#5b6c8e"
+            maskColor="rgba(5, 7, 11, 0.72)"
+          />
+        </ReactFlow>
+      </div>
     </div>
   );
 }

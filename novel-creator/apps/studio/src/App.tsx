@@ -534,7 +534,10 @@ export function App() {
     <div className="nc-studio">
       <header className="topbar">
         <div className="brand">
-          Novel <span>Studio</span>
+          <span className="brand-mark">N</span>
+          <span>
+            Novel <b>Studio</b>
+          </span>
         </div>
         <div className="mode-switch">
           <button
@@ -569,7 +572,9 @@ export function App() {
           {migration.errors.length > 0 ? `${migration.errors.length} 个问题` : '迁移校验通过'}
         </span>
         {migration.warnings.length > 0 && (
-          <span className="badge warn">{migration.warnings.length} 条语义告警</span>
+          <span className="badge subtle" title={migration.warnings.slice(0, 3).join(' / ')}>
+            语义告警 {migration.warnings.length}
+          </span>
         )}
         <div className="spacer" />
         <span className="meta">预算</span>
@@ -583,9 +588,13 @@ export function App() {
       <aside className="rail">
         <h3>项目</h3>
         <div className="project-card">
+          <div className="project-kicker">当前项目</div>
           <div className="title">无限死亡系统</div>
           <div className="sub">互动小说 · v1 配置迁移版</div>
-          <div className="sub">{runs.length} 次运行 / {chapters.length} 章</div>
+          <div className="project-stats">
+            <span><b>{chapters.length}</b> 章</span>
+            <span><b>{runs.length}</b> 次运行</span>
+          </div>
         </div>
 
         <h3>章节</h3>
@@ -716,7 +725,7 @@ export function App() {
               {longFindings.length} 条{longBlocking ? '（含阻断）' : ''}
             </span>
           </div>
-          <div className="section-row">
+          <div className="panel-head">
             <h3 style={{ margin: 0 }}>{longPending ? '待审草稿' : '本章正文'}</h3>
             {displayChapter && !longPending && !longEditing && (
               <button className="ghost" onClick={startRevision}>
