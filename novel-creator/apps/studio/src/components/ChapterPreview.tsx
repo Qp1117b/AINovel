@@ -14,10 +14,12 @@ import {
   describeProfile,
   evaluateFormatGate,
   mainlineScenes,
+  mergeStoryDraft,
   normalizeFormats,
   profileBool,
   profileNumber,
   profileText,
+  storyFromText,
   type ChapterFormat,
   type FormatGatePolicy,
   type FormatProfiles,
@@ -27,6 +29,8 @@ import {
   type RepairWorkflowFragment,
   type StoryChoice,
   type StoryGraph,
+  type StoryMergeMode,
+  type StoryMergeResult,
   type StoryPlayerState,
   type StoryScene,
 } from '@engine/core';
@@ -39,6 +43,7 @@ interface Props {
   profiles: FormatProfiles;
   story: StoryGraph;
   onInsertWorkflow?: (fragment: RepairWorkflowFragment) => void;
+  onMergeStory?: (story: StoryGraph) => Promise<void>;
   onClose: () => void;
 }
 
@@ -107,6 +112,7 @@ export function ChapterPreview({
   profiles,
   story,
   onInsertWorkflow,
+  onMergeStory,
   onClose,
 }: Props) {
   const available = normalizeFormats(formats);
@@ -141,6 +147,12 @@ export function ChapterPreview({
     [audits, format, gateItem],
   );
   const [pendingGate, setPendingGate] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeText, setMergeText] = useState('');
+  const [mergeMode, setMergeMode] = useState<StoryMergeMode>('append');
+  const [mergeResult, setMergeResult] = useState<StoryMergeResult | null>(null);
+  const [mergeError, setMergeError] = useState('');
+  const [mergeSaving, setMergeSaving] = useState(false);
   const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
   const shots = useMemo(
     () => buildStoryboard(story, { secondsPerShot: videoSeconds }),
@@ -384,6 +396,34 @@ export function ChapterPreview({
     setVideoPlaying(false);
   };
 
+  const previewMerge = (): void => {
+    try {
+      const draft = storyFromText(mergeText, { title: `${chapterTitle} · 样片` });
+      const result = mergeStoryDraft(story, draft, { mode: mergeMode, prefix: 'merge' });
+      setMergeResult(result);
+      setMergeError('');
+    } catch (error) {
+      setMergeResult(null);
+      setMergeError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const saveMerge = async (): Promise<void> => {
+    if (!mergeResult || !onMergeStory || !mergeResult.report.valid) return;
+    setMergeSaving(true);
+    setMergeError('');
+    try {
+      await onMergeStory(mergeResult.story);
+      setMergeOpen(false);
+      setMergeResult(null);
+      setMergeText('');
+    } catch (error) {
+      setMergeError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setMergeSaving(false);
+    }
+  };
+
   return (
     <div className="chapter-preview-overlay" onMouseDown={onClose}>
       <div className="chapter-preview" onMouseDown={(event) => event.stopPropagation()}>
@@ -399,6 +439,17 @@ export function ChapterPreview({
             <span className={`cp-gate-badge ${gateItem.passed ? 'pass' : 'fail'}`}>
               {gateItem.passed ? '门禁通过' : '门禁未通过'} · {gateItem.score}
             </span>
+            <button
+              className="ghost cp-merge-open"
+              onClick={() => {
+                setMergeOpen(true);
+                setMergeResult(null);
+                setMergeError('');
+              }}
+              title="把样片按场景合并回本章故事图"
+            >
+              合并样片
+            </button>
             <button className="ghost cp-export" onClick={() => exportChapter()} title="按当前形态导出 ZIP">
               导出 ZIP
             </button>
@@ -408,6 +459,91 @@ export function ChapterPreview({
           </div>
         </header>
         {exportNotice && <div className="cp-export-toast">{exportNotice}</div>}
+        {mergeOpen && (
+          <div className="cp-merge-dialog" role="dialog" aria-modal="true">
+            <div className="cp-merge-card">
+              <span className="eyebrow">STORY MERGE</span>
+              <h3>合并样片到本章</h3>
+              <p>
+                每段以 <b>## 场景标题</b> 开头。追加模式不动原结构；同名替换会按标题覆盖正文与素材，
+                未匹配的场景仍然追加。
+              </p>
+              <div className="cp-merge-modes">
+                <button
+                  className={mergeMode === 'append' ? 'active' : ''}
+                  onClick={() => {
+                    setMergeMode('append');
+                    setMergeResult(null);
+                  }}
+                >
+                  追加到主线
+                </button>
+                <button
+                  className={mergeMode === 'upsert' ? 'active' : ''}
+                  onClick={() => {
+                    setMergeMode('upsert');
+                    setMergeResult(null);
+                  }}
+                >
+                  同名替换 + 追加
+                </button>
+              </div>
+              <textarea
+                value={mergeText}
+                onChange={(event) => {
+                  setMergeText(event.target.value);
+                  setMergeResult(null);
+                }}
+                placeholder={'## 墓碑\n墓碑上刻着陌生的名字。\n\n## 回声\n地下传来敲击声。'}
+                spellCheck={false}
+              />
+              {mergeError && <div className="cp-merge-error">{mergeError}</div>}
+              {mergeResult && (
+                <div className={`cp-merge-report ${mergeResult.report.valid ? 'pass' : 'fail'}`}>
+                  <b>{mergeResult.report.summary}</b>
+                  <small>
+                    匹配 {mergeResult.report.matchedScenes} · 新增边 {mergeResult.report.addedEdges} · 跳过样片边{' '}
+                    {mergeResult.report.skippedDraftEdges}
+                  </small>
+                  {mergeResult.report.changes.length > 0 && (
+                    <ul>
+                      {mergeResult.report.changes.slice(0, 8).map((change, index) => (
+                        <li key={`${change.type}-${change.sceneId}-${index}`}>
+                          <span>{change.type}</span> {change.title} · {change.detail}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {mergeResult.report.issues.length > 0 && (
+                    <p className="cp-merge-issue">
+                      {mergeResult.report.issues.slice(0, 3).map((issue) => issue.message).join('；')}
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="cp-merge-actions">
+                <button className="ghost" onClick={() => setMergeOpen(false)}>
+                  取消
+                </button>
+                <button className="ghost" onClick={previewMerge} disabled={!mergeText.trim()}>
+                  预览合并
+                </button>
+                <button
+                  className="primary"
+                  onClick={() => void saveMerge()}
+                  disabled={
+                    !mergeResult ||
+                    !mergeResult.report.valid ||
+                    !onMergeStory ||
+                    mergeSaving
+                  }
+                >
+                  {mergeSaving ? '保存中…' : '保存到本章'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {pendingGate && (
           <div className="cp-gate-dialog" role="dialog" aria-modal="true">
             <div className="cp-gate-card">

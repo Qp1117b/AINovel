@@ -6,26 +6,9 @@
  */
 
 import { EngineError } from '../../core/errors.ts';
-import { isMediaAsset, type MediaAsset } from '../../core/media.ts';
 import type { NodeImplementation } from '../../core/registry.ts';
-import type { StoryEdge, StoryGraph, StoryScene } from '../../core/story.ts';
+import { storyFromText } from '../../core/story-from-text.ts';
 import type { NodeSpec } from '../../core/types.ts';
-
-function sectionsOf(text: string, fallbackTitle: string): Array<{ title: string; content: string }> {
-  const matches = [...text.matchAll(/^##\s+(.+?)\s*$/gm)];
-  if (matches.length === 0) {
-    return [{ title: fallbackTitle, content: text.trim() }];
-  }
-  const sections: Array<{ title: string; content: string }> = [];
-  for (let i = 0; i < matches.length; i += 1) {
-    const match = matches[i]!;
-    const start = (match.index ?? 0) + match[0].length;
-    const end = i + 1 < matches.length ? (matches[i + 1]!.index ?? text.length) : text.length;
-    const title = (match[1] ?? '').trim() || `${fallbackTitle} ${i + 1}`;
-    sections.push({ title, content: text.slice(start, end).trim() });
-  }
-  return sections;
-}
 
 const spec: NodeSpec = {
   type: 'story.from_text',
@@ -50,32 +33,13 @@ const implementation: NodeImplementation = {
   async compute(node, ctx) {
     const text = ctx.input<string>('text').trim();
     if (!text) throw new EngineError('validation', '生成稿为空，无法转成故事图', node.id);
-    const fallbackTitle = ctx.paramOrDefault<string>('title', '补齐稿');
-    const sections = sectionsOf(text, fallbackTitle);
-    const scenes: StoryScene[] = sections.map((section, index) => ({
-      id: `s${index + 1}`,
-      title: section.title,
-      content: section.content,
-    }));
-    const first = scenes[0];
-    if (!first) throw new EngineError('validation', '生成稿没有可用场景', node.id);
-
-    const image = ctx.inputOptional<unknown>('image');
-    const audio = ctx.inputOptional<unknown>('audio');
-    const media: MediaAsset[] = [];
-    if (isMediaAsset(image, 'image')) media.push({ ...image, role: 'illustration' });
-    if (isMediaAsset(audio, 'audio')) media.push({ ...audio, role: 'bgm' });
-    if (media.length > 0) first.media = media;
-
-    const edges: StoryEdge[] = scenes.slice(0, -1).map((scene, index) => ({
-      id: `e${index + 1}`,
-      from: scene.id,
-      to: scenes[index + 1]!.id,
-      kind: 'auto',
-    }));
-    const story: StoryGraph = { version: '1.0', entry: first.id, scenes, edges };
+    const story = storyFromText(text, {
+      title: ctx.paramOrDefault<string>('title', '补齐稿'),
+      image: ctx.inputOptional<unknown>('image'),
+      audio: ctx.inputOptional<unknown>('audio'),
+    });
     ctx.output('story', story);
-    ctx.output('sceneCount', scenes.length);
+    ctx.output('sceneCount', story.scenes.length);
   },
 };
 

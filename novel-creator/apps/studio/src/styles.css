@@ -2865,6 +2865,168 @@ button.ghost {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }
+.cp-merge-dialog {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(4, 6, 10, 0.74);
+  backdrop-filter: blur(4px);
+}
+.cp-merge-card {
+  width: min(620px, 100%);
+  max-height: 88%;
+  overflow: auto;
+  padding: 20px 22px;
+  border: 1px solid #26364a;
+  border-radius: 12px;
+  background: #0d131c;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.62);
+}
+.cp-merge-card h3 {
+  margin: 7px 0 8px;
+  color: #cfe0f2;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 550;
+}
+.cp-merge-card > p {
+  margin: 0 0 12px;
+  color: #8f9bab;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.cp-merge-card > p b {
+  color: #b9cbe4;
+  font-weight: 550;
+}
+.cp-merge-modes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.cp-merge-modes button {
+  flex: 1;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid #283445;
+  background: #0b1018;
+  color: #7f8ba0;
+  font-family: system-ui, sans-serif;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.cp-merge-modes button.active {
+  border-color: #46618f;
+  background: #152137;
+  color: #d7e5ff;
+}
+.cp-merge-card textarea {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #242f40;
+  background: #080c12;
+  color: #d7deea;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1.65;
+  outline: none;
+}
+.cp-merge-card textarea:focus { border-color: #48639a; }
+.cp-merge-error {
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid #5a2c2c;
+  background: #1b0d0d;
+  color: #e7a2a2;
+  font-family: system-ui, sans-serif;
+  font-size: 10px;
+  line-height: 1.55;
+}
+.cp-merge-report {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid #2d4236;
+  background: #0b1511;
+}
+.cp-merge-report.fail {
+  border-color: #5a2c2c;
+  background: #170d0d;
+}
+.cp-merge-report b {
+  display: block;
+  color: #b9d4bf;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+}
+.cp-merge-report.fail b { color: #e7a2a2; }
+.cp-merge-report small {
+  display: block;
+  margin-top: 3px;
+  color: #728477;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+}
+.cp-merge-report ul {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-merge-report li {
+  color: #899a8d;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.cp-merge-report li span {
+  display: inline-block;
+  min-width: 56px;
+  color: #6f806f;
+  font-size: 8.5px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.cp-merge-issue {
+  margin: 8px 0 0;
+  color: #d99b9b;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+}
+.cp-merge-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.cp-merge-actions button {
+  height: 31px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-family: system-ui, sans-serif;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.cp-merge-actions .primary {
+  border: 1px solid #3d5b45;
+  background: #102218;
+  color: #b7d5bf;
+}
+.cp-merge-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .cp-tabs {
   display: flex;
   align-items: center;

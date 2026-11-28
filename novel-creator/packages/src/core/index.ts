@@ -209,6 +209,16 @@ export type {
   StoryScene,
   StoryVariable,
 } from './story.ts';
+export { storyFromText } from './story-from-text.ts';
+export type { StoryFromTextOptions } from './story-from-text.ts';
+export { mergeStoryDraft } from './story-merge.ts';
+export type {
+  StoryMergeChange,
+  StoryMergeMode,
+  StoryMergeOptions,
+  StoryMergeReport,
+  StoryMergeResult,
+} from './story-merge.ts';
 export { buildGameManifest, buildStoryboard, sceneDuration } from './story-export.ts';
 export type {
   GameChoice,

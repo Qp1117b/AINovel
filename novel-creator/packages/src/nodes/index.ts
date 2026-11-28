@@ -22,6 +22,7 @@ import template from './util/template.ts';
 import formatGate from './quality/format-gate.ts';
 import repairPlan from './quality/repair-plan.ts';
 import fromText from './story/from-text.ts';
+import mergeStory from './story/merge.ts';
 
 export const implementations: NodeImplementation[] = [
   userInput,
@@ -35,6 +36,7 @@ export const implementations: NodeImplementation[] = [
   formatGate,
   repairPlan,
   fromText,
+  mergeStory,
   assemble,
   extractEntities,
   checkConsistency,

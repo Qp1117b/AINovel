@@ -1312,6 +1312,7 @@ export function App() {
           profiles={displayProfiles}
           story={displayStory}
           onInsertWorkflow={insertRepairWorkflow}
+          onMergeStory={saveChapterStory}
           onClose={() => setPreviewOpen(false)}
         />
       )}
