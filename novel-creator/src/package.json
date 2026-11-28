@@ -4,11 +4,22 @@
   "description": "自动化小说创作系统构建工具",
   "private": true,
   "scripts": {
-    "build": "\"F:\\Program Files\\nvm\\v24.14.1\\node.exe\" build.js",
-    "build:min": "\"F:\\Program Files\\nvm\\v24.14.1\\node.exe\" build.js --minify",
-    "watch": "\"F:\\Program Files\\nvm\\v24.14.1\\node.exe\" build.js --watch"
+    "build": "node build.js",
+    "build:min": "node build.js --minify",
+    "watch": "node build.js --watch",
+    "build:v2": "node build-v2.js",
+    "typecheck": "npx tsc --noEmit"
   },
   "engines": {
     "node": ">=16.0.0"
+  },
+  "dependencies": {
+    "pako": "^2.1.0",
+    "sql.js": "^1.10.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.39",
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.3"
   }
 }

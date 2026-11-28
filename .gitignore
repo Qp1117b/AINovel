@@ -1,2 +1,16 @@
-/脚本/本地后端代理/node_modules
-/脚本/本地后端代理/server-me.js
+# 依赖
+node_modules/
+**/node_modules/
+
+# 构建产物（由 `pnpm build` 生成，不进版本库）
+dist/
+novel-creator/dist/
+*.min.js
+*.js.map
+
+# 本地环境与日志
+.env
+.env.local
+*.log
+download/
+resources/

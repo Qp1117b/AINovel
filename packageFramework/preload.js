@@ -14,4 +14,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getVersion: () => ipcRenderer.invoke('app-version'),
   openDevTools: () => ipcRenderer.invoke('open-devtools'),
   onLogMessage: (callback) => ipcRenderer.on('log-message', (event, data) => callback(data)),
+  
+  // 文件系统操作
+  invoke: (channel, ...args) => {
+    const validChannels = [
+      'fs.readDir', 'fs.readFile', 'fs.exists',
+      'fs.writeFile', 'fs.appendFile', 'fs.mkdir',
+      'app-version', 'open-devtools', 'get-app-path', 'get-log-content'
+    ];
+    if (validChannels.includes(channel)) {
+      return ipcRenderer.invoke(channel, ...args);
+    }
+    return Promise.reject(new Error(`Invalid channel: ${channel}`));
+  },
 });
