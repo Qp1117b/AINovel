@@ -4667,6 +4667,59 @@ button.ghost {
   color: #788496;
   font-size: 10px;
 }
+.character-library-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 9px 20px;
+  border-bottom: 1px solid #1d2634;
+  background: #0c111a;
+}
+.character-library-label {
+  color: #8b7753;
+  font-family: system-ui, sans-serif;
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+}
+.character-library-select {
+  height: 28px;
+  min-width: 180px;
+  max-width: 260px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #2c394c;
+  background: #0b111a;
+  color: #c9d3e1;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+}
+.character-library-bar button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.character-library-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+.character-library-state {
+  margin-left: auto;
+  color: #7f8c9f;
+  font-family: system-ui, sans-serif;
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+}
+.character-library-state.dirty { color: #d3b076; }
+.character-library-state.clean { color: #8eb394; }
+.character-library-error {
+  padding: 7px 20px;
+  border-bottom: 1px solid #3a2626;
+  background: #1a1112;
+  color: #d79a96;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+}
 .character-close {
   padding: 6px 12px;
   border-radius: 7px;

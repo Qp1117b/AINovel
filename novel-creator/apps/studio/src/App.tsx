@@ -1313,7 +1313,7 @@ export function App() {
           chapterTitle={displayChapter.title}
           chapterIndex={displayChapter.index}
           story={displayStory}
-          onSave={saveChapterStory}
+          onSave={(story) => saveChapterStory(story, { reason: 'branch', summary: '分支编辑器保存' })}
           onClose={() => setBranchOpen(false)}
         />
       )}
@@ -1346,7 +1346,16 @@ export function App() {
         />
       )}
 
-      {characterOpen && <CharacterPanel onClose={() => setCharacterOpen(false)} />}
+      {characterOpen && (
+        <CharacterPanel
+          onClose={() => setCharacterOpen(false)}
+          loadCards={() => ensureLongService().listCharacterCards()}
+          saveCard={(note, cardId) =>
+            ensureLongService().saveCharacterCard(note, cardId ? { cardId } : {})
+          }
+          deleteCard={(id) => ensureLongService().deleteCharacterCard(id)}
+        />
+      )}
 
       <ResourcePanel
         open={resourceOpen}

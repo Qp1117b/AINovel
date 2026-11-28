@@ -171,6 +171,13 @@ export type {
   CharacterNoteSection,
 } from './character-note.ts';
 export {
+  CHARACTER_CARD_SCHEMA,
+  createCharacterCard,
+  parseCharacterCard,
+  serializeCharacterCard,
+} from './character-card.ts';
+export type { CharacterCard, CreateCharacterCardOptions } from './character-card.ts';
+export {
   CHARACTER_TARGET_CONTRACTS,
   buildCharacterCompatibilityReport,
   checkCharacterTarget,

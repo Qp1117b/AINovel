@@ -1,10 +1,66 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  CHARACTER_CARD_SCHEMA,
   buildCharacterCompatibilityReport,
   compileCharacterNote,
+  createCharacterCard,
+  parseCharacterCard,
+  serializeCharacterCard,
+  type CharacterCard,
   type CharacterCompatibilityReport,
 } from '@engine/core';
+
+const BLANK_NOTE = `---
+name: 新角色
+kind: character
+status: draft
+tags: 
+---
+
+# 新角色
+
+## 身份
+姓名：新角色
+年龄：
+性别：
+身份：
+概述：
+
+## 性格
+- 
+价值观：
+恐惧：
+禁忌：
+
+## 语言
+语气：
+口癖：
+语域：
+
+## 叙事
+场景：
+开场白：
+
+## 功能
+\`\`\`json
+[]
+\`\`\`
+
+## 接口
+\`\`\`json
+[]
+\`\`\`
+
+## 形象
+外形：
+画面提示：
+音色：
+
+## 约束
+\`\`\`text
+\`\`\`
+`;
 
 const SAMPLE_NOTE = `---
 name: 苏婉婉
@@ -112,8 +168,21 @@ function statusLabel(report: CharacterCompatibilityReport): string {
   return '被阻断';
 }
 
-export function CharacterPanel({ onClose }: { onClose: () => void }) {
+interface CharacterPanelProps {
+  onClose: () => void;
+  loadCards?: () => Promise<CharacterCard[]>;
+  saveCard?: (note: string, cardId?: string) => Promise<CharacterCard>;
+  deleteCard?: (id: string) => Promise<boolean>;
+}
+
+export function CharacterPanel({ onClose, loadCards, saveCard, deleteCard }: CharacterPanelProps) {
   const [note, setNote] = useState(SAMPLE_NOTE);
+  const [cards, setCards] = useState<CharacterCard[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [baseline, setBaseline] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [libraryError, setLibraryError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const { profile, report, compile } = useMemo(() => {
     const result = compileCharacterNote(note, { now: 1764000000000 });
     return {
@@ -122,6 +191,128 @@ export function CharacterPanel({ onClose }: { onClose: () => void }) {
       compile: result.report,
     };
   }, [note]);
+
+  const dirty = note !== baseline;
+
+  const load = async (): Promise<void> => {
+    if (!loadCards) return;
+    try {
+      const list = await loadCards();
+      setCards(list);
+      if (list[0]) {
+        setActiveId(list[0].id);
+        setNote(list[0].note);
+        setBaseline(list[0].note);
+      }
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  // 只在首次挂载时读项目角色库，避免父组件重渲染时覆盖正在编辑的纪要
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const chooseCard = (id: string): void => {
+    if (dirty && !window.confirm('当前修改尚未保存，切换角色会丢弃这些修改，继续？')) return;
+    const card = cards.find((item) => item.id === id);
+    if (!card) return;
+    setActiveId(card.id);
+    setNote(card.note);
+    setBaseline(card.note);
+    setLibraryError('');
+  };
+
+  const newCard = (): void => {
+    if (dirty && !window.confirm('当前修改尚未保存，新建会丢弃这些修改，继续？')) return;
+    setActiveId(null);
+    setNote(BLANK_NOTE);
+    setBaseline('');
+    setLibraryError('');
+  };
+
+  const save = async (): Promise<void> => {
+    if (!saveCard) {
+      setLibraryError('当前宿主没有接项目角色库');
+      return;
+    }
+    setSaving(true);
+    setLibraryError('');
+    try {
+      const card = await saveCard(note, activeId ?? undefined);
+      setCards((prev) => [card, ...prev.filter((item) => item.id !== card.id)]);
+      setActiveId(card.id);
+      setBaseline(note);
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (): Promise<void> => {
+    if (!activeId || !deleteCard) return;
+    if (!window.confirm(`从项目角色库删除「${cards.find((item) => item.id === activeId)?.name ?? activeId}」？`)) {
+      return;
+    }
+    setLibraryError('');
+    try {
+      await deleteCard(activeId);
+      const rest = cards.filter((item) => item.id !== activeId);
+      setCards(rest);
+      if (rest[0]) {
+        setActiveId(rest[0].id);
+        setNote(rest[0].note);
+        setBaseline(rest[0].note);
+      } else {
+        setActiveId(null);
+        setNote(BLANK_NOTE);
+        setBaseline('');
+      }
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const exportCard = (): void => {
+    try {
+      const card = createCharacterCard(note, { ...(activeId ? { id: activeId } : {}), now: Date.now() });
+      const payload = JSON.stringify(
+        {
+          schema: CHARACTER_CARD_SCHEMA,
+          card: JSON.parse(serializeCharacterCard(card)),
+          profile,
+          compatibility: report,
+        },
+        null,
+        2,
+      );
+      const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${card.id.replace(/[^\w.-]+/g, '_')}.character.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setLibraryError('');
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const importCard = async (file: File): Promise<void> => {
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      const card = parseCharacterCard(parsed['card'] ?? parsed);
+      if (dirty && !window.confirm('导入会覆盖当前纪要，继续？')) return;
+      setActiveId(card.id);
+      setNote(card.note);
+      setBaseline('');
+      setLibraryError('');
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   return (
     <section className="character-panel" role="dialog" aria-label="角色卡设计纪要与工作流对接">
@@ -133,6 +324,48 @@ export function CharacterPanel({ onClose }: { onClose: () => void }) {
         </div>
         <button className="character-close" onClick={onClose}>关闭</button>
       </header>
+
+      <div className="character-library-bar">
+        <span className="character-library-label">项目角色库 · {cards.length}</span>
+        <select
+          className="character-library-select"
+          value={activeId ?? ''}
+          onChange={(event) => {
+            if (event.target.value) chooseCard(event.target.value);
+          }}
+        >
+          <option value="">{activeId ? '— 选择角色 —' : '未保存的新角色'}</option>
+          {cards.map((card) => (
+            <option value={card.id} key={card.id}>
+              {card.name}
+            </option>
+          ))}
+        </select>
+        <button className="ghost" onClick={newCard}>新建</button>
+        <button className="ghost" disabled={!saveCard || saving || !dirty} onClick={() => void save()}>
+          {saving ? '保存中…' : '保存到项目'}
+        </button>
+        <button className="ghost" onClick={() => fileInput.current?.click()}>导入</button>
+        <button className="ghost" onClick={exportCard}>导出契约</button>
+        <button className="ghost" disabled={!activeId || !deleteCard} onClick={() => void remove()}>
+          删除
+        </button>
+        <span className={`character-library-state ${dirty ? 'dirty' : 'clean'}`}>
+          {dirty ? '● 未保存' : '已保存'}
+        </span>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importCard(file);
+            event.target.value = '';
+          }}
+        />
+      </div>
+      {libraryError && <div className="character-library-error">{libraryError}</div>}
 
       <div className="character-body">
         <div className="character-note-pane">

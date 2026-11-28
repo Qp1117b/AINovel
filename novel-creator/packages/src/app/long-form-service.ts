@@ -6,6 +6,7 @@
  */
 
 import { Bm25Index, snippetAround } from '../core/bm25.ts';
+import { createCharacterCard, type CharacterCard } from '../core/character-card.ts';
 import {
   isPublishedChapter,
   isReviewableChapter,
@@ -513,6 +514,53 @@ export class LongFormService {
     };
     await this.persistChapter(updated);
     return updated;
+  }
+
+  /** 项目角色库：按最近更新排序 */
+  async listCharacterCards(): Promise<CharacterCard[]> {
+    await this.init();
+    const project = await this.repo.getProject(this.options.projectId);
+    return [...(project?.characterCards ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /**
+   * 保存一张角色卡：以纪要原文为事实源，编译出稳定 id 与姓名。
+   * 传入 cardId 时保留原 id（重命名不会分裂成两张卡）；最多 24 张。
+   */
+  async saveCharacterCard(
+    note: string,
+    options: { cardId?: string; now?: number } = {},
+  ): Promise<CharacterCard> {
+    await this.init();
+    const card = createCharacterCard(note, {
+      ...(options.now !== undefined ? { now: options.now } : {}),
+      ...(options.cardId ? { id: options.cardId } : {}),
+    });
+    const project =
+      (await this.repo.getProject(this.options.projectId)) ?? {
+        id: this.options.projectId,
+        title: this.options.projectTitle,
+        mode: 'long',
+        createdAt: Date.now(),
+      };
+    const rest = (project.characterCards ?? []).filter((item) => item.id !== card.id);
+    await this.repo.putProject({
+      ...project,
+      characterCards: [card, ...rest].slice(0, 24),
+    });
+    return card;
+  }
+
+  /** 删除一张角色卡；返回是否真的删掉了 */
+  async deleteCharacterCard(id: string): Promise<boolean> {
+    await this.init();
+    const project = await this.repo.getProject(this.options.projectId);
+    if (!project) return false;
+    const cards = project.characterCards ?? [];
+    const next = cards.filter((card) => card.id !== id);
+    if (next.length === cards.length) return false;
+    await this.repo.putProject({ ...project, characterCards: next });
+    return true;
   }
 
   /** 保存六形态输出规格；非法值会先归一化，避免坏档进 UI */

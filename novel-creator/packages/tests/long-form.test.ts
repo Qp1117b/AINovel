@@ -228,3 +228,42 @@ test('长篇服务：保存故事图前压入历史，可回滚且回滚本身�
   const persisted = (await repo.listChapters('p4')).find((item) => item.index === 1)!;
   assert.equal(persisted.story?.scenes.length, baseStory.scenes.length, '回滚已落库');
 });
+
+test('长篇服务：角色卡按项目保存、重命名保留 id、可删除', async () => {
+  const { repo, service } = build(1200);
+  const note = `# 苏婉婉
+
+## 身份
+姓名：苏婉婉
+年龄：19
+身份：守墓人
+概述：半透明灵魂体。
+
+## 功能
+\`\`\`json
+[{"id":"guide","name":"引路","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"permissions":["read"],"sideEffect":"read"}]
+\`\`\`
+
+## 接口
+\`\`\`json
+[{"id":"tools","name":"工具","protocol":"workflow.port","functionIds":["guide"]}]
+\`\`\`
+`;
+  const card = await service.saveCharacterCard(note, { now: 1000 });
+  assert.equal(card.name, '苏婉婉');
+  assert.match(card.id, /^character\./);
+  assert.equal((await service.listCharacterCards()).length, 1);
+
+  const renamedNote = note.replace('姓名：苏婉婉', '姓名：苏婉');
+  const renamed = await service.saveCharacterCard(renamedNote, { cardId: card.id, now: 2000 });
+  assert.equal(renamed.id, card.id, '重命名保留原 id');
+  assert.equal(renamed.name, '苏婉');
+  const list = await service.listCharacterCards();
+  assert.equal(list.length, 1, '同一 id 覆盖而不是新增');
+  assert.equal(list[0]?.name, '苏婉');
+
+  assert.equal(await service.deleteCharacterCard(card.id), true);
+  assert.equal((await service.listCharacterCards()).length, 0);
+  const project = await repo.getProject('p4');
+  assert.equal(project?.characterCards?.length, 0, '删除已落库');
+});

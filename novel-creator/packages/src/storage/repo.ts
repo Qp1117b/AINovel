@@ -4,6 +4,7 @@
  */
 
 import type { ChapterState } from '../core/chapter-state.ts';
+import type { CharacterCard } from '../core/character-card.ts';
 import type { ContextReport } from '../core/context-budget.ts';
 import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
@@ -17,6 +18,8 @@ export interface ProjectRecord {
   title: string;
   mode: string;
   createdAt: number;
+  /** 项目角色库：纪要原文为事实源，最多保留 24 张 */
+  characterCards?: CharacterCard[];
 }
 
 export interface StoredConsistencyIssue {
