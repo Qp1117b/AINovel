@@ -24,7 +24,10 @@ import {
   storyFromText,
   STORY_SAVE_SLOT_COUNT,
   buildStorySaveRecord,
+  collectStoryEnding,
+  normalizeEndingCollection,
   normalizeStorySaveSlots,
+  storyEndingCollectionKey,
   storySaveSlotsKey,
   type StorySaveRecord,
   type ChapterFormat,
@@ -332,6 +335,38 @@ export function ChapterPreview({
   const locked = choices.length > 0 && choices.every((choice) => !choice.enabled);
   const typingDone = !scene || typedChars >= dialogueContent.length;
   const visibleText = scene ? dialogueContent.slice(0, Math.min(typedChars, dialogueContent.length)) : '';
+  const endingSceneIds = useMemo(
+    () => galgamePlan.endings.map((item) => item.sceneId),
+    [galgamePlan],
+  );
+  const endingCollectionKey = storyEndingCollectionKey(chapterIndex);
+  const [unlockedEndings, setUnlockedEndings] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(endingCollectionKey);
+      return normalizeEndingCollection(raw ? JSON.parse(raw) : null, endingSceneIds);
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    setUnlockedEndings((current) => {
+      const normalized = normalizeEndingCollection({ endingIds: current }, endingSceneIds);
+      return normalized.length === current.length && normalized.every((id, index) => id === current[index])
+        ? current
+        : normalized;
+    });
+  }, [endingSceneIds]);
+  useEffect(() => {
+    if (!ending || !scene || runtime.history.length === 0 || !endingSceneIds.includes(scene.id)) return;
+    try {
+      const raw = localStorage.getItem(endingCollectionKey);
+      const result = collectStoryEnding(raw ? JSON.parse(raw) : null, scene.id, endingSceneIds);
+      if (result.newly) localStorage.setItem(endingCollectionKey, JSON.stringify(result.collection));
+      setUnlockedEndings(result.collection.endingIds);
+    } catch {
+      setUnlockedEndings((current) => (current.includes(scene.id) ? current : [...current, scene.id]));
+    }
+  }, [ending, scene, runtime.history.length, endingSceneIds, endingCollectionKey]);
   const totalVideo = shots.reduce((sum, shot) => sum + shot.duration, 0);
   const videoCursor = useMemo(() => {
     let start = 0;
@@ -1111,6 +1146,26 @@ export function ChapterPreview({
                     <b>{ending ? '结束' : locked ? '卡住' : '可推进'}</b>
                   </div>
                 </section>
+                {endingSceneIds.length > 0 && (
+                  <section>
+                    <span className="cp-rail-label">结局收集</span>
+                    <div className="cp-ending-head">
+                      <b>{unlockedEndings.length} / {endingSceneIds.length}</b>
+                      <small>{unlockedEndings.length === endingSceneIds.length ? '全收集' : '跨重开与读档保留'}</small>
+                    </div>
+                    <div className="cp-ending-list">
+                      {galgamePlan.endings.map((item) => (
+                        <span
+                          key={item.sceneId}
+                          className={unlockedEndings.includes(item.sceneId) ? 'is-unlocked' : ''}
+                        >
+                          <i>{item.label}</i>
+                          {item.title}
+                        </span>
+                      ))}
+                    </div>
+                  </section>
+                )}
                 <div className="cp-save-row">
                   <button className="ghost" onClick={saveProgress}>
                     存档
@@ -1404,10 +1459,16 @@ export function ChapterPreview({
                     </div>
                     {galgamePlan.endings.length > 0 && (
                       <div className="gal-endings">
-                        <span>终局</span>
+                        <span>
+                          终局 <em>{unlockedEndings.length}/{endingSceneIds.length}</em>
+                        </span>
                         {galgamePlan.endings.map((ending) => (
-                          <b key={ending.sceneId}>
+                          <b
+                            key={ending.sceneId}
+                            className={unlockedEndings.includes(ending.sceneId) ? 'is-unlocked' : 'is-locked'}
+                          >
                             {ending.label} · {ending.title}
+                            {unlockedEndings.includes(ending.sceneId) ? ' ✓' : ''}
                           </b>
                         ))}
                       </div>

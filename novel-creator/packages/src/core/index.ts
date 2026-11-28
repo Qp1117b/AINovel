@@ -290,6 +290,12 @@ export {
   storySaveSlotsKey,
 } from './story-save.ts';
 export type { StorySaveInput, StorySaveRecord } from './story-save.ts';
+export {
+  collectStoryEnding,
+  normalizeEndingCollection,
+  storyEndingCollectionKey,
+} from './story-collection.ts';
+export type { StoryEndingCollection } from './story-collection.ts';
 export type {
   CacheScope,
   Connection,
