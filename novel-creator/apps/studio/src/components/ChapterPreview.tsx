@@ -22,6 +22,11 @@ import {
   profileNumber,
   profileText,
   storyFromText,
+  STORY_SAVE_SLOT_COUNT,
+  buildStorySaveRecord,
+  normalizeStorySaveSlots,
+  storySaveSlotsKey,
+  type StorySaveRecord,
   type ChapterFormat,
   type FormatGatePolicy,
   type FormatProfiles,
@@ -62,6 +67,14 @@ const FORMAT_SHORT: Record<ChapterFormat, string> = {
   galgame: 'G',
   video: '视',
   game: '游',
+};
+const FORMAT_NAMES: Record<ChapterFormat, string> = {
+  text: '小说',
+  illustrated: '富文本',
+  interactive: '互动',
+  galgame: 'Galgame',
+  video: '视频',
+  game: '游戏',
 };
 const SAVE_PREFIX = 'novel-studio.story-save.v1.';
 const TEXT_FONT_STACKS: Record<string, string> = {
@@ -205,14 +218,38 @@ export function ChapterPreview({
   const [notice, setNotice] = useState('');
   const [exportNotice, setExportNotice] = useState('');
   const exportTimer = useRef<number | null>(null);
-  const saveKey = `${SAVE_PREFIX}${chapterIndex}`;
-  const [hasSave, setHasSave] = useState(() => {
+  const slotsKey = storySaveSlotsKey(chapterIndex);
+  const legacySaveKey = `${SAVE_PREFIX}${chapterIndex}`;
+  const [saves, setSaves] = useState<Array<StorySaveRecord | null>>(() => {
     try {
-      return Boolean(localStorage.getItem(saveKey));
+      const stored = localStorage.getItem(slotsKey);
+      if (stored) return normalizeStorySaveSlots(JSON.parse(stored));
+      const legacyRaw = localStorage.getItem(legacySaveKey);
+      if (legacyRaw) {
+        const legacyState = JSON.parse(legacyRaw) as StoryPlayerState;
+        const legacyScene = story.scenes.find((item) => item.id === legacyState.sceneId);
+        const thumb = [...(legacyScene?.media ?? []), ...(chapterMedia ?? [])].find(
+          (item) => item.kind === 'image' && ['cg', 'background', 'illustration'].includes(item.role ?? ''),
+        )?.url;
+        return [
+          buildStorySaveRecord({
+            slot: 1,
+            form: format,
+            sceneId: legacyState.sceneId,
+            sceneTitle: legacyScene?.title ?? '旧版存档',
+            content: legacyScene?.content ?? '',
+            thumb,
+            state: legacyState,
+          }),
+          ...Array(STORY_SAVE_SLOT_COUNT - 1).fill(null),
+        ];
+      }
+      return Array.from({ length: STORY_SAVE_SLOT_COUNT }, () => null);
     } catch {
-      return false;
+      return Array.from({ length: STORY_SAVE_SLOT_COUNT }, () => null);
     }
   });
+  const [savePanel, setSavePanel] = useState<'save' | 'load' | null>(null);
   const [videoTick, setVideoTick] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [typedChars, setTypedChars] = useState(0);
@@ -373,32 +410,73 @@ export function ChapterPreview({
     setNotice('');
   };
 
-  const saveProgress = (): void => {
+  const saveProgress = (): void => setSavePanel('save');
+  const loadProgress = (): void => setSavePanel('load');
+
+  const persistSaves = (next: Array<StorySaveRecord | null>): void => {
+    localStorage.setItem(slotsKey, JSON.stringify(next));
+    setSaves(next);
+  };
+
+  const sceneThumb = (sceneId: string): string | undefined => {
+    const target = story.scenes.find((item) => item.id === sceneId);
+    const media = [...(target?.media ?? []), ...(chapterMedia ?? [])];
+    const ordered = ['cg', 'background', 'illustration'].flatMap((role) =>
+      media.filter((item) => item.kind === 'image' && item.role === role),
+    );
+    return ordered[0]?.url;
+  };
+
+  const storeSlot = (index: number): void => {
     try {
-      localStorage.setItem(saveKey, JSON.stringify(runtime));
-      setHasSave(true);
-      setNotice('进度已存到本地');
+      const current = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
+      if (!current) throw new Error('当前章节没有可存档的场景');
+      const record = buildStorySaveRecord({
+        slot: index + 1,
+        form: format,
+        sceneId: current.id,
+        sceneTitle: current.title,
+        content: current.content,
+        thumb: sceneThumb(current.id),
+        state: runtime,
+      });
+      const next = [...saves];
+      next[index] = record;
+      persistSaves(next);
+      setSavePanel(null);
+      setRuntimeError('');
+      setNotice(`已存入存档 ${String(index + 1).padStart(2, '0')} · ${current.title}`);
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : String(error));
     }
   };
 
-  const loadProgress = (): void => {
+  const restoreSlot = (index: number): void => {
+    const record = saves[index];
+    if (!record) return;
     try {
-      const raw = localStorage.getItem(saveKey);
-      if (!raw) {
-        setRuntimeError('没有找到本章存档。');
-        return;
-      }
-      const saved = JSON.parse(raw) as StoryPlayerState;
-      playerRef.current.restore(saved);
+      playerRef.current.restore(record.state);
       setRuntime(playerRef.current.getState());
+      setSavePanel(null);
       setRuntimeError('');
-      setNotice('已读取本地存档');
+      setNotice(`已读取存档 ${String(index + 1).padStart(2, '0')} · ${record.sceneTitle}`);
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : String(error));
     }
   };
+
+  const clearSlot = (index: number): void => {
+    try {
+      const next = [...saves];
+      next[index] = null;
+      persistSaves(next);
+      setNotice(`已清空存档 ${String(index + 1).padStart(2, '0')}`);
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const hasSave = saves.some(Boolean);
 
   const toggleBgm = (): void => {
     const audio = bgmRef.current;
@@ -463,6 +541,15 @@ export function ChapterPreview({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [cgViewerIndex, cgPrevIndex, cgNextIndex]);
+
+  useEffect(() => {
+    if (!savePanel) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.code === 'Escape') setSavePanel(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [savePanel]);
 
   const downloadManifest = (manifest: GameManifest): void => {
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
@@ -1032,7 +1119,7 @@ export function ChapterPreview({
                     读档
                   </button>
                 </div>
-                <small className="cp-rail-hint">存档只记录当前场景、变量与历史；分支数据仍在章节里。</small>
+                <small className="cp-rail-hint">存档槽只记录当前场景、变量与历史；分支数据仍在章节里。</small>
               </aside>
             </div>
           )}
@@ -1522,6 +1609,82 @@ export function ChapterPreview({
             />
           )}
         </div>
+
+        {savePanel && (
+          <div
+            className="cp-save-overlay"
+            role="presentation"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setSavePanel(null);
+            }}
+          >
+            <section className="cp-save-panel" role="dialog" aria-modal="true" aria-label="章节存档槽">
+              <header className="cp-save-head">
+                <div>
+                  <span>SAVE / LOAD</span>
+                  <b>{savePanel === 'save' ? '存入进度' : '读取进度'}</b>
+                  <small>
+                    {chapterTitle} · {STORY_SAVE_SLOT_COUNT} 个槽位 · 本地保存
+                  </small>
+                </div>
+                <button type="button" className="cp-save-close" onClick={() => setSavePanel(null)} aria-label="关闭存档面板">
+                  ×
+                </button>
+              </header>
+              <div className="cp-save-grid">
+                {saves.map((record, index) => (
+                  <div key={index} className={`cp-save-slot${record ? ' has-data' : ''}`}>
+                    <span className="cp-save-no">{String(index + 1).padStart(2, '0')}</span>
+                    <button
+                      type="button"
+                      className="cp-save-main"
+                      disabled={!record && savePanel === 'load'}
+                      onClick={() => (savePanel === 'save' ? storeSlot(index) : restoreSlot(index))}
+                    >
+                      {record ? (
+                        <>
+                          <span
+                            className="cp-save-thumb"
+                            style={record.thumb ? { backgroundImage: `url(${record.thumb})` } : undefined}
+                            aria-hidden="true"
+                          />
+                          <span className="cp-save-copy">
+                            <b>{record.sceneTitle}</b>
+                            <small>
+                              {FORMAT_NAMES[record.form] ?? record.form} ·{' '}
+                              {new Date(record.savedAt).toLocaleString('zh-CN', {
+                                month: '2-digit',
+                                day: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </small>
+                            <i>{record.snippet || '（空场景）'}</i>
+                          </span>
+                          <em>{savePanel === 'save' ? '覆盖' : '读取'}</em>
+                        </>
+                      ) : (
+                        <span className="cp-save-empty">
+                          <b>空档</b>
+                          <small>{savePanel === 'save' ? '点击存入当前进度' : '暂无可读取进度'}</small>
+                        </span>
+                      )}
+                    </button>
+                    {record && savePanel === 'save' && (
+                      <button type="button" className="cp-save-clear" onClick={() => clearSlot(index)} title="清空该槽位" aria-label="清空该槽位">
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <footer className="cp-save-foot">
+                <span>存档只存在本机浏览器；换设备或清缓存会丢失。</span>
+                <span>覆盖会替换原槽位进度。</span>
+              </footer>
+            </section>
+          </div>
+        )}
       </div>
     </div>
   );

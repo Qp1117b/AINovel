@@ -282,6 +282,14 @@ export type {
 } from './story-export.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
+export {
+  STORY_SAVE_SLOT_COUNT,
+  buildStorySaveRecord,
+  normalizeStorySaveSlots,
+  saveSnippet,
+  storySaveSlotsKey,
+} from './story-save.ts';
+export type { StorySaveInput, StorySaveRecord } from './story-save.ts';
 export type {
   CacheScope,
   Connection,
