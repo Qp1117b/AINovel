@@ -34,6 +34,7 @@ import {
   type StoryPlayerState,
   type StoryScene,
 } from '@engine/core';
+import type { StoryRevision } from '@engine/repo';
 
 interface Props {
   chapterTitle: string;
@@ -42,8 +43,10 @@ interface Props {
   formats: ChapterFormat[] | undefined;
   profiles: FormatProfiles;
   story: StoryGraph;
+  storyRevisions?: StoryRevision[];
   onInsertWorkflow?: (fragment: RepairWorkflowFragment) => void;
-  onMergeStory?: (story: StoryGraph) => Promise<void>;
+  onMergeStory?: (story: StoryGraph, options?: { reason: 'merge'; summary?: string }) => Promise<void>;
+  onRestoreStory?: (revisionId: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -111,8 +114,10 @@ export function ChapterPreview({
   formats,
   profiles,
   story,
+  storyRevisions,
   onInsertWorkflow,
   onMergeStory,
+  onRestoreStory,
   onClose,
 }: Props) {
   const available = normalizeFormats(formats);
@@ -153,6 +158,8 @@ export function ChapterPreview({
   const [mergeResult, setMergeResult] = useState<StoryMergeResult | null>(null);
   const [mergeError, setMergeError] = useState('');
   const [mergeSaving, setMergeSaving] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const videoSeconds = profileNumber(profiles.video, 'secondsPerShot', 8);
   const shots = useMemo(
     () => buildStoryboard(story, { secondsPerShot: videoSeconds }),
@@ -413,7 +420,10 @@ export function ChapterPreview({
     setMergeSaving(true);
     setMergeError('');
     try {
-      await onMergeStory(mergeResult.story);
+      await onMergeStory(mergeResult.story, {
+        reason: 'merge',
+        summary: mergeResult.report.summary,
+      });
       setMergeOpen(false);
       setMergeResult(null);
       setMergeText('');
@@ -421,6 +431,17 @@ export function ChapterPreview({
       setMergeError(error instanceof Error ? error.message : String(error));
     } finally {
       setMergeSaving(false);
+    }
+  };
+
+  const restoreStory = async (revisionId: string): Promise<void> => {
+    if (!onRestoreStory) return;
+    setRestoringId(revisionId);
+    try {
+      await onRestoreStory(revisionId);
+      setHistoryOpen(false);
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -439,6 +460,13 @@ export function ChapterPreview({
             <span className={`cp-gate-badge ${gateItem.passed ? 'pass' : 'fail'}`}>
               {gateItem.passed ? '门禁通过' : '门禁未通过'} · {gateItem.score}
             </span>
+            <button
+              className="ghost cp-history-open"
+              onClick={() => setHistoryOpen(true)}
+              title="查看故事图历史并回滚"
+            >
+              故事版本 · {storyRevisions?.length ?? 0}
+            </button>
             <button
               className="ghost cp-merge-open"
               onClick={() => {
@@ -459,6 +487,62 @@ export function ChapterPreview({
           </div>
         </header>
         {exportNotice && <div className="cp-export-toast">{exportNotice}</div>}
+        {historyOpen && (
+          <div className="cp-merge-dialog" role="dialog" aria-modal="true">
+            <div className="cp-merge-card cp-history-card">
+              <span className="eyebrow">STORY HISTORY</span>
+              <h3>故事版本</h3>
+              <p>
+                每次保存故事图前，旧图会压入这里，最多保留 20 版。回滚前也会先保存当前版本，
+                所以回滚本身可以再被回滚。
+              </p>
+              <div className="cp-history-list">
+                {(storyRevisions ?? []).length === 0 && (
+                  <div className="empty">还没有历史版本。分支编辑、样片合并或回滚后会出现在这里。</div>
+                )}
+                {(storyRevisions ?? []).map((revision) => (
+                  <article className="cp-history-entry" key={revision.id}>
+                    <div className="cp-history-main">
+                      <b>
+                        {new Date(revision.at).toLocaleString('zh-CN', {
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </b>
+                      <span className={`cp-history-reason ${revision.reason}`}>
+                        {revision.reason === 'merge'
+                          ? '合并'
+                          : revision.reason === 'branch'
+                            ? '分支'
+                            : revision.reason === 'restore'
+                              ? '回滚'
+                              : '手动'}
+                      </span>
+                    </div>
+                    <small>
+                      {revision.summary ?? '保存前旧图'} · {revision.story.scenes.length} 场景 /{' '}
+                      {revision.story.edges.length} 条边
+                    </small>
+                    <button
+                      className="ghost"
+                      disabled={!onRestoreStory || restoringId === revision.id}
+                      onClick={() => void restoreStory(revision.id)}
+                    >
+                      {restoringId === revision.id ? '回滚中…' : '回滚到此版'}
+                    </button>
+                  </article>
+                ))}
+              </div>
+              <div className="cp-merge-actions">
+                <button className="ghost" onClick={() => setHistoryOpen(false)}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {mergeOpen && (
           <div className="cp-merge-dialog" role="dialog" aria-modal="true">
             <div className="cp-merge-card">

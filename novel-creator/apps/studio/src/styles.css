@@ -3027,6 +3027,71 @@ button.ghost {
   opacity: 0.45;
   cursor: not-allowed;
 }
+.cp-history-card { width: min(560px, 100%); }
+.cp-history-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cp-history-entry {
+  display: grid;
+  gap: 4px;
+  padding: 10px 11px;
+  border: 1px solid #253244;
+  border-radius: 9px;
+  background: #0b111a;
+}
+.cp-history-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cp-history-main b {
+  color: #d7e2f1;
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+}
+.cp-history-reason {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid #2b3b52;
+  color: #8997ad;
+  font-family: system-ui, sans-serif;
+  font-size: 8.5px;
+  line-height: 16px;
+  letter-spacing: 0.5px;
+}
+.cp-history-reason.merge { border-color: #3f5b45; color: #a8c6af; }
+.cp-history-reason.restore { border-color: #5b4a33; color: #d4b184; }
+.cp-history-entry small {
+  color: #7b879a;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+.cp-history-entry button {
+  justify-self: start;
+  height: 26px;
+  margin-top: 3px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.cp-history-entry button:disabled { opacity: 0.45; cursor: not-allowed; }
+.cp-history-card .empty {
+  padding: 18px 12px;
+  border: 1px dashed #263244;
+  border-radius: 8px;
+  color: #6f7c8f;
+  font-family: system-ui, sans-serif;
+  font-size: 10.5px;
+  text-align: center;
+}
 .cp-tabs {
   display: flex;
   align-items: center;

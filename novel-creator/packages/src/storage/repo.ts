@@ -39,6 +39,18 @@ export interface ChapterRevision {
   status?: ChapterState;
 }
 
+export type StoryRevisionReason = 'manual' | 'merge' | 'branch' | 'restore';
+
+/** 故事图历史版本：每次保存前把旧图压入，最多保留 20 版 */
+export interface StoryRevision {
+  id: string;
+  at: number;
+  reason: StoryRevisionReason;
+  /** 保存方给这次变更的摘要，例如“新增 3 场景 / 2 条边” */
+  summary?: string;
+  story: StoryGraph;
+}
+
 export interface ChapterRecord {
   id: string;
   projectId: string;
@@ -56,6 +68,8 @@ export interface ChapterRecord {
   pendingReview?: DraftReview;
   /** 人工修订前的旧稿（最多保留 20 版） */
   revisions?: ChapterRevision[];
+  /** 故事图历史（合并 / 分支 / 回滚前旧图，最多保留 20 版） */
+  storyRevisions?: StoryRevision[];
   /** 章节媒体附件：配图 / 配音 / 视频 */
   media?: MediaAsset[];
   /** 本章要产出的实现形态；缺省视为 text */

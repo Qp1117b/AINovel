@@ -25,7 +25,12 @@ import { defaultStory, normalizeFormats, validateStory, type ChapterFormat, type
 import type { Workflow } from '../core/types.ts';
 import { extractEntitiesWorkflow } from '../templates/extract-entities.ts';
 import { checkConsistencyWorkflow } from '../templates/check-consistency.ts';
-import type { ChapterRecord, Repo, RunRecord } from '../storage/repo.ts';
+import type { ChapterRecord, Repo, RunRecord, StoryRevision, StoryRevisionReason } from '../storage/repo.ts';
+
+export interface SaveStoryOptions {
+  reason?: StoryRevisionReason;
+  summary?: string;
+}
 
 export interface LongFormOptions {
   workflow: Workflow;
@@ -449,8 +454,8 @@ export class LongFormService {
     return updated;
   }
 
-  /** 保存章节故事图；有错误级问题时不落库 */
-  async saveStory(index: number, story: StoryGraph): Promise<ChapterRecord> {
+  /** 保存章节故事图；保存前把旧图压入历史版本，最多 20 版 */
+  async saveStory(index: number, story: StoryGraph, options: SaveStoryOptions = {}): Promise<ChapterRecord> {
     await this.init();
     const source = this.findChapter(index);
     if (!source) throw new EngineError('validation', `找不到第 ${index} 章，无法保存分支`);
@@ -458,7 +463,54 @@ export class LongFormService {
     if (errors.length > 0) {
       throw new EngineError('validation', errors.map((issue) => issue.message).join('；'));
     }
-    const updated: ChapterRecord = { ...source, story, updatedAt: Date.now() };
+    const current = source.story ?? defaultStory(source.content, source.title);
+    if (JSON.stringify(current) === JSON.stringify(story)) return source;
+
+    const now = Date.now();
+    const previous = source.storyRevisions?.length ?? 0;
+    const revision: StoryRevision = {
+      id: `rev_${now}_${previous + 1}`,
+      at: now,
+      reason: options.reason ?? 'manual',
+      ...(options.summary ? { summary: options.summary } : {}),
+      story: JSON.parse(JSON.stringify(current)) as StoryGraph,
+    };
+    const updated: ChapterRecord = {
+      ...source,
+      story,
+      storyRevisions: [revision, ...(source.storyRevisions ?? [])].slice(0, 20),
+      updatedAt: now,
+    };
+    await this.persistChapter(updated);
+    return updated;
+  }
+
+  /** 回滚到某个故事图历史版本；当前图也会先压入历史，回滚本身可撤销 */
+  async restoreStoryRevision(index: number, revisionId: string): Promise<ChapterRecord> {
+    await this.init();
+    const source = this.findChapter(index);
+    if (!source) throw new EngineError('validation', `找不到第 ${index} 章，无法回滚故事版本`);
+    const target = (source.storyRevisions ?? []).find((revision) => revision.id === revisionId);
+    if (!target) throw new EngineError('validation', `找不到故事版本：${revisionId}`);
+    const errors = validateStory(target.story).filter((issue) => issue.severity === 'error');
+    if (errors.length > 0) {
+      throw new EngineError('validation', `版本结构已损坏：${errors.map((issue) => issue.message).join('；')}`);
+    }
+    const current = source.story ?? defaultStory(source.content, source.title);
+    const now = Date.now();
+    const revision: StoryRevision = {
+      id: `rev_${now}_${(source.storyRevisions?.length ?? 0) + 1}`,
+      at: now,
+      reason: 'restore',
+      summary: `回滚到 ${new Date(target.at).toLocaleString('zh-CN')} 的版本`,
+      story: JSON.parse(JSON.stringify(current)) as StoryGraph,
+    };
+    const updated: ChapterRecord = {
+      ...source,
+      story: JSON.parse(JSON.stringify(target.story)) as StoryGraph,
+      storyRevisions: [revision, ...(source.storyRevisions ?? [])].slice(0, 20),
+      updatedAt: now,
+    };
     await this.persistChapter(updated);
     return updated;
   }

@@ -37,9 +37,9 @@ import { MediaHost } from '@engine/host-media';
 import { CompositeHost } from '@engine/host-composite';
 import { migrateV1Config } from '@engine/migrate';
 import { ChapterService } from '@engine/app';
-import { LongFormService } from '@engine/long-form';
+import { LongFormService, type SaveStoryOptions } from '@engine/long-form';
 import { longStory } from '@engine/long-story';
-import type { ChapterRecord, RunRecord } from '@engine/repo';
+import type { ChapterRecord, RunRecord, StoryRevision } from '@engine/repo';
 import configJson from '../../../configs/互动小说无图配置.json';
 
 import type { NodeStatus } from './components/CanvasView';
@@ -673,13 +673,28 @@ export function App() {
     }
   };
 
-  const saveChapterStory = async (story: StoryGraph): Promise<void> => {
+  const saveChapterStory = async (story: StoryGraph, options: SaveStoryOptions = {}): Promise<void> => {
     if (!displayChapter) return;
-    const saved = await ensureLongService().saveStory(displayChapter.index, story);
+    const saved = await ensureLongService().saveStory(displayChapter.index, story, options);
     await refreshProject();
     pushLog({
-      text: `第 ${saved.index} 章分支已保存：${story.scenes.length} 场景 / ${story.edges.length} 条边`,
+      text: `第 ${saved.index} 章故事图已保存：${story.scenes.length} 场景 / ${story.edges.length} 条边 · 历史 ${
+        saved.storyRevisions?.length ?? 0
+      } 版`,
       tone: 'ok',
+    });
+  };
+
+  const restoreChapterStory = async (revisionId: string): Promise<void> => {
+    if (!displayChapter) return;
+    if (!window.confirm('回滚到这个故事版本？当前故事图会先存入历史，回滚本身可撤销。')) return;
+    const saved = await ensureLongService().restoreStoryRevision(displayChapter.index, revisionId);
+    await refreshProject();
+    pushLog({
+      text: `第 ${saved.index} 章已回滚：${saved.story?.scenes.length ?? 0} 场景 / 历史 ${
+        saved.storyRevisions?.length ?? 0
+      } 版`,
+      tone: 'warn',
     });
   };
 
@@ -1311,8 +1326,10 @@ export function App() {
           formats={displayFormats}
           profiles={displayProfiles}
           story={displayStory}
+          storyRevisions={displayChapter.storyRevisions ?? []}
           onInsertWorkflow={insertRepairWorkflow}
           onMergeStory={saveChapterStory}
+          onRestoreStory={restoreChapterStory}
           onClose={() => setPreviewOpen(false)}
         />
       )}

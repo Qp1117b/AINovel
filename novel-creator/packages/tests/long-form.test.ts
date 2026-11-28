@@ -191,3 +191,40 @@ test('长篇服务：章节落盘失败时，不产生章节、不污染检索�
   assert.equal((await repo.listChapters('p4-fail')).length, 0);
   assert.equal((await repo.listRuns('p4-fail')).length, 1);
 });
+
+test('长篇服务：保存故事图前压入历史，可回滚且回滚本身可撤销', async () => {
+  const { repo, service } = build(1200);
+  const result = await service.nextChapter({ instruction: '林风走进墓园。' });
+  const chapter = result.chapter!;
+  const baseStory = chapter.story!;
+  const extra = {
+    id: 'extra_scene',
+    title: '加演',
+    content: '这一段是合并进来的样片。',
+  };
+  const draft = {
+    ...baseStory,
+    scenes: [...baseStory.scenes, extra],
+    edges: [
+      ...baseStory.edges,
+      { id: 'edge_extra', from: baseStory.scenes.at(-1)!.id, to: extra.id, kind: 'auto' as const },
+    ],
+  };
+
+  const saved = await service.saveStory(1, draft, { reason: 'merge', summary: '新增 1 场景' });
+  assert.equal(saved.story?.scenes.length, baseStory.scenes.length + 1);
+  assert.equal(saved.storyRevisions?.length, 1);
+  assert.equal(saved.storyRevisions?.[0]?.reason, 'merge');
+  assert.equal(saved.storyRevisions?.[0]?.story.scenes.length, baseStory.scenes.length);
+
+  const again = await service.saveStory(1, saved.story!, { reason: 'manual' });
+  assert.equal(again.storyRevisions?.length, 1, '无变化的保存不产生新版本');
+
+  const rolled = await service.restoreStoryRevision(1, saved.storyRevisions![0]!.id);
+  assert.equal(rolled.story?.scenes.length, baseStory.scenes.length);
+  assert.equal(rolled.storyRevisions?.[0]?.reason, 'restore');
+  assert.equal(rolled.storyRevisions?.length, 2);
+
+  const persisted = (await repo.listChapters('p4')).find((item) => item.index === 1)!;
+  assert.equal(persisted.story?.scenes.length, baseStory.scenes.length, '回滚已落库');
+});
