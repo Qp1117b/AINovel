@@ -4,6 +4,7 @@ import {
   CAMERA_MOVE_LABELS,
   QUALITY_LABELS,
   SHOT_SIZE_LABELS,
+  SHOT_TRANSITION_LABELS,
   StoryPlayer,
   applyShotDirections,
   auditChapterFormats,
@@ -15,6 +16,7 @@ import {
   buildRepairWorkflowFragment,
   buildGameManifest,
   buildStoryboard,
+  buildVideoAudioPlan,
   buildZip,
   describeProfile,
   evaluateFormatGate,
@@ -46,6 +48,7 @@ import {
   type RepairWorkflowFragment,
   type ShotDirectionMap,
   type ShotSize,
+  type ShotTransition,
   type StoryChoice,
   type StoryGraph,
   type StoryMergeMode,
@@ -236,6 +239,10 @@ export function ChapterPreview({
     }
   });
   const shots = useMemo(() => applyShotDirections(baseShots, shotDirections), [baseShots, shotDirections]);
+  const videoAudioPlan = useMemo(
+    () => buildVideoAudioPlan(story, shots, chapterMedia ?? []),
+    [story, shots, chapterMedia],
+  );
   const playerRef = useRef<StoryPlayer>(new StoryPlayer(story));
   const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
   const [runtimeError, setRuntimeError] = useState('');
@@ -701,7 +708,7 @@ export function ChapterPreview({
 
   const updateShotDirection = (
     sceneId: string,
-    patch: { duration?: number; size?: ShotSize; move?: CameraMove },
+    patch: { duration?: number; size?: ShotSize; move?: CameraMove; transition?: ShotTransition },
   ): void => {
     const current = shots.find((shot) => shot.sceneId === sceneId);
     if (!current) return;
@@ -717,6 +724,7 @@ export function ChapterPreview({
           duration,
           size: patch.size ?? current.size,
           move: patch.move ?? current.move,
+          transition: patch.transition ?? current.transition,
         },
       },
       baseShots.map((shot) => shot.sceneId),
@@ -734,7 +742,7 @@ export function ChapterPreview({
     try {
       localStorage.removeItem(shotDirectionsKey);
       setShotDirections({});
-      setNotice('已恢复自动分镜时长与默认景别/运镜');
+      setNotice('已恢复自动分镜时长与默认景别/运镜/硬切');
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : String(error));
     }
@@ -1711,7 +1719,9 @@ export function ChapterPreview({
                       >
                         <span>{String(shot.index + 1).padStart(2, '0')}</span>
                         <b>{shot.title}</b>
-                        <small>{shot.duration}s</small>
+                        <small>
+                          {shot.duration}s · {SHOT_TRANSITION_LABELS[shot.transition]}
+                        </small>
                       </button>
                     ))}
                   </div>
@@ -1720,7 +1730,7 @@ export function ChapterPreview({
                       <div>
                         <span>镜头调度</span>
                         <b>{shots.length} 镜</b>
-                        <small>{Object.keys(shotDirections).length} 个手工覆盖 · 未覆盖沿用自动时长/中景固定</small>
+                        <small>{Object.keys(shotDirections).length} 个手工覆盖 · 未覆盖沿用自动时长/中景固定/硬切</small>
                       </div>
                       <button
                         className="ghost"
@@ -1780,6 +1790,21 @@ export function ChapterPreview({
                               ))}
                             </select>
                           </label>
+                          <label>
+                            <span>转场</span>
+                            <select
+                              value={shot.transition}
+                              onChange={(event) =>
+                                updateShotDirection(shot.sceneId, { transition: event.target.value as ShotTransition })
+                              }
+                            >
+                              {(Object.entries(SHOT_TRANSITION_LABELS) as Array<[ShotTransition, string]>).map(([id, label]) => (
+                                <option key={id} value={id}>
+                                  {label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                           <button className="ghost cp-shot-seek" onClick={() => seekShot(shot.index)}>
                             定位
                           </button>
@@ -1790,9 +1815,14 @@ export function ChapterPreview({
                   <div className="cp-video-note">
                     <span>
                       {profiles.video.width}×{profiles.video.height} · {videoFps}fps · 默认单镜 {videoSeconds}s ·{' '}
-                      {burnSubtitles ? '烧录字幕' : '软字幕'} {subtitleSize}px
+                      {burnSubtitles ? '烧录字幕' : '软字幕'} {subtitleSize}px · 旁白{' '}
+                      {videoAudioPlan.tracks.narrationChars} 字 / 原声 {videoAudioPlan.tracks.voice} 段 / 音效{' '}
+                      {videoAudioPlan.tracks.sfx} 条
                     </span>
-                    <small>逐镜时长、景别、运镜已写入 SRT / CSV / render.json；旁白、转场与合成待接渲染器。</small>
+                    <small>
+                      时长、景别、运镜、转场已写入 SRT / CSV / render.json；音频计划写入 audio-plan.json
+                      {videoAudioPlan.warnings.length > 0 ? ` · ${videoAudioPlan.warnings.length} 条音频告警` : ''}。
+                    </small>
                   </div>
                 </>
               )}

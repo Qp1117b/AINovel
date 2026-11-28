@@ -306,6 +306,7 @@ export type {
 export {
   CAMERA_MOVE_LABELS,
   SHOT_SIZE_LABELS,
+  SHOT_TRANSITION_LABELS,
   applyShotDirections,
   normalizeShotDirections,
   videoShotDirectionsKey,
@@ -316,7 +317,18 @@ export type {
   ShotDirection,
   ShotDirectionMap,
   ShotSize,
+  ShotTransition,
 } from './video-directing.ts';
+export {
+  VIDEO_AUDIO_SCHEMA,
+  buildVideoAudioPlan,
+  cleanNarration,
+} from './video-audio.ts';
+export type {
+  VideoAudioCue,
+  VideoAudioPlan,
+  VideoAudioRef,
+} from './video-audio.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export {

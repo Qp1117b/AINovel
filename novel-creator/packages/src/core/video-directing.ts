@@ -9,6 +9,7 @@ import type { StoryboardShot } from './story-export.ts';
 
 export type ShotSize = 'wide' | 'medium' | 'close' | 'detail';
 export type CameraMove = 'static' | 'push' | 'pull' | 'pan_left' | 'pan_right';
+export type ShotTransition = 'cut' | 'fade' | 'dissolve' | 'slide';
 
 export const SHOT_SIZE_LABELS: Record<ShotSize, string> = {
   wide: '远景',
@@ -25,14 +26,24 @@ export const CAMERA_MOVE_LABELS: Record<CameraMove, string> = {
   pan_right: '右摇',
 };
 
+export const SHOT_TRANSITION_LABELS: Record<ShotTransition, string> = {
+  cut: '硬切',
+  fade: '淡入',
+  dissolve: '叠化',
+  slide: '滑动',
+};
+
 const SHOT_SIZES = Object.keys(SHOT_SIZE_LABELS) as ShotSize[];
 const CAMERA_MOVES = Object.keys(CAMERA_MOVE_LABELS) as CameraMove[];
+const SHOT_TRANSITIONS = Object.keys(SHOT_TRANSITION_LABELS) as ShotTransition[];
 
 export interface ShotDirection {
   sceneId: string;
   duration: number;
   size: ShotSize;
   move: CameraMove;
+  /** 进入本镜的转场；首镜由播放器直接起画，不参与叠加 */
+  transition: ShotTransition;
 }
 
 export type ShotDirectionMap = Record<string, ShotDirection>;
@@ -40,6 +51,7 @@ export type ShotDirectionMap = Record<string, ShotDirection>;
 export interface DirectedShot extends StoryboardShot {
   size: ShotSize;
   move: CameraMove;
+  transition: ShotTransition;
 }
 
 export function videoShotDirectionsKey(chapterIndex: number): string {
@@ -75,12 +87,13 @@ export function normalizeShotDirections(
       duration: clampDuration(record.duration, 8),
       size: asOneOf(record.size, SHOT_SIZES, 'medium'),
       move: asOneOf(record.move, CAMERA_MOVES, 'static'),
+      transition: asOneOf(record.transition, SHOT_TRANSITIONS, 'cut'),
     };
   }
   return map;
 }
 
-/** 把调度叠加到默认分镜；未覆盖的镜头使用自动时长与中景固定 */
+/** 把调度叠加到默认分镜；未覆盖的镜头使用自动时长、中景固定与硬切 */
 export function applyShotDirections(
   shots: StoryboardShot[],
   directions: ShotDirectionMap,
@@ -92,6 +105,7 @@ export function applyShotDirections(
       duration: direction ? clampDuration(direction.duration, shot.duration) : shot.duration,
       size: direction?.size ?? 'medium',
       move: direction?.move ?? 'static',
+      transition: direction?.transition ?? 'cut',
     };
   });
 }

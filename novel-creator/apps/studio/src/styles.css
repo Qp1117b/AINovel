@@ -5028,10 +5028,10 @@ button.ghost {
 }
 .cp-shot-row {
   display: grid;
-  grid-template-columns: 38px minmax(110px, 1fr) 90px 100px 100px 54px;
+  grid-template-columns: 38px minmax(110px, 1fr) 90px 100px 100px 84px 54px;
   align-items: center;
   gap: 8px;
-  min-width: 680px;
+  min-width: 760px;
   padding: 7px 10px;
   border-bottom: 1px solid #141e2a;
   color: #8fa2b3;

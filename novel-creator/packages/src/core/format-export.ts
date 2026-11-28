@@ -28,10 +28,12 @@ import { buildGameManifest, buildStoryboard, type GameManifest, type StoryboardS
 import {
   CAMERA_MOVE_LABELS,
   SHOT_SIZE_LABELS,
+  SHOT_TRANSITION_LABELS,
   applyShotDirections,
   normalizeShotDirections,
   type ShotDirectionMap,
 } from './video-directing.ts';
+import { buildVideoAudioPlan } from './video-audio.ts';
 
 export interface ExportFile {
   name: string;
@@ -956,6 +958,7 @@ function buildVideoExport(
   profiles: FormatProfiles,
   generatedAt: Date,
   shotDirections: ShotDirectionMap = {},
+  chapterMedia: MediaAsset[] = [],
 ): FormatExportBundle {
   const slug = slugify(title);
   const secondsPerShot = profileNumber(profiles.video, 'secondsPerShot', 8);
@@ -965,6 +968,7 @@ function buildVideoExport(
     shots.map((shot) => shot.sceneId),
   );
   const directedShots = applyShotDirections(shots, directed);
+  const audioPlan = buildVideoAudioPlan(graph, directedShots, chapterMedia);
   let cursor = 0;
   const cues = directedShots.map((shot) => {
     const start = cursor;
@@ -976,7 +980,7 @@ function buildVideoExport(
     .map(({ shot, start, end }, index) => `${index + 1}\n${srtTime(start)} --> ${srtTime(end)}\n${shot.text.trim() || shot.title}\n`)
     .join('\n');
   const csv = [
-    '\ufeff序号,场景ID,标题,开始(秒),结束(秒),时长(秒),景别,运镜,画面,片段,字幕',
+    '\ufeff序号,场景ID,标题,开始(秒),结束(秒),时长(秒),景别,运镜,转场,画面,片段,字幕',
     ...cues.map(({ shot, start, end }) =>
       [
         shot.index + 1,
@@ -987,6 +991,7 @@ function buildVideoExport(
         shot.duration,
         SHOT_SIZE_LABELS[shot.size],
         CAMERA_MOVE_LABELS[shot.move],
+        SHOT_TRANSITION_LABELS[shot.transition],
         shot.image?.url ?? '',
         shot.clip?.url ?? '',
         shot.text.replace(/\n/g, ' ').slice(0, 120),
@@ -1010,8 +1015,17 @@ function buildVideoExport(
       burnSubtitles: profileBool(profiles.video, 'burnSubtitles', true),
       letterbox: profileBool(profiles.video, 'letterbox', false),
       shotDirections: Object.keys(directed).length,
+      transitions: directedShots.filter((shot, index) => index > 0 && shot.transition !== 'cut').length,
+      audio: audioPlan.tracks,
     },
     duration: cursor,
+    audio: {
+      schema: audioPlan.schema,
+      voice: audioPlan.tracks.voice,
+      bgm: audioPlan.tracks.bgm,
+      sfx: audioPlan.tracks.sfx,
+      warnings: audioPlan.warnings,
+    },
     shots: cues.map(({ shot, start, end }) => ({
       index: shot.index + 1,
       sceneId: shot.sceneId,
@@ -1023,6 +1037,8 @@ function buildVideoExport(
       sizeLabel: SHOT_SIZE_LABELS[shot.size],
       move: shot.move,
       moveLabel: CAMERA_MOVE_LABELS[shot.move],
+      transition: shot.transition,
+      transitionLabel: SHOT_TRANSITION_LABELS[shot.transition],
       image: shot.image?.url ?? null,
       clip: shot.clip?.url ?? null,
       voice: shot.voice?.url ?? null,
@@ -1035,14 +1051,19 @@ function buildVideoExport(
     files: [
       { name: `${slug}.srt`, mime: 'application/x-subrip;charset=utf-8', content: srt },
       { name: `${slug}-storyboard.csv`, mime: 'text/csv;charset=utf-8', content: csv },
+      {
+        name: `${slug}-audio-plan.json`,
+        mime: 'application/json',
+        content: JSON.stringify(audioPlan, null, 2),
+      },
       { name: `${slug}-render.json`, mime: 'application/json', content: JSON.stringify(manifest, null, 2) },
       {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
-        content: `# ${title} · 视频导出\n\n- \`${slug}.srt\`：按分镜时长生成的字幕轨。\n- \`${slug}-storyboard.csv\`：剪映/达芬奇/Excel 可读的分镜表。\n- \`${slug}-render.json\`：${profiles.video.width}×${profiles.video.height} · ${profileText(profiles.video, 'fps', '30')}fps · 单镜 ${secondsPerShot}s 的渲染清单。\n- 当前交付的是预演与渲染清单；真实片段合成、TTS 旁白和转场仍由剪映/FFmpeg 完成。\n`,
+        content: `# ${title} · 视频导出\n\n- \`${slug}.srt\`：按分镜时长生成的字幕轨。\n- \`${slug}-storyboard.csv\`：剪映/达芬奇/Excel 可读的分镜表，含景别、运镜与转场。\n- \`${slug}-audio-plan.json\`：逐镜旁白、原声、BGM 与音效引用；缺原声的镜头已列入 warnings。\n- \`${slug}-render.json\`：${profiles.video.width}×${profiles.video.height} · ${profileText(profiles.video, 'fps', '30')}fps · 单镜 ${secondsPerShot}s 的渲染清单，含转场与音频轨统计。\n- 当前交付的是预演、渲染清单与音频轨计划；真实片段合成、TTS 旁白和转场叠加仍由剪映/FFmpeg 完成。\n`,
       },
     ],
-    notes: ['视频导出是“分镜 + 字幕 + 渲染清单”，不是已渲染成片。'],
+    notes: ['视频导出是“分镜 + 字幕 + 音频轨 + 渲染清单”，不是已渲染成片。'],
   };
 }
 
@@ -1423,7 +1444,7 @@ export function buildFormatExport(
       bundle = buildGalgameExport(graph, title, profiles, chapterMedia, generatedAt);
       break;
     case 'video':
-      bundle = buildVideoExport(graph, title, profiles, generatedAt, options.shotDirections ?? {});
+      bundle = buildVideoExport(graph, title, profiles, generatedAt, options.shotDirections ?? {}, chapterMedia);
       break;
     case 'game':
       bundle = buildGameExport(graph, title, profiles, generatedAt);

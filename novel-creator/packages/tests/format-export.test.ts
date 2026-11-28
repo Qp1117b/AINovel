@@ -213,9 +213,9 @@ test('video export：逐镜调度覆盖时长、景别与运镜，并同步 CSV/
     profiles,
     generatedAt,
     shotDirections: {
-      s1: { sceneId: 's1', duration: 3, size: 'close', move: 'push' },
-      s2: { sceneId: 's2', duration: 5, size: 'wide', move: 'pan_left' },
-      s9: { sceneId: 's9', duration: 40, size: 'detail', move: 'pull' },
+      s1: { sceneId: 's1', duration: 3, size: 'close', move: 'push', transition: 'dissolve' },
+      s2: { sceneId: 's2', duration: 5, size: 'wide', move: 'pan_left', transition: 'fade' },
+      s9: { sceneId: 's9', duration: 40, size: 'detail', move: 'pull', transition: 'slide' },
     },
   });
   const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;
@@ -225,8 +225,21 @@ test('video export：逐镜调度覆盖时长、景别与运镜，并同步 CSV/
   assert.match(srt, /00:00:03,000 --> 00:00:08,000/);
   assert.match(csv, /"近景","推镜"/);
   assert.match(csv, /"远景","左摇"/);
+  assert.match(csv, /"叠化"/);
+  assert.match(csv, /"淡入"/);
   assert.equal(manifest.settings.shotDirections, 2);
+  assert.equal(manifest.settings.transitions, 1);
   assert.equal(manifest.duration, 20);
+  assert.equal(manifest.shots[0].transition, 'dissolve');
+  assert.equal(manifest.shots[0].transitionLabel, '叠化');
+  assert.equal(manifest.shots[1].transition, 'fade');
+  const audio = JSON.parse(
+    bundle.files.find((file) => file.name.endsWith('audio-plan.json'))!.content,
+  );
+  assert.equal(audio.schema, 'novel-creator/video-audio@1');
+  assert.equal(audio.duration, 20);
+  assert.equal(audio.cues.length, 3);
+  assert.ok(audio.warnings.some((warning: string) => warning.includes('没有原声')));
   assert.deepEqual(
     manifest.shots.slice(0, 2).map((shot: { size: string; move: string; duration: number }) => [
       shot.duration,
