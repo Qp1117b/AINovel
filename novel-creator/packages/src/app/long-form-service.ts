@@ -42,6 +42,8 @@ export interface LongFormOptions {
   extractEntities?: boolean;
   /** 章节落库后做一致性审校（默认关闭） */
   checkConsistency?: boolean;
+  /** 新章节的六形态初始规格；项目级默认，缺省用内置标准档 */
+  formatProfiles?: FormatProfiles;
 }
 
 export interface NextChapterOptions {
@@ -204,7 +206,7 @@ export class LongFormService {
         ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
         formats: ['text'],
         story: defaultStory(draft.content, draft.title),
-        formatProfiles: defaultFormatProfiles(),
+        formatProfiles: normalizeFormatProfiles(this.options.formatProfiles ?? defaultFormatProfiles()),
         createdAt: Date.now(),
         status: 'draft',
       };
@@ -473,6 +475,37 @@ export class LongFormService {
     };
     await this.persistChapter(updated);
     return updated;
+  }
+
+  /** 更新之后新章节使用的六形态初始规格 */
+  setDefaultFormatProfiles(profiles: FormatProfiles): void {
+    this.options.formatProfiles = normalizeFormatProfiles(profiles);
+  }
+
+  /** 把一套六形态规格覆盖到本项目所有已落库章节，并作为新章节默认 */
+  async applyFormatProfilesToAll(profiles: FormatProfiles): Promise<number> {
+    await this.init();
+    const normalized = normalizeFormatProfiles(profiles);
+    const all = await this.repo.listChapters(this.options.projectId);
+    const updatedById = new Map<string, ChapterRecord>();
+    for (const source of all) {
+      const updated: ChapterRecord = {
+        ...source,
+        formatProfiles: normalizeFormatProfiles(normalized),
+        updatedAt: Date.now(),
+      };
+      await this.repo.putChapter(updated);
+      updatedById.set(updated.id, updated);
+    }
+    this.chapters = this.chapters.map((chapter) => updatedById.get(chapter.id) ?? chapter);
+    if (this.pendingChapter) {
+      this.pendingChapter.chapter = {
+        ...this.pendingChapter.chapter,
+        formatProfiles: normalizeFormatProfiles(normalized),
+      };
+    }
+    this.options.formatProfiles = normalized;
+    return updatedById.size;
   }
 
   private findChapter(index: number): ChapterRecord | null {

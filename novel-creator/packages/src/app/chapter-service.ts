@@ -7,7 +7,7 @@ import type { Engine, RunSummary } from '../core/engine.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
-import { defaultFormatProfiles } from '../core/format-settings.ts';
+import { defaultFormatProfiles, normalizeFormatProfiles, type FormatProfiles } from '../core/format-settings.ts';
 import { defaultStory } from '../core/story.ts';
 import type { Workflow } from '../core/types.ts';
 import type { ChapterRecord, ProjectRecord, Repo, RunRecord } from '../storage/repo.ts';
@@ -22,6 +22,8 @@ export interface RunChapterOptions {
   resume?: boolean;
   signal?: AbortSignal;
   maxConcurrency?: number;
+  /** 新章节六形态初始规格；缺省用内置标准档 */
+  formatProfiles?: FormatProfiles;
   /** 忽略内容缓存，强制重新生成 */
   bypassCache?: boolean;
 }
@@ -95,7 +97,7 @@ export class ChapterService {
         ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
         formats: ['text'],
         story: defaultStory(draft.content, title),
-        formatProfiles: defaultFormatProfiles(),
+        formatProfiles: normalizeFormatProfiles(options.formatProfiles ?? defaultFormatProfiles()),
         createdAt: Date.now(),
         status: 'approved',
       };

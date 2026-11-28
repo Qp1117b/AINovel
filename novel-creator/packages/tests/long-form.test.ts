@@ -12,7 +12,7 @@ import { MemoryRepo } from '../src/storage/repo.ts';
 
 const PRICES = [{ provider: 'mock', model: '*', inputPerMTok: 1, outputPerMTok: 2 }];
 
-function build(budgetTokens: number) {
+function build(budgetTokens: number, formatProfiles?: ReturnType<typeof defaultFormatProfiles>) {
   const repo = new MemoryRepo();
   const host = new MockHost();
   const engine = new Engine({ registry: createDefaultRegistry(), host, prices: PRICES });
@@ -25,6 +25,7 @@ function build(budgetTokens: number) {
     worldbook: '墓碑试炼设定：每夜子时墓碑会移动，地下有第二次敲击。',
     budgetTokens,
     archive,
+    ...(formatProfiles ? { formatProfiles } : {}),
   });
   return { repo, host, engine, archive, service };
 }
@@ -109,6 +110,35 @@ test('长篇服务：章节形态参数落库并归一化，不影响故事图',
   const stored = (await repo.listChapters('p4')).find((chapter) => chapter.index === 1);
   assert.equal(stored?.formatProfiles?.video.width, 7680, '规格应持久化到章节记录');
   assert.equal(stored?.formatProfiles?.game.gate.minScore, 93, '门禁策略应持久化到章节记录');
+});
+
+test('项目形态默认：新章节继承自定义规格；批量应用覆盖全项目并继续继承', async () => {
+  const custom = defaultFormatProfiles();
+  custom.text.values.fontSize = 18;
+  custom.text.gate.minScore = 88;
+  custom.video.values.fps = '60';
+  const { repo, service } = build(1200, custom);
+
+  const first = await service.nextChapter({ instruction: '林风走进墓碑试炼。' });
+  assert.equal(first.chapter?.formatProfiles?.text.values.fontSize, 18, '新章节应继承项目默认字号');
+  assert.equal(first.chapter?.formatProfiles?.text.gate.minScore, 88, '新章节应继承项目默认门禁');
+  assert.equal(first.chapter?.formatProfiles?.video.values.fps, '60');
+
+  const second = await service.nextChapter({ instruction: '苏婉婉追问墓碑下的敲击声。' });
+  assert.equal(second.chapter?.formatProfiles?.text.gate.minScore, 88);
+
+  const next = defaultFormatProfiles();
+  next.text.gate.minScore = 94;
+  next.game.gate.allowedStatuses = ['ready', 'partial'];
+  const count = await service.applyFormatProfilesToAll(next);
+  assert.equal(count, 2, '应覆盖已落库的两章');
+
+  const stored = await repo.listChapters('p4');
+  assert.ok(stored.every((chapter) => chapter.formatProfiles?.game.gate.allowedStatuses.includes('partial')));
+  assert.ok(stored.every((chapter) => chapter.formatProfiles?.text.gate.minScore === 94));
+
+  const third = await service.nextChapter({ instruction: '林风在第三夜听见第二次敲击。' });
+  assert.equal(third.chapter?.formatProfiles?.text.gate.minScore, 94, '批量应用后的规格应成为新章节默认');
 });
 
 test('断点：runId 相同但运行变量变化时不得复用旧节点', async () => {

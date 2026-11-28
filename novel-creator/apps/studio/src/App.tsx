@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Engine,
   MemoryContentCache,
+  defaultFormatProfiles,
   ensureStory,
   isPublishedChapter,
   isReviewableChapter,
@@ -70,7 +71,18 @@ const CanvasView = lazy(async () => {
 const PROJECT_ID = 'novel-demo';
 const WORLDBOOK = '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。';
 const WORKFLOW_KEY = 'novel-studio.workflow.v1';
+const FORMAT_DEFAULTS_KEY = 'novel-studio.format-defaults.v1';
 const IDLE_PROBE: ProbeState = { status: 'idle', message: '尚未检测', models: [] };
+
+function loadFormatDefaults(): FormatProfiles {
+  try {
+    const raw = localStorage.getItem(FORMAT_DEFAULTS_KEY);
+    if (!raw) return defaultFormatProfiles();
+    return normalizeFormatProfiles(JSON.parse(raw));
+  } catch {
+    return defaultFormatProfiles();
+  }
+}
 
 function loadSavedWorkflow(fallback: Workflow): Workflow {
   try {
@@ -130,6 +142,7 @@ export function App() {
   const [branchOpen, setBranchOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [formatDefaults, setFormatDefaults] = useState<FormatProfiles>(() => loadFormatDefaults());
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -349,6 +362,7 @@ export function App() {
       projectTitle: '无限死亡系统',
       worldbook: WORLDBOOK,
       budgetTokens: longBudget,
+      formatProfiles: formatDefaults,
       extractEntities: resource.extractEntities,
       checkConsistency: resource.checkConsistency,
     });
@@ -414,6 +428,7 @@ export function App() {
         projectId: PROJECT_ID,
         projectTitle: migration.workflow.name,
         chapterIndex: chapters.length + 1,
+        formatProfiles: formatDefaults,
         signal: controller.signal,
       });
       setSummary(result.summary);
@@ -630,6 +645,20 @@ export function App() {
       text: `第 ${saved.index} 章形态参数已保存：${Object.keys(profiles).length} 套规格`,
       tone: 'ok',
     });
+  };
+
+  const applyFormatProfilesToAll = async (profiles: FormatProfiles): Promise<number> => {
+    const normalized = normalizeFormatProfiles(profiles);
+    const count = await ensureLongService().applyFormatProfilesToAll(normalized);
+    ensureLongService().setDefaultFormatProfiles(normalized);
+    localStorage.setItem(FORMAT_DEFAULTS_KEY, JSON.stringify(normalized));
+    setFormatDefaults(normalized);
+    await refreshProject();
+    pushLog({
+      text: `项目形态默认已更新：覆盖 ${count} 章，之后新章节沿用这套规格`,
+      tone: 'ok',
+    });
+    return count;
   };
 
   const openResource = (): void => {
@@ -1139,6 +1168,7 @@ export function App() {
           story={displayStory}
           media={displayChapter.media}
           onSave={saveChapterProfiles}
+          onApplyAll={applyFormatProfilesToAll}
           onClose={() => setSettingsOpen(false)}
         />
       )}

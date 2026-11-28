@@ -4185,10 +4185,21 @@ button.ghost {
 }
 .fmt-foot .row {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 .fmt-foot button {
   min-width: 86px;
+}
+.fmt-apply-confirm {
+  border-color: #4a2a24 !important;
+  color: #c99283 !important;
+}
+.fmt-apply-danger {
+  border-color: #6d3a2c !important;
+  background: #301712 !important;
+  color: #e6ac97 !important;
 }
 
 @media (max-width: 860px) {

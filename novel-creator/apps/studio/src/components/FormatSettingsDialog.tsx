@@ -28,6 +28,8 @@ interface Props {
   story: StoryGraph;
   media: MediaAsset[] | undefined;
   onSave: (profiles: FormatProfiles) => Promise<void>;
+  /** 覆盖项目内所有章节，并把当前草稿设为新章节默认 */
+  onApplyAll: (profiles: FormatProfiles) => Promise<number>;
   onClose: () => void;
 }
 
@@ -38,11 +40,12 @@ const RESOLUTION_PRESETS = [
   { label: '竖屏', width: 1080, height: 1920 },
 ];
 
-export function FormatSettingsDialog({ profiles, activeFormats, story, media, onSave, onClose }: Props) {
+export function FormatSettingsDialog({ profiles, activeFormats, story, media, onSave, onApplyAll, onClose }: Props) {
   const [draft, setDraft] = useState<FormatProfiles>(() => structuredClone(profiles));
   const [selected, setSelected] = useState<ChapterFormat>(activeFormats[0] ?? 'text');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [applyAllArmed, setApplyAllArmed] = useState(false);
 
   const spec = FORMAT_PROFILE_SPECS[selected];
   const profile = draft[selected];
@@ -102,6 +105,20 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyAll = async (): Promise<void> => {
+    setBusy(true);
+    setError('');
+    try {
+      await onApplyAll(draft);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setApplyAllArmed(false);
     } finally {
       setBusy(false);
     }
@@ -380,8 +397,22 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
         </div>
 
         <footer className="fmt-foot">
-          <span>保存后只影响本章的六形态预览与导出，不改变故事图。</span>
+          <span>保存只影响本章；应用到全部章节会覆盖本项目所有章，并作为之后新章节的默认。</span>
           <div className="row">
+            {applyAllArmed ? (
+              <>
+                <button className="ghost fmt-apply-confirm" onClick={() => setApplyAllArmed(false)} disabled={busy}>
+                  取消覆盖
+                </button>
+                <button className="primary fmt-apply-danger" onClick={() => void applyAll()} disabled={busy}>
+                  {busy ? '应用中…' : '确认覆盖全部章节'}
+                </button>
+              </>
+            ) : (
+              <button className="ghost" onClick={() => setApplyAllArmed(true)} disabled={busy || !draft}>
+                应用到全部章节
+              </button>
+            )}
             <button className="ghost" onClick={onClose} disabled={busy}>
               取消
             </button>
