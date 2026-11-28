@@ -18,7 +18,9 @@
       "@engine/mock": ["../../packages/src/host/mock.ts"],
       "@engine/migrate": ["../../packages/src/migrate/v1-config.ts"],
       "@engine/repo": ["../../packages/src/storage/repo.ts"],
-      "@engine/app": ["../../packages/src/app/chapter-service.ts"]
+      "@engine/app": ["../../packages/src/app/chapter-service.ts"],
+      "@engine/long-story": ["../../packages/src/templates/long-story.ts"],
+      "@engine/long-form": ["../../packages/src/app/long-form-service.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

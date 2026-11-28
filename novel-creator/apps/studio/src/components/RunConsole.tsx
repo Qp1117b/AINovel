@@ -13,11 +13,14 @@ interface Props {
   status: string;
   summary: RunSummary | null;
   logs: LogLine[];
+  /** 覆盖 summary 的单章成本（长篇模式含抽取/审校辅助运行） */
+  billableCost: number | null | undefined;
+  runLabel: string;
   onRun: () => void;
   onCancel: () => void;
 }
 
-export function RunConsole({ running, status, summary, logs, onRun, onCancel }: Props) {
+export function RunConsole({ running, status, summary, logs, billableCost, runLabel, onRun, onCancel }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -25,11 +28,14 @@ export function RunConsole({ running, status, summary, logs, onRun, onCancel }: 
     if (el) el.scrollTop = el.scrollHeight;
   }, [logs.length]);
 
+  const cost = billableCost === undefined ? (summary?.usage.cost ?? null) : billableCost;
+  const header = summary === null ? null : billableCost === undefined ? '单章成本' : '本章总花费';
+
   return (
     <section className="console">
       <div className="head">
         <button className="primary" onClick={onRun} disabled={running}>
-          {running ? '运行中…' : '运行一章'}
+          {running ? '运行中…' : runLabel}
         </button>
         <button className="danger" onClick={onCancel} disabled={!running}>
           取消
@@ -37,16 +43,19 @@ export function RunConsole({ running, status, summary, logs, onRun, onCancel }: 
         <span className={`status ${status}`}>{status}</span>
         {summary && (
           <span style={{ color: 'var(--muted)' }}>
-            {summary.records.length} 节点 · {summary.durationMs}ms · {summary.usage.inputTokens} 入 /{' '}
+            {billableCost === undefined ? `${summary.records.length} 节点` : `主链 ${summary.records.length} 节点`} ·{' '}
+            {summary.durationMs}ms · {summary.usage.inputTokens} 入 /
             {summary.usage.outputTokens} 出 ·{' '}
             <span style={{ color: 'var(--cost)' }}>
-              {summary.usage.cost === null ? '成本待定价' : `¥${summary.usage.cost.toFixed(4)}`}
+              {cost === null ? `${header}待定价` : `${header} ¥${cost.toFixed(4)}`}
             </span>
           </span>
         )}
       </div>
       <div className="log" ref={ref}>
-        {logs.length === 0 && <div style={{ color: 'var(--muted)' }}>点「运行一章」看一次真实的执行链。</div>}
+        {logs.length === 0 && (
+          <div style={{ color: 'var(--muted)' }}>点「{runLabel}」看一次真实的执行链。</div>
+        )}
         {logs.map((line, i) => (
           <div key={i}>
             <span className="t">{line.time}</span>

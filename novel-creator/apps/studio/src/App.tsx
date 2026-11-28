@@ -1,20 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Engine, type NodeSpec, type RunSummary, type Workflow } from '@engine/core';
+import { Engine, type ContextReport, type EngineEvent, type NodeSpec, type RunSummary, type Workflow } from '@engine/core';
 import { createDefaultRegistry } from '@engine/nodes';
 import { MockHost } from '@engine/mock';
 import { migrateV1Config } from '@engine/migrate';
 import { ChapterService } from '@engine/app';
+import { LongFormService } from '@engine/long-form';
+import { longStory } from '@engine/long-story';
 import type { ChapterRecord, RunRecord } from '@engine/repo';
 import configJson from '../../../configs/互动小说无图配置.json';
 
 import { CanvasView, type NodeStatus } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
+import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
 import { IndexedDbRepo } from './repo/indexeddb';
 
 const PROJECT_ID = 'novel-demo';
 const PRICES = [{ provider: 'mock', model: '*', inputPerMTok: 1, outputPerMTok: 2 }];
+const WORLDBOOK = '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。';
+
+type Mode = 'single' | 'long';
 
 function clock(): string {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -34,6 +40,17 @@ export function App() {
   const [chapters, setChapters] = useState<ChapterRecord[]>([]);
   const [runs, setRuns] = useState<RunRecord[]>([]);
 
+  const [mode, setMode] = useState<Mode>(() =>
+    new URLSearchParams(location.search).get('mode') === 'long' ? 'long' : 'single',
+  );
+  const [longInstruction, setLongInstruction] = useState('苏婉婉在墓碑前追问林风左臂旧伤的来历。');
+  const [longBudget, setLongBudget] = useState(900);
+  const [longReport, setLongReport] = useState<ContextReport | null>(null);
+  const [longFindings, setLongFindings] = useState<ConsistencyFinding[]>([]);
+  const [longBlocking, setLongBlocking] = useState(false);
+  const [longArchive, setLongArchive] = useState(0);
+  const [longTotalCost, setLongTotalCost] = useState<number | null>(null);
+
   const registry = useMemo(() => createDefaultRegistry(), []);
   const repo = useMemo(() => new IndexedDbRepo(), []);
   const controllerRef = useRef<AbortController | null>(null);
@@ -48,9 +65,142 @@ export function App() {
   const cost = selectedId ? (costs[selectedId] ?? null) : null;
   const output = selectedId && summary ? summary.outputs[selectedId] : undefined;
   const status = running ? 'running' : (summary?.status ?? 'idle');
+  const latestChapter = chapters.length > 0 ? (chapters[chapters.length - 1] ?? null) : null;
+  const runCost = mode === 'long' ? longTotalCost : (summary?.usage.cost ?? null);
 
   const pushLog = (line: Omit<LogLine, 'time'>): void => {
     setLogs((prev) => [...prev.slice(-400), { ...line, time: clock() }]);
+  };
+
+  const handleEvent = (event: EngineEvent): void => {
+    switch (event.type) {
+      case 'run.start':
+        pushLog({ text: `▶ run ${event.runId} · ${event.nodeCount} 节点`, tone: 'plain' });
+        break;
+      case 'node.start':
+        setStatuses((prev) => ({ ...prev, [event.nodeId]: 'running' }));
+        setLiveText('');
+        setLiveNodeId(event.nodeId);
+        pushLog({ text: `▶ ${event.nodeId} (${event.nodeType}) 第 ${event.attempt} 次`, tone: 'plain' });
+        break;
+      case 'node.complete':
+        setStatuses((prev) => ({ ...prev, [event.nodeId]: 'done' }));
+        if (event.cost !== null) setCosts((prev) => ({ ...prev, [event.nodeId]: event.cost }));
+        pushLog({
+          text: `✓ ${event.nodeId} ${event.ms}ms${event.cost === null ? '' : ` ¥${event.cost.toFixed(6)}`}`,
+          tone: 'ok',
+        });
+        break;
+      case 'node.reuse':
+        setStatuses((prev) => ({ ...prev, [event.nodeId]: 'reused' }));
+        pushLog({ text: `↺ ${event.nodeId} 命中断点，跳过调用`, tone: 'warn' });
+        break;
+      case 'node.retry':
+        pushLog({ text: `↻ ${event.nodeId} 第 ${event.attempt} 次重试（${event.reason}）`, tone: 'warn' });
+        break;
+      case 'node.error':
+        setStatuses((prev) => ({ ...prev, [event.nodeId]: 'failed' }));
+        pushLog({ text: `✗ ${event.nodeId} ${event.error.kind}: ${event.error.message}`, tone: 'err' });
+        break;
+      case 'token':
+        setLiveText((prev) => (prev + event.delta).slice(-2400));
+        break;
+      case 'usage':
+        if (event.warning) pushLog({ text: '⚠ 已接近本次预算上限', tone: 'warn' });
+        break;
+      case 'run.finish':
+        pushLog({ text: `■ ${event.status} · ${event.durationMs}ms`, tone: event.status === 'failed' ? 'err' : 'ok' });
+        break;
+    }
+  };
+
+  const buildEngine = (host: MockHost): Engine =>
+    new Engine({
+      registry,
+      host,
+      prices: PRICES,
+      budget: { limit: 5, warnRatio: 0.8 },
+      onEvent: handleEvent,
+    });
+
+  const resetRunState = (): void => {
+    setLogs([]);
+    setStatuses({});
+    setCosts({});
+    setSummary(null);
+    setLiveText('');
+    setLiveNodeId(null);
+    setLongTotalCost(null);
+  };
+
+  const runLong = async (controller: AbortController): Promise<void> => {
+    const host = new MockHost({
+      latencyMs: 90,
+      streaming: false,
+      respond: (request) => {
+        if (request.prompt.includes('设定管理员')) {
+          return JSON.stringify([
+            {
+              name: '林风',
+              type: '主角',
+              facts: ['听见墓碑下的第二次敲击', `最近线索：${request.prompt.slice(-16)}`],
+            },
+            { name: '苏婉婉', type: '女主', facts: ['持有半枚铜镜'] },
+          ]);
+        }
+        if (request.prompt.includes('连续性审校')) {
+          return JSON.stringify({
+            issues: [{ severity: 'warn', entity: '苏婉婉', message: '她对铜镜的反应与档案记载略有出入。' }],
+          });
+        }
+        return undefined;
+      },
+    });
+    const engine = buildEngine(host);
+    const service = new LongFormService(repo, engine, {
+      workflow: longStory,
+      projectId: PROJECT_ID,
+      projectTitle: '无限死亡系统',
+      worldbook: WORLDBOOK,
+      budgetTokens: longBudget,
+      extractEntities: true,
+      checkConsistency: true,
+    });
+
+    const result = await service.nextChapter({
+      instruction: longInstruction,
+      signal: controller.signal,
+    });
+    setSummary(result.summary);
+    setLongReport(result.contextReport);
+    setLongFindings(result.consistencyFindings);
+    setLongBlocking(result.blocking);
+    setLongArchive(result.archiveSize);
+    setLongTotalCost(result.totalCost);
+
+    const [nextChapters, nextRuns] = await Promise.all([
+      repo.listChapters(PROJECT_ID),
+      repo.listRuns(PROJECT_ID),
+    ]);
+    setChapters(nextChapters);
+    setRuns(nextRuns);
+
+    if (result.chapter) {
+      pushLog({
+        text: `已落库：${result.chapter.title}（${result.chapter.content.length} 字 · 实体 +${result.entitiesAdded}）`,
+        tone: 'ok',
+      });
+    }
+    if (result.contextReport) {
+      pushLog({
+        text: `上下文 ${result.contextReport.used}/${result.contextReport.budget}，丢弃 ${result.contextReport.dropped.join(',') || '无'}`,
+        tone: 'plain',
+      });
+    }
+    if (result.consistencyIssues > 0) {
+      pushLog({ text: `一致性：${result.consistencyIssues} 条问题${result.blocking ? '（有阻断项）' : ''}`, tone: 'warn' });
+    }
+    if (result.extractionError) pushLog({ text: `实体抽取失败：${result.extractionError}`, tone: 'warn' });
   };
 
   const runChapter = async (): Promise<void> => {
@@ -58,61 +208,10 @@ export function App() {
     const controller = new AbortController();
     controllerRef.current = controller;
     setRunning(true);
-    setLogs([]);
-    setStatuses({});
-    setCosts({});
-    setSummary(null);
-    setLiveText('');
-    setLiveNodeId(null);
+    resetRunState();
 
     const host = new MockHost({ latencyMs: 90, streaming: true });
-    const engine = new Engine({
-      registry,
-      host,
-      prices: PRICES,
-      budget: { limit: 5, warnRatio: 0.8 },
-      onEvent: (event) => {
-        switch (event.type) {
-          case 'run.start':
-            pushLog({ text: `▶ run ${event.runId} · ${event.nodeCount} 节点`, tone: 'plain' });
-            break;
-          case 'node.start':
-            setStatuses((prev) => ({ ...prev, [event.nodeId]: 'running' }));
-            setLiveText('');
-            setLiveNodeId(event.nodeId);
-            pushLog({ text: `▶ ${event.nodeId} (${event.nodeType}) 第 ${event.attempt} 次`, tone: 'plain' });
-            break;
-          case 'node.complete':
-            setStatuses((prev) => ({ ...prev, [event.nodeId]: 'done' }));
-            if (event.cost !== null) setCosts((prev) => ({ ...prev, [event.nodeId]: event.cost }));
-            pushLog({
-              text: `✓ ${event.nodeId} ${event.ms}ms${event.cost === null ? '' : ` ¥${event.cost.toFixed(6)}`}`,
-              tone: 'ok',
-            });
-            break;
-          case 'node.reuse':
-            setStatuses((prev) => ({ ...prev, [event.nodeId]: 'reused' }));
-            pushLog({ text: `↺ ${event.nodeId} 命中断点，跳过调用`, tone: 'warn' });
-            break;
-          case 'node.retry':
-            pushLog({ text: `↻ ${event.nodeId} 第 ${event.attempt} 次重试（${event.reason}）`, tone: 'warn' });
-            break;
-          case 'node.error':
-            setStatuses((prev) => ({ ...prev, [event.nodeId]: 'failed' }));
-            pushLog({ text: `✗ ${event.nodeId} ${event.error.kind}: ${event.error.message}`, tone: 'err' });
-            break;
-          case 'token':
-            setLiveText((prev) => (prev + event.delta).slice(-2400));
-            break;
-          case 'usage':
-            if (event.warning) pushLog({ text: '⚠ 已接近本次预算上限', tone: 'warn' });
-            break;
-          case 'run.finish':
-            pushLog({ text: `■ ${event.status} · ${event.durationMs}ms`, tone: event.status === 'failed' ? 'err' : 'ok' });
-            break;
-        }
-      },
-    });
+    const engine = buildEngine(host);
 
     const service = new ChapterService(repo, engine);
     try {
@@ -139,6 +238,27 @@ export function App() {
     }
   };
 
+  const runCurrent = async (): Promise<void> => {
+    if (running) return;
+    if (mode === 'single') {
+      await runChapter();
+      return;
+    }
+
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setRunning(true);
+    resetRunState();
+    try {
+      await runLong(controller);
+    } catch (e) {
+      pushLog({ text: `长篇运行失败：${e instanceof Error ? e.message : String(e)}`, tone: 'err' });
+    } finally {
+      setRunning(false);
+      controllerRef.current = null;
+    }
+  };
+
   const cancel = (): void => {
     controllerRef.current?.abort();
   };
@@ -157,8 +277,18 @@ export function App() {
         <div className="brand">
           Novel <span>Studio</span>
         </div>
+        <div className="mode-switch">
+          <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>
+            单章
+          </button>
+          <button className={mode === 'long' ? 'active' : ''} onClick={() => setMode('long')}>
+            长篇
+          </button>
+        </div>
         <div className="meta">
-          {migration.workflow.name} · {workflow.nodes.length} 节点 / {workflow.connections.length} 连线
+          {mode === 'single'
+            ? `${migration.workflow.name} · ${workflow.nodes.length} 节点 / ${workflow.connections.length} 连线`
+            : `长篇上下文链路 · 预算 ${longBudget} tokens · 档案 ${longArchive} 个实体`}
         </div>
         <span className={`badge ${migration.errors.length > 0 ? 'warn' : 'ok'}`}>
           {migration.errors.length > 0 ? `${migration.errors.length} 个问题` : '迁移校验通过'}
@@ -170,7 +300,9 @@ export function App() {
         <span className="meta">预算</span>
         <span className="budget">¥5.00</span>
         <span className="meta">本次</span>
-        <span className="budget">{summary?.usage.cost === null || !summary ? '—' : `¥${summary.usage.cost.toFixed(4)}`}</span>
+        <span className="budget">
+          {summary === null ? '—' : runCost === null ? '待定价' : `¥${runCost.toFixed(4)}`}
+        </span>
       </header>
 
       <aside className="rail">
@@ -223,31 +355,74 @@ export function App() {
         )}
       </aside>
 
-      <CanvasView
-        workflow={workflow}
-        statuses={statuses}
-        costs={costs}
-        selectedId={selectedId}
-        onSelect={setSelectedId}
-      />
+      {mode === 'single' ? (
+        <CanvasView
+          workflow={workflow}
+          statuses={statuses}
+          costs={costs}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+        />
+      ) : (
+        <LongFormPanel
+          instruction={longInstruction}
+          onInstruction={setLongInstruction}
+          budget={longBudget}
+          onBudget={setLongBudget}
+          worldbook={WORLDBOOK}
+          report={longReport}
+          findings={longFindings}
+          blocking={longBlocking}
+          archiveSize={longArchive}
+          chapter={latestChapter}
+        />
+      )}
 
-      <Inspector
-        node={node}
-        spec={spec}
-        workflow={workflow}
-        status={node ? (statuses[node.id] ?? 'idle') : 'idle'}
-        cost={cost}
-        output={output}
-        liveText={liveNodeId === selectedId ? liveText : ''}
-        onApplyParams={applyParams}
-      />
+      {mode === 'single' ? (
+        <Inspector
+          node={node}
+          spec={spec}
+          workflow={workflow}
+          status={node ? (statuses[node.id] ?? 'idle') : 'idle'}
+          cost={cost}
+          output={output}
+          liveText={liveNodeId === selectedId ? liveText : ''}
+          onApplyParams={applyParams}
+        />
+      ) : (
+        <aside className="inspector">
+          <h3>长篇运行</h3>
+          <div className="kv">
+            <span className="k">状态</span>
+            <span className="v">{status}</span>
+            <span className="k">成本</span>
+            <span className="v" style={{ color: 'var(--cost)' }}>
+              {longTotalCost === null ? '—' : `¥${longTotalCost.toFixed(4)}`}
+            </span>
+            <span className="k">实体档案</span>
+            <span className="v">{longArchive}</span>
+            <span className="k">一致性</span>
+            <span className="v" style={{ color: longBlocking ? 'var(--err)' : 'var(--muted)' }}>
+              {longFindings.length} 条{longBlocking ? '（含阻断）' : ''}
+            </span>
+          </div>
+          <h3>本章正文</h3>
+          {latestChapter ? (
+            <div className="preview">{latestChapter.content}</div>
+          ) : (
+            <div className="empty">还没有章节。写完一章后这里显示全文。</div>
+          )}
+        </aside>
+      )}
 
       <RunConsole
         running={running}
         status={status}
         summary={summary}
         logs={logs}
-        onRun={() => void runChapter()}
+        billableCost={mode === 'long' ? longTotalCost : undefined}
+        runLabel={mode === 'long' ? '写下一章（长篇）' : '运行一章'}
+        onRun={() => void runCurrent()}
         onCancel={cancel}
       />
     </div>

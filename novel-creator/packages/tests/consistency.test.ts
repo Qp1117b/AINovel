@@ -72,6 +72,9 @@ test('长篇服务：审校只报告，不撤回已落库章节', async () => {
   assert.equal(result.consistencyIssues, 1);
   assert.equal(result.blocking, false);
   assert.equal(result.consistencyError, null);
+  assert.ok(result.totalCost !== null);
+  assert.ok(result.totalCost > (result.summary.usage.cost ?? 0));
+  assert.equal((await repo.listRuns('p4-review')).length, 2);
   assert.equal((await repo.listChapters('p4-review')).length, 1);
   assert.ok(result.chapter?.content.includes('墓碑'));
 });

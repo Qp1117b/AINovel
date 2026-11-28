@@ -14,6 +14,8 @@ export default defineConfig({
       '@engine/migrate': r('../../packages/src/migrate/v1-config.ts'),
       '@engine/repo': r('../../packages/src/storage/repo.ts'),
       '@engine/app': r('../../packages/src/app/chapter-service.ts'),
+      '@engine/long-story': r('../../packages/src/templates/long-story.ts'),
+      '@engine/long-form': r('../../packages/src/app/long-form-service.ts'),
     },
   },
   server: {

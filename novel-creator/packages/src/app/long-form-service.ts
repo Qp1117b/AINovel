@@ -10,6 +10,7 @@ import type { ContextReport } from '../core/context-budget.ts';
 import type { Engine, RunSummary } from '../core/engine.ts';
 import { EngineError } from '../core/errors.ts';
 import { EntityArchive, type EntityRecord } from '../core/entities.ts';
+import type { ConsistencyIssue } from '../nodes/llm/check-consistency.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
 import type { Workflow } from '../core/types.ts';
 import { extractEntitiesWorkflow } from '../templates/extract-entities.ts';
@@ -54,7 +55,11 @@ export interface NextChapterResult {
   /** 一致性问题数量与是否存在 error 级问题 */
   consistencyIssues: number;
   blocking: boolean;
+  consistencyFindings: ConsistencyIssue[];
   consistencyError: string | null;
+  archiveSize: number;
+  /** 本章总花费：主链 + 抽取 + 审校；任一段未定价则为 null */
+  totalCost: number | null;
 }
 
 export class LongFormService {
@@ -163,6 +168,7 @@ export class LongFormService {
 
     await this.repo.putRun(buildRunRecord(summary, this.options.projectId));
 
+    let totalCost = summary.usage.cost;
     let entitiesAdded = 0;
     let extractionError: string | null = null;
     if (chapter && this.options.extractEntities === true) {
@@ -170,6 +176,8 @@ export class LongFormService {
         const extraction = await this.engine.run(extractEntitiesWorkflow, {
           vars: { chapter: chapter.content },
         });
+        await this.repo.putRun(buildRunRecord(extraction, this.options.projectId));
+        totalCost = addCost(totalCost, extraction.usage.cost);
         const records = extraction.outputs['extract']?.['entities'];
         const valid = Array.isArray(records) ? records.filter(isEntityRecord) : [];
         for (const record of valid) this.archive.upsert(record);
@@ -191,14 +199,18 @@ export class LongFormService {
 
     let consistencyIssues = 0;
     let blocking = false;
+    let consistencyFindings: ConsistencyIssue[] = [];
     let consistencyError: string | null = null;
     if (chapter && this.options.checkConsistency === true) {
       try {
         const review = await this.engine.run(checkConsistencyWorkflow, {
           vars: { chapter: chapter.content, memory: this.archive.render() },
         });
+        await this.repo.putRun(buildRunRecord(review, this.options.projectId));
+        totalCost = addCost(totalCost, review.usage.cost);
         const issues = review.outputs['check']?.['issues'];
-        consistencyIssues = Array.isArray(issues) ? issues.length : 0;
+        consistencyFindings = Array.isArray(issues) ? issues.filter(isConsistencyIssue) : [];
+        consistencyIssues = consistencyFindings.length;
         blocking = review.outputs['check']?.['blocking'] === true;
         if (review.status !== 'completed') {
           consistencyError = review.error
@@ -219,9 +231,17 @@ export class LongFormService {
       extractionError,
       consistencyIssues,
       blocking,
+      consistencyFindings,
       consistencyError,
+      archiveSize: this.archive.size,
+      totalCost,
     };
   }
+}
+
+function addCost(current: number | null, extra: number | null): number | null {
+  if (current === null || extra === null) return null;
+  return current + extra;
 }
 
 function cloneWorkflow(workflow: Workflow): Workflow {
@@ -268,5 +288,15 @@ function isEntityRecord(value: unknown): value is EntityRecord {
     typeof rec['type'] === 'string' &&
     Array.isArray(rec['facts']) &&
     rec['facts'].every((f) => typeof f === 'string')
+  );
+}
+
+function isConsistencyIssue(value: unknown): value is ConsistencyIssue {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    (rec['severity'] === 'error' || rec['severity'] === 'warn') &&
+    typeof rec['entity'] === 'string' &&
+    typeof rec['message'] === 'string'
   );
 }

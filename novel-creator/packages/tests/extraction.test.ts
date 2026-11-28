@@ -68,7 +68,10 @@ test('长篇服务：开启自动抽取后档案增长，并跨服务实例持�
   const first = await service.nextChapter({ instruction: '林风听见墓碑下的第二次敲击。' });
   assert.equal(first.summary.status, 'completed');
   assert.equal(first.entitiesAdded, 1);
+  assert.equal(first.archiveSize, 1);
   assert.equal(first.extractionError, null);
+  assert.ok(first.totalCost !== null);
+  assert.ok(first.totalCost > (first.summary.usage.cost ?? 0));
   assert.ok(archive.get('林风'));
 
   const persisted = await repo.loadEntities?.('p4-extract');
