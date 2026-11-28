@@ -218,10 +218,20 @@ export function ChapterPreview({
   const [typedChars, setTypedChars] = useState(0);
   const [autoPlay, setAutoPlay] = useState(false);
   const [fastForward, setFastForward] = useState(false);
+  const [cgViewerIndex, setCgViewerIndex] = useState<number | null>(null);
 
   const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
   const galgamePlan = useMemo(() => buildGalgameStagePlan(story, chapterMedia ?? []), [story, chapterMedia]);
   const galgameScene = galgamePlan.scenes.find((item) => item.sceneId === scene?.id);
+  const cgGallery = galgamePlan.cgGallery;
+  const cgUnlocked = new Set(runtime.visited);
+  const activeCg = cgViewerIndex === null ? null : cgGallery[cgViewerIndex] ?? null;
+  const unlockedCgIndexes = cgGallery
+    .map((entry, index) => (cgUnlocked.has(entry.sceneId) ? index : -1))
+    .filter((index) => index >= 0);
+  const cgViewerPos = cgViewerIndex === null ? -1 : unlockedCgIndexes.indexOf(cgViewerIndex);
+  const cgPrevIndex = cgViewerPos > 0 ? unlockedCgIndexes[cgViewerPos - 1] : null;
+  const cgNextIndex = cgViewerPos >= 0 && cgViewerPos < unlockedCgIndexes.length - 1 ? unlockedCgIndexes[cgViewerPos + 1] : null;
   const dialogueContent =
     format === 'galgame' && galgameScene
       ? galgameScene.lines.map((line) => (line.narrative ? line.text : `${line.speaker}：${line.text}`)).join('\n')
@@ -284,6 +294,7 @@ export function ChapterPreview({
 
   useEffect(() => {
     setPendingGate(false);
+    setCgViewerIndex(null);
   }, [format]);
 
   useEffect(() => {
@@ -401,6 +412,20 @@ export function ChapterPreview({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [format, typingDone, dialogueContent.length, advanceOnly, choices]);
+
+  useEffect(() => {
+    if (cgViewerIndex === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.code === 'Escape') {
+        setCgViewerIndex(null);
+        return;
+      }
+      if (event.code === 'ArrowLeft' && cgPrevIndex !== null) setCgViewerIndex(cgPrevIndex);
+      if (event.code === 'ArrowRight' && cgNextIndex !== null) setCgViewerIndex(cgNextIndex);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cgViewerIndex, cgPrevIndex, cgNextIndex]);
 
   const downloadManifest = (manifest: GameManifest): void => {
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
@@ -1180,22 +1205,93 @@ export function ChapterPreview({
                   </div>
                 );
               })()}
-              {galgamePlan.cgGallery.length > 0 && (
+              {cgGallery.length > 0 && (
                 <div className="gal-cg-gallery">
                   <div className="gal-cg-gallery-head">
                     <span>CG 鉴赏</span>
-                    <small>{galgamePlan.cgGallery.length} 张 · 按场景挂载</small>
+                    <small>
+                      {cgGallery.length} 张 · 已解锁 {unlockedCgIndexes.length}/{cgGallery.length}
+                    </small>
                   </div>
                   <div className="gal-cg-thumbs">
-                    {galgamePlan.cgGallery.map((entry) => (
-                      <figure key={`${entry.sceneId}-${entry.asset.id}`}>
-                        <img src={entry.asset.url} alt={entry.caption} />
-                        <figcaption>
-                          <b>{entry.sceneId}</b>
-                          <small>{entry.caption}</small>
-                        </figcaption>
-                      </figure>
-                    ))}
+                    {cgGallery.map((entry, index) => {
+                      const unlocked = cgUnlocked.has(entry.sceneId);
+                      return (
+                        <button
+                          key={`${entry.sceneId}-${entry.asset.id}`}
+                          type="button"
+                          className={`gal-cg-thumb${unlocked ? '' : ' is-locked'}`}
+                          disabled={!unlocked}
+                          onClick={() => setCgViewerIndex(index)}
+                          aria-label={unlocked ? `查看 CG：${entry.caption}` : `CG 未解锁：${entry.sceneId}`}
+                        >
+                          <span className="gal-cg-thumb-image">
+                            <img src={entry.asset.url} alt={unlocked ? entry.caption : '未解锁 CG'} />
+                            {!unlocked && (
+                              <span className="gal-cg-lock">
+                                <b>LOCKED</b>
+                                <small>未解锁</small>
+                              </span>
+                            )}
+                          </span>
+                          <span className="gal-cg-thumb-caption">
+                            <b>{entry.sceneId}</b>
+                            <small>{unlocked ? entry.caption : '推进到该场景后解锁'}</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              {activeCg && cgViewerIndex !== null && (
+                <div
+                  className="gal-cg-viewer"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`CG 鉴赏：${activeCg.caption}`}
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) setCgViewerIndex(null);
+                  }}
+                >
+                  <div className="gal-cg-viewer-top">
+                    <div>
+                      <span>CG 鉴赏</span>
+                      <small>
+                        {String(cgViewerPos + 1).padStart(2, '0')} / {String(unlockedCgIndexes.length).padStart(2, '0')}
+                      </small>
+                    </div>
+                    <button type="button" className="gal-cg-viewer-close" onClick={() => setCgViewerIndex(null)}>
+                      ×
+                    </button>
+                  </div>
+                  <div className="gal-cg-viewer-stage">
+                    <button
+                      type="button"
+                      className="gal-cg-viewer-nav is-prev"
+                      disabled={cgPrevIndex === null}
+                      onClick={() => cgPrevIndex !== null && setCgViewerIndex(cgPrevIndex)}
+                      aria-label="上一张 CG"
+                    >
+                      ‹
+                    </button>
+                    <img src={activeCg.asset.url} alt={activeCg.caption} />
+                    <button
+                      type="button"
+                      className="gal-cg-viewer-nav is-next"
+                      disabled={cgNextIndex === null}
+                      onClick={() => cgNextIndex !== null && setCgViewerIndex(cgNextIndex)}
+                      aria-label="下一张 CG"
+                    >
+                      ›
+                    </button>
+                  </div>
+                  <div className="gal-cg-viewer-foot">
+                    <div>
+                      <span>{activeCg.sceneId}</span>
+                      <b>{activeCg.caption}</b>
+                    </div>
+                    <small>← → 切换 · Esc 关闭</small>
                   </div>
                 </div>
               )}
