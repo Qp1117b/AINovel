@@ -13,6 +13,9 @@ import {
   buildFormatRepairPlan,
   buildGalgameLayout,
   buildGalgameStagePlan,
+  buildGalgameTimeline,
+  resolveTimelineIndex,
+  timelineEntry,
   buildRepairWorkflowFragment,
   buildGameManifest,
   buildStoryboard,
@@ -43,6 +46,7 @@ import {
   type FormatProfile,
   type GalgameBeat,
   type GalgameDirectiveType,
+  type GalgameTimeline,
   type GameManifest,
   type MediaAsset,
   type RepairWorkflowFragment,
@@ -121,6 +125,7 @@ const DIRECTIVE_LABEL: Record<GalgameDirectiveType, string> = {
   hide: '隐藏立绘',
   bgm: 'BGM',
   voice: '语音',
+  se: '音效',
   wait: '等待',
   flash: '闪白',
   shake: '震动',
@@ -244,6 +249,9 @@ export function ChapterPreview({
     [story, shots, chapterMedia],
   );
   const playerRef = useRef<StoryPlayer>(new StoryPlayer(story));
+  const galLastLineRef = useRef(new Map<string, number>());
+  const galPendingLineRef = useRef<number | null>(null);
+  const galLineSceneRef = useRef<string | null>(null);
   const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
   const [runtimeError, setRuntimeError] = useState('');
   const [notice, setNotice] = useState('');
@@ -284,6 +292,8 @@ export function ChapterPreview({
   const [videoTick, setVideoTick] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [typedChars, setTypedChars] = useState(0);
+  const [galLineIndex, setGalLineIndex] = useState(0);
+  const [galEffect, setGalEffect] = useState<'flash' | 'shake' | 'black' | null>(null);
   const [autoPlay, setAutoPlay] = useState(false);
   const [fastForward, setFastForward] = useState(false);
   const [cgViewerIndex, setCgViewerIndex] = useState<number | null>(null);
@@ -308,21 +318,34 @@ export function ChapterPreview({
   const cgViewerPos = cgViewerIndex === null ? -1 : unlockedCgIndexes.indexOf(cgViewerIndex);
   const cgPrevIndex = cgViewerPos > 0 ? unlockedCgIndexes[cgViewerPos - 1] : null;
   const cgNextIndex = cgViewerPos >= 0 && cgViewerPos < unlockedCgIndexes.length - 1 ? unlockedCgIndexes[cgViewerPos + 1] : null;
-  const dialogueContent =
+  const galgameTimeline = useMemo<GalgameTimeline | null>(
+    () => (galgameScene ? buildGalgameTimeline(galgameScene) : null),
+    [galgameScene],
+  );
+  const galLine = galgameTimeline ? timelineEntry(galgameTimeline, galLineIndex) : null;
+  const galgameFullText =
     format === 'galgame' && galgameScene
       ? galgameScene.lines.map((line) => (line.narrative ? line.text : `${line.speaker}：${line.text}`)).join('\n')
       : (scene?.content ?? '');
+  const dialogueContent =
+    format === 'galgame' && galLine
+      ? galLine.narrative
+        ? galLine.text
+        : `${galLine.speaker}：${galLine.text}`
+      : galgameFullText;
+  const galgameAtEnd = !galgameTimeline || galLineIndex >= galgameTimeline.entries.length - 1;
+  const galgameSpeaker = galLine ? (galLine.narrative ? (scene?.title ?? '旁白') : galLine.speaker) : (scene?.title ?? '');
   const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
   const advanceOnly = choices.length === 1 && choices[0]?.edge.kind === 'auto';
   const galgameLayout = useMemo(
     () =>
       buildGalgameLayout(profiles.galgame, {
-        chars: dialogueContent.replace(/\s/g, '').length,
+        chars: galgameFullText.replace(/\s/g, '').length,
         lines: galgameScene?.lines.length ?? 0,
         choices: choices.length,
         figures: galgameScene?.figures.length ?? 0,
       }),
-    [profiles.galgame, dialogueContent.length, galgameScene, choices.length],
+    [profiles.galgame, galgameFullText.length, galgameScene, choices.length],
   );
   const galgameSpeed = profileNumber(profiles.galgame, 'textSpeed', 28);
   const effectiveSpeed = fastForward ? 10 : galgameSpeed;
@@ -421,6 +444,57 @@ export function ChapterPreview({
   }, [format]);
 
   useEffect(() => {
+    const pending = galPendingLineRef.current;
+    galPendingLineRef.current = null;
+    setGalLineIndex(pending ?? 0);
+    setGalEffect(null);
+  }, [runtime.sceneId, format]);
+
+  useEffect(() => {
+    if (format !== 'galgame') return;
+    if (galLineSceneRef.current !== runtime.sceneId) {
+      galLineSceneRef.current = runtime.sceneId;
+      return;
+    }
+    galLastLineRef.current.set(runtime.sceneId, galLineIndex);
+  }, [format, runtime.sceneId, galLineIndex]);
+
+  useEffect(() => {
+    if (format !== 'galgame') return;
+    setVoicePlaying(false);
+  }, [format, runtime.sceneId, galLineIndex]);
+
+  useEffect(() => {
+    if (!galgameTimeline) return;
+    setGalLineIndex((index) => resolveTimelineIndex(galgameTimeline, index));
+  }, [galgameTimeline]);
+
+  useEffect(() => {
+    if (format !== 'galgame' || !galLine) return;
+    const effect = galLine.black ? 'black' : galLine.flash ? 'flash' : galLine.shake ? 'shake' : null;
+    if (!effect) return;
+    setGalEffect(effect);
+    const timer = window.setTimeout(() => setGalEffect(null), effect === 'black' ? 900 : 520);
+    return () => window.clearTimeout(timer);
+  }, [format, galLine, galLineIndex]);
+
+  useEffect(() => {
+    if (format !== 'galgame' || !galLine || galLine.sfx.length === 0) return;
+    const players = galLine.sfx.map((asset) => {
+      const audio = new Audio(asset.url);
+      audio.volume = Math.max(0, Math.min(1, voiceLevel * 0.85));
+      void audio.play().catch(() => undefined);
+      return audio;
+    });
+    return () => {
+      players.forEach((audio) => {
+        audio.pause();
+        audio.currentTime = 0;
+      });
+    };
+  }, [format, galLine, galLineIndex, voiceLevel]);
+
+  useEffect(() => {
     if (format !== 'video' || !videoPlaying) return;
     const timer = setInterval(() => setVideoTick((tick) => Math.min(totalVideo, tick + 1)), 1000);
     return () => clearInterval(timer);
@@ -447,7 +521,7 @@ export function ChapterPreview({
       });
     }, Math.max(8, effectiveSpeed));
     return () => clearInterval(timer);
-  }, [format, effectiveSpeed, runtime.sceneId, dialogueContent.length]);
+  }, [format, effectiveSpeed, runtime.sceneId, dialogueContent.length, galLineIndex]);
 
   const choose = (edgeId: string): void => {
     try {
@@ -459,11 +533,34 @@ export function ChapterPreview({
     }
   };
 
+  const advanceGalgameLine = (): void => {
+    if (format !== 'galgame') return;
+    if (!typingDone) {
+      setTypedChars(dialogueContent.length);
+      return;
+    }
+    if (!galgameAtEnd) {
+      setGalLineIndex((index) => index + 1);
+      setTypedChars(0);
+      return;
+    }
+    if (advanceOnly && choices[0]?.enabled) choose(choices[0].edge.id);
+  };
+
   const back = (): void => {
+    if (format === 'galgame' && galLineIndex > 0) {
+      setGalLineIndex((index) => Math.max(0, index - 1));
+      setTypedChars(0);
+      setRuntimeError('');
+      return;
+    }
     const previous = playerRef.current.back();
     if (!previous) {
       setRuntimeError('已经回到本章开头。');
       return;
+    }
+    if (format === 'galgame') {
+      galPendingLineRef.current = galLastLineRef.current.get(previous.sceneId) ?? 0;
     }
     setRuntime(previous);
     setRuntimeError('');
@@ -471,6 +568,12 @@ export function ChapterPreview({
 
   const restart = (): void => {
     playerRef.current = new StoryPlayer(story);
+    galLastLineRef.current.clear();
+    galPendingLineRef.current = null;
+    galLineSceneRef.current = null;
+    setGalLineIndex(0);
+    setGalEffect(null);
+    setTypedChars(0);
     setRuntime(playerRef.current.getState());
     setRuntimeError('');
     setNotice('');
@@ -503,6 +606,7 @@ export function ChapterPreview({
         sceneId: current.id,
         sceneTitle: current.title,
         content: current.content,
+        ...(format === 'galgame' ? { line: galLineIndex } : {}),
         thumb: sceneThumb(current.id),
         state: runtime,
       });
@@ -522,10 +626,15 @@ export function ChapterPreview({
     if (!record) return;
     try {
       playerRef.current.restore(record.state);
-      setRuntime(playerRef.current.getState());
+      const restored = playerRef.current.getState();
+      const line = record.form === 'galgame' ? (record.line ?? 0) : 0;
+      galPendingLineRef.current = restored.sceneId !== runtime.sceneId ? line : null;
+      setGalLineIndex(line);
+      setTypedChars(0);
+      setRuntime(restored);
       setSavePanel(null);
       setRuntimeError('');
-      setNotice(`已读取存档 ${String(index + 1).padStart(2, '0')} · ${record.sceneTitle}`);
+      setNotice(`已读取存档 ${String(index + 1).padStart(2, '0')} · ${record.sceneTitle}${record.form === 'galgame' ? ` · 第 ${line + 1} 句` : ''}`);
     } catch (error) {
       setRuntimeError(error instanceof Error ? error.message : String(error));
     }
@@ -562,10 +671,16 @@ export function ChapterPreview({
   };
 
   useEffect(() => {
-    if (format !== 'galgame' || (!autoPlay && !fastForward) || !typingDone || !advanceOnly) return;
-    const next = choices.find((choice) => choice.enabled);
-    if (!next) return;
+    if (format !== 'galgame' || (!autoPlay && !fastForward) || !typingDone) return;
     const timer = window.setTimeout(() => {
+      if (!galgameAtEnd) {
+        setGalLineIndex((index) => index + 1);
+        setTypedChars(0);
+        return;
+      }
+      if (!advanceOnly) return;
+      const next = choices.find((choice) => choice.enabled);
+      if (!next) return;
       try {
         setRuntime(playerRef.current.choose(next.edge.id));
         setRuntimeError('');
@@ -575,7 +690,17 @@ export function ChapterPreview({
       }
     }, fastForward ? 220 : 1600);
     return () => window.clearTimeout(timer);
-  }, [format, autoPlay, fastForward, typingDone, advanceOnly, choices, runtime.sceneId]);
+  }, [
+    format,
+    autoPlay,
+    fastForward,
+    typingDone,
+    galgameAtEnd,
+    advanceOnly,
+    choices,
+    runtime.sceneId,
+    galLineIndex,
+  ]);
 
   useEffect(() => {
     if (format !== 'galgame') return;
@@ -584,15 +709,11 @@ export function ChapterPreview({
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
       event.preventDefault();
-      if (!typingDone) {
-        setTypedChars(dialogueContent.length);
-      } else if (advanceOnly && choices[0]?.enabled) {
-        choose(choices[0].edge.id);
-      }
+      advanceGalgameLine();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [format, typingDone, dialogueContent.length, advanceOnly, choices]);
+  }, [format, typingDone, dialogueContent.length, advanceOnly, choices, galgameAtEnd, galLineIndex]);
 
   useEffect(() => {
     if (cgViewerIndex === null) return;
@@ -1256,7 +1377,7 @@ export function ChapterPreview({
           {format === 'galgame' && scene && (
             <div className="gal-wrap">
               <div
-                className="gal-stage"
+                className={`gal-stage${galEffect ? ` is-${galEffect}` : ''}`}
                 style={
                   {
                     aspectRatio: `${profiles.galgame.width} / ${profiles.galgame.height}`,
@@ -1266,11 +1387,16 @@ export function ChapterPreview({
               >
                 {(() => {
                   const plan = galgamePlan.scenes.find((item) => item.sceneId === scene.id);
-                  const background = plan?.background;
-                  const cg = plan?.cg;
-                  const standings = plan?.figures ?? [];
+                  const background = galLine && !galLine.background ? undefined : plan?.background;
+                  const cg = galLine?.cg ? plan?.cg : undefined;
+                  const standings = galLine
+                    ? galLine.figures
+                        .map((index) => plan?.figures[index - 1])
+                        .filter((asset): asset is MediaAsset => Boolean(asset))
+                    : (plan?.figures ?? []);
                   const bgm = plan?.bgm;
                   const voice = plan?.voice;
+                  const voiceCue = galLine?.voice ? plan?.voice : undefined;
                   return (
                     <>
                       <div className="gal-backdrop">
@@ -1283,6 +1409,8 @@ export function ChapterPreview({
                           </div>
                         )}
                       </div>
+                      {galEffect === 'flash' && <div className="gal-effect-flash" />}
+                      {galEffect === 'black' && <div className="gal-effect-black" />}
                       {cg && (
                         <div className="gal-cg">
                           <img src={cg.url} alt={cg.prompt ?? '事件 CG'} />
@@ -1320,15 +1448,15 @@ export function ChapterPreview({
                               onPause={() => setBgmPlaying(false)}
                             />
                           )}
-                          {voice && (
+                          {voiceCue && (
                             <audio
-                              key={voice.url}
+                              key={`${voiceCue.url}-${galLineIndex}`}
                               ref={(element) => {
                                 voiceRef.current = element;
                                 if (element) element.volume = voiceLevel;
                               }}
                               preload="auto"
-                              src={voice.url}
+                              src={voiceCue.url}
                               autoPlay
                               onPlay={() => setVoicePlaying(true)}
                               onPause={() => setVoicePlaying(false)}
@@ -1341,20 +1469,16 @@ export function ChapterPreview({
                         className="gal-dialogue"
                         style={{ '--gal-alpha': galgameDialogueOpacity } as CSSProperties}
                       >
-                        <div className="gal-speaker">
-                          <i />
-                          <span>{scene.title}</span>
-                          <i />
-                        </div>
+                        {(!galLine || !galLine.narrative) && (
+                          <div className="gal-speaker">
+                            <i />
+                            <span>{galgameSpeaker}</span>
+                            <i />
+                          </div>
+                        )}
                         <div
                           className="gal-lines"
-                          onClick={() => {
-                            if (!typingDone && scene) {
-                              setTypedChars(dialogueContent.length);
-                              return;
-                            }
-                            if (advanceOnly && choices[0]?.enabled) choose(choices[0].edge.id);
-                          }}
+                          onClick={advanceGalgameLine}
                         >
                           {visibleText.trim() && paragraphs(visibleText).map((part, index) => (
                             <p key={`${scene.id}-${index}`}>{part}</p>
@@ -1364,7 +1488,17 @@ export function ChapterPreview({
                         {(runtimeError || notice) && (
                           <div className={`cp-runtime-note${runtimeError ? ' error' : ''}`}>{runtimeError || notice}</div>
                         )}
-                        {ending ? (
+                        {!galgameAtEnd ? (
+                          <div className="gal-advance-row">
+                            <button
+                              className={`gal-advance${fastForward ? ' is-fast' : ''}`}
+                              onClick={advanceGalgameLine}
+                            >
+                              <span>下一句</span>
+                              <i>▼</i>
+                            </button>
+                          </div>
+                        ) : ending ? (
                           <div className="gal-ending">
                             <span>本章结束</span>
                             <button className="ghost" onClick={restart}>
@@ -1484,7 +1618,7 @@ export function ChapterPreview({
                           )}
                         </div>
                       </div>
-                      {!ending && typingDone && !advanceOnly && choices.length > 0 && (
+                      {!ending && typingDone && galgameAtEnd && !advanceOnly && choices.length > 0 && (
                         <div className="gal-choice-layer">
                           {choices.map((choice, index) => (
                             <button
@@ -1523,7 +1657,9 @@ export function ChapterPreview({
                       {plan.beats.map((beat) => (
                         <span
                           key={beat.index}
-                          className={`gal-beat ${beat.kind === 'directive' ? 'is-directive' : ''}`}
+                          className={`gal-beat ${beat.kind === 'directive' ? 'is-directive' : ''}${
+                            beat.index === galLine?.beatIndex ? ' is-active' : ''
+                          }`}
                           title={beat.raw}
                         >
                           <b>{beat.index}</b>
@@ -1642,7 +1778,8 @@ export function ChapterPreview({
               )}
               <div className="gal-caption">
                 <span>
-                  演出预览：{galgameSpeed}ms/字 · 对话框 {Math.round(galgameDialogueOpacity * 100)}% · BGM{' '}
+                  演出预览：{galgameSpeed}ms/字 · 第 {galLine ? galLine.index + 1 : 0}/
+                  {galgameTimeline?.entries.length ?? 0} 句 · 对话框 {Math.round(galgameDialogueOpacity * 100)}% · BGM{' '}
                   {Math.round(bgmLevel * 100)}% · 语音 {Math.round(voiceLevel * 100)}% · 布局{' '}
                   {galgameLayout.density} {galgameLayout.fontPx}px/{galgameLayout.lineHeight}
                 </span>

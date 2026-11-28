@@ -22,6 +22,7 @@ export type GalgameDirectiveType =
   | 'hide'
   | 'bgm'
   | 'voice'
+  | 'se'
   | 'wait'
   | 'flash'
   | 'shake'
@@ -33,6 +34,8 @@ export interface GalgameDirective {
   figures?: number[];
   /** 等待毫秒 */
   ms?: number;
+  /** 音效选择：序号、文件名或 id */
+  value?: string;
   raw: string;
 }
 
@@ -51,6 +54,7 @@ export interface GalgameStageScene {
   figures: MediaAsset[];
   bgm?: MediaAsset;
   voice?: MediaAsset;
+  sfx: MediaAsset[];
   lines: GalgameLine[];
   beats: GalgameBeat[];
 }
@@ -110,6 +114,7 @@ function parseDirective(raw: string): GalgameDirective | null {
   if (head === 'cg') return { type: 'cg', raw };
   if (head === 'bgm' || head === '音乐') return { type: 'bgm', raw };
   if (head === 'voice' || head === '语音') return { type: 'voice', raw };
+  if (head === 'se' || head === '音效') return { type: 'se', value, raw };
   if (head === 'hide' || head === '隐藏立绘' || head === '清空立绘') return { type: 'hide', raw };
   if (head === 'flash' || head === '闪白') return { type: 'flash', raw };
   if (head === 'shake' || head === '震动') return { type: 'shake', raw };
@@ -191,6 +196,7 @@ export function buildGalgameStagePlan(graph: StoryGraph, chapterMedia: MediaAsse
       figures: assets.filter((asset) => asset.kind === 'image' && asset.role === 'standing').slice(0, 2),
       ...(bgm ? { bgm } : {}),
       ...(voice ? { voice } : {}),
+      sfx: assets.filter((asset) => asset.kind === 'audio' && asset.role === 'sfx'),
       lines: parsed.beats.flatMap((beat) => (beat.line ? [beat.line] : [])),
       beats: parsed.beats,
     };

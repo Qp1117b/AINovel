@@ -31,11 +31,13 @@ test('存档记录：固定槽位、场景元信息与状态深拷贝', () => {
     sceneId: 's2',
     sceneTitle: '石阶尽头',
     content: '林风：这条石阶，通向哪里？',
+    line: 3,
     thumb: 'https://example.com/cg.png',
     state,
   });
   assert.equal(record.slot, 2);
   assert.equal(record.form, 'galgame');
+  assert.equal(record.line, 3);
   assert.equal(record.sceneTitle, '石阶尽头');
   assert.equal(record.snippet, '林风：这条石阶，通向哪里？');
   assert.notEqual(record.state.variables, state.variables);
@@ -57,6 +59,7 @@ test('存档归一：按 slot 放回、空位补 null、丢弃越界与坏记录
     good,
     { ...good, slot: 9 },
     { ...good, slot: 1, state: { ...state, visited: 'bad' } },
+    { ...good, slot: 4, line: -2 },
     null,
   ]);
   assert.equal(slots.length, STORY_SAVE_SLOT_COUNT);

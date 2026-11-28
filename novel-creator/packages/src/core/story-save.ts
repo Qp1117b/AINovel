@@ -19,6 +19,8 @@ export interface StorySaveRecord {
   sceneTitle: string;
   /** 去掉演出指令后的正文摘要 */
   snippet: string;
+  /** Galgame 逐句进度，0 起；旧存档没有该字段时按第 0 句恢复 */
+  line?: number | undefined;
   thumb?: string | undefined;
   state: StoryPlayerState;
 }
@@ -30,6 +32,8 @@ export interface StorySaveInput {
   sceneId: string;
   sceneTitle: string;
   content: string;
+  /** Galgame 逐句进度，0 起 */
+  line?: number | undefined;
   thumb?: string | undefined;
   state: StoryPlayerState;
 }
@@ -59,6 +63,7 @@ export function buildStorySaveRecord(input: StorySaveInput): StorySaveRecord {
     sceneId: input.sceneId,
     sceneTitle: input.sceneTitle,
     snippet: saveSnippet(input.content),
+    ...(input.line !== undefined ? { line: Math.max(0, Math.trunc(input.line)) } : {}),
     thumb: input.thumb,
     state: {
       sceneId: input.state.sceneId,
@@ -76,6 +81,7 @@ function isRecord(value: unknown, count: number): value is StorySaveRecord {
   if (typeof record.savedAt !== 'string' || typeof record.form !== 'string') return false;
   if (typeof record.sceneId !== 'string' || typeof record.sceneTitle !== 'string') return false;
   if (typeof record.snippet !== 'string') return false;
+  if (record.line !== undefined && (!Number.isInteger(record.line) || record.line < 0)) return false;
   const state = record.state as StoryPlayerState | undefined;
   if (!state || typeof state.sceneId !== 'string' || !Array.isArray(state.visited) || !Array.isArray(state.history)) {
     return false;

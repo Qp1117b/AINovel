@@ -208,6 +208,12 @@ export {
   parseGalgameBeats,
   parseGalgameLines,
 } from './galgame-stage.ts';
+export {
+  buildGalgameTimeline,
+  resolveTimelineIndex,
+  timelineEntry,
+} from './galgame-timeline.ts';
+export type { GalgameTimeline, GalgameTimelineEntry } from './galgame-timeline.ts';
 export { buildGalgameLayout } from './galgame-layout.ts';
 export type { GalgameDensity, GalgameLayoutInput, GalgameLayoutPlan } from './galgame-layout.ts';
 export type {

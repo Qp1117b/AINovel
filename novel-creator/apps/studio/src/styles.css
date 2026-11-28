@@ -3938,6 +3938,40 @@ button.ghost {
     radial-gradient(ellipse at 50% 38%, transparent 42%, rgba(3, 5, 9, 0.5) 100%),
     linear-gradient(180deg, rgba(3, 5, 9, 0.2), transparent 18%);
 }
+.gal-stage.is-shake {
+  animation: gal-shake 480ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+.gal-effect-flash,
+.gal-effect-black {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.gal-effect-flash {
+  z-index: 5;
+  background: #fff;
+  animation: gal-flash 480ms ease-out forwards;
+}
+.gal-effect-black {
+  z-index: 6;
+  background: #000;
+  animation: gal-black 900ms ease-in-out forwards;
+}
+@keyframes gal-shake {
+  10%, 90% { transform: translate3d(-1px, 1px, 0); }
+  30%, 70% { transform: translate3d(2px, -1px, 0); }
+  50% { transform: translate3d(-3px, 0, 0); }
+}
+@keyframes gal-flash {
+  0% { opacity: 0; }
+  18% { opacity: 0.92; }
+  100% { opacity: 0; }
+}
+@keyframes gal-black {
+  0% { opacity: 0; }
+  22%, 62% { opacity: 1; }
+  100% { opacity: 0; }
+}
 .gal-backdrop {
   position: absolute;
   inset: 0;
@@ -4779,6 +4813,15 @@ button.ghost {
   border-color: #5b3b3f;
   background: #1b1117;
   color: #e0aeb8;
+}
+.gal-beat.is-active {
+  border-color: #c8a15f;
+  background: #241a10;
+  color: #f0d8a8;
+  box-shadow: 0 0 0 1px rgba(200, 161, 95, 0.22);
+}
+.gal-beat.is-active b {
+  color: #d8b477;
 }
 .gal-endings {
   display: flex;
