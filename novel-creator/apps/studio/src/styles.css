@@ -3589,6 +3589,30 @@ button.ghost {
   inset: 0;
   background: linear-gradient(180deg, rgba(5, 7, 12, 0.18), rgba(5, 7, 12, 0.3) 48%, rgba(5, 7, 12, 0.9));
 }
+.gal-cg {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+.gal-cg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: brightness(0.92) saturate(1.04);
+}
+.gal-cg-badge {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  padding: 4px 8px;
+  border: 1px solid rgba(231, 189, 197, 0.5);
+  border-radius: 999px;
+  background: rgba(7, 9, 15, 0.66);
+  color: #e7bdc5;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 8px;
+  letter-spacing: 0.8px;
+}
 .gal-backdrop-empty {
   position: absolute;
   inset: 0;
@@ -3748,6 +3772,61 @@ button.ghost {
   gap: 10px;
   color: #c8b0b6;
   font-size: 10.5px;
+}
+.gal-cg-gallery {
+  margin-top: 10px;
+  padding: 11px 13px;
+  border: 1px solid #263042;
+  border-radius: 10px;
+  background: #0a0f19;
+}
+.gal-cg-gallery-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: #cdb2b8;
+  font-size: 10px;
+}
+.gal-cg-gallery-head small { color: #6f7a8d; font-size: 9px; }
+.gal-cg-thumbs {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.gal-cg-thumbs figure {
+  flex: 0 0 176px;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #2b3648;
+  border-radius: 7px;
+  background: #070b12;
+}
+.gal-cg-thumbs img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.gal-cg-thumbs figcaption {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px 7px;
+}
+.gal-cg-thumbs b {
+  color: #d7c2a2;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 8px;
+  font-weight: 500;
+}
+.gal-cg-thumbs small {
+  overflow: hidden;
+  color: #8591a4;
+  font-size: 8.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .gal-caption {
   display: flex;

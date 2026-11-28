@@ -14,6 +14,7 @@ import {
   profileText,
   type FormatProfiles,
 } from './format-settings.ts';
+import { parseGalgameLines } from './galgame-stage.ts';
 import {
   mainlineScenes,
   type ChapterFormat,
@@ -105,9 +106,15 @@ function imageOf(scene: StoryScene, chapterMedia: MediaAsset[] = []): MediaAsset
 }
 
 function backgroundOf(scene: StoryScene, chapterMedia: MediaAsset[] = []): MediaAsset | undefined {
-  return assetsOf(scene, chapterMedia).find(
-    (asset) => asset.kind === 'image' && (asset.role === 'background' || asset.role === 'cg'),
+  const assets = assetsOf(scene, chapterMedia);
+  return (
+    assets.find((asset) => asset.kind === 'image' && asset.role === 'background') ??
+    assets.find((asset) => asset.kind === 'image' && asset.role === 'illustration')
   );
+}
+
+function cgOf(scene: StoryScene): MediaAsset | undefined {
+  return (scene.media ?? []).find((asset) => asset.kind === 'image' && asset.role === 'cg');
 }
 
 function standingsOf(scene: StoryScene, chapterMedia: MediaAsset[] = []): MediaAsset[] {
@@ -677,17 +684,19 @@ function webGalEffects(effects: StoryEffect[] | undefined): string[] {
 function buildWebGalAssets(
   graph: StoryGraph,
   chapterMedia: MediaAsset[],
-): { assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }>; byScene: Map<string, { bg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined }> } {
+): { assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }>; byScene: Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined }> } {
+  const byScene = new Map<string, { bg: MediaAsset | undefined; cg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined }>();
   const assets: Array<{ file: string; url: string; kind: MediaAsset['kind']; role: string; sceneId: string }> = [];
-  const byScene = new Map<string, { bg: MediaAsset | undefined; figures: MediaAsset[]; bgm: MediaAsset | undefined }>();
   const bgm = chapterMedia.find((asset) => asset.kind === 'audio' && asset.role === 'bgm');
   const voice = chapterMedia.find((asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(asset.role ?? ''));
   graph.scenes.forEach((scene) => {
     const bg = backgroundOf(scene, chapterMedia);
+    const cg = cgOf(scene);
     const figures = standingsOf(scene, chapterMedia);
     const sceneBgm = audioOf(scene, chapterMedia, ['bgm']) ?? bgm;
-    byScene.set(scene.id, { bg, figures, bgm: sceneBgm });
+    byScene.set(scene.id, { bg, cg, figures, bgm: sceneBgm });
     if (bg) assets.push({ file: assetFileName('bg', scene, bg, 0), url: bg.url, kind: bg.kind, role: bg.role ?? 'background', sceneId: scene.id });
+    if (cg) assets.push({ file: assetFileName('cg', scene, cg, 0), url: cg.url, kind: cg.kind, role: 'cg', sceneId: scene.id });
     figures.forEach((figure, index) => {
       assets.push({ file: assetFileName('fig', scene, figure, index), url: figure.url, kind: figure.kind, role: figure.role ?? 'standing', sceneId: scene.id });
     });
@@ -720,9 +729,12 @@ export function buildWebGalScript(graph: StoryGraph, chapterTitle: string, chapt
   for (const scene of graph.scenes) {
     const media = byScene.get(scene.id);
     lines.push(`label:${webGalSceneLabel(scene.id)};`);
-    if (media?.bg) lines.push(`changeBg:${assetFileName('bg', scene, media.bg, 0)} -next;`);
+    if (media?.cg) lines.push(`changeBg:${assetFileName('cg', scene, media.cg, 0)} -next;`);
+    else if (media?.bg) lines.push(`changeBg:${assetFileName('bg', scene, media.bg, 0)} -next;`);
     else lines.push('changeBg:none -next;');
-    if (media && media.figures.length > 0) {
+    if (media?.cg) {
+      lines.push('changeFigure:none -next;');
+    } else if (media && media.figures.length > 0) {
       media.figures.forEach((figure, index) => {
         const position = index === 0 ? '-left' : '-right';
         lines.push(`changeFigure:${assetFileName('fig', scene, figure, index)} ${position} -next;`);
@@ -732,7 +744,9 @@ export function buildWebGalScript(graph: StoryGraph, chapterTitle: string, chapt
     }
     if (media?.bgm) lines.push(`bgm:${assetFileName('bgm', scene, media.bgm, 0)};`);
     lines.push(`旁白:【${webGalChoiceText(scene.title)}】;`);
-    for (const part of paragraphs(scene.content)) lines.push(`旁白:${webGalChoiceText(part)};`);
+    for (const part of parseGalgameLines(scene.content)) {
+      lines.push(`${part.narrative ? '旁白' : webGalChoiceText(part.speaker)}:${webGalChoiceText(part.text)};`);
+    }
     lines.push('');
 
     const outgoing = graph.edges.filter((edge) => edge.from === scene.id);

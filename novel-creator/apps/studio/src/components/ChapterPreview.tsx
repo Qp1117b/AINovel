@@ -7,6 +7,7 @@ import {
   auditStatusLabel,
   buildFormatExport,
   buildFormatRepairPlan,
+  buildGalgameStagePlan,
   buildRepairWorkflowFragment,
   buildGameManifest,
   buildStoryboard,
@@ -192,6 +193,7 @@ export function ChapterPreview({
   const [typedChars, setTypedChars] = useState(0);
 
   const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
+  const galgamePlan = useMemo(() => buildGalgameStagePlan(story, chapterMedia ?? []), [story, chapterMedia]);
   const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
   const galgameSpeed = profileNumber(profiles.galgame, 'textSpeed', 28);
   const galgameDialogueOpacity = profileNumber(profiles.galgame, 'dialogueOpacity', 0.88);
@@ -903,11 +905,12 @@ export function ChapterPreview({
                 style={{ aspectRatio: `${profiles.galgame.width} / ${profiles.galgame.height}` }}
               >
                 {(() => {
-                  const assets = assetsFor(scene, chapterMedia);
-                  const background = pickImage(assets);
-                  const standings = assets.filter((asset) => asset.kind === 'image' && asset.role === 'standing').slice(0, 2);
-                  const bgm = pickAudio(assets, ['bgm']);
-                  const voice = pickAudio(assets, ['voice', 'voiceover']);
+                  const plan = galgamePlan.scenes.find((item) => item.sceneId === scene.id);
+                  const background = plan?.background;
+                  const cg = plan?.cg;
+                  const standings = plan?.figures ?? [];
+                  const bgm = plan?.bgm;
+                  const voice = plan?.voice;
                   return (
                     <>
                       <div className="gal-backdrop">
@@ -920,8 +923,15 @@ export function ChapterPreview({
                           </div>
                         )}
                       </div>
+                      {cg && (
+                        <div className="gal-cg">
+                          <img src={cg.url} alt={cg.prompt ?? '事件 CG'} />
+                          <span className="gal-cg-badge">EVENT CG</span>
+                        </div>
+                      )}
                       <div className="gal-standings">
                         {showStanding &&
+                          !cg &&
                           standings.map((asset) => (
                             <img key={asset.id} src={asset.url} alt={asset.prompt ?? '角色立绘'} />
                           ))}
@@ -1010,12 +1020,33 @@ export function ChapterPreview({
                   );
                 })()}
               </div>
+              {galgamePlan.cgGallery.length > 0 && (
+                <div className="gal-cg-gallery">
+                  <div className="gal-cg-gallery-head">
+                    <span>CG 鉴赏</span>
+                    <small>{galgamePlan.cgGallery.length} 张 · 按场景挂载</small>
+                  </div>
+                  <div className="gal-cg-thumbs">
+                    {galgamePlan.cgGallery.map((entry) => (
+                      <figure key={`${entry.sceneId}-${entry.asset.id}`}>
+                        <img src={entry.asset.url} alt={entry.caption} />
+                        <figcaption>
+                          <b>{entry.sceneId}</b>
+                          <small>{entry.caption}</small>
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="gal-caption">
                 <span>
                   演出预览：{galgameSpeed}ms/字 · 对话框 {Math.round(galgameDialogueOpacity * 100)}% · BGM{' '}
                   {Math.round(bgmVolume * 100)}% · 语音 {Math.round(voiceVolume * 100)}%
                 </span>
-                <small>点击正文可立即显示全文；演出指令层、CG 鉴赏与多结局在 V4 接。</small>
+                <small>
+                  WebGAL 导出按“角色：台词”解析；CG 仅认场景挂载的 role=cg，不再混作背景。演出指令层与多结局仍在后续。
+                </small>
               </div>
             </div>
           )}

@@ -102,3 +102,23 @@ test('形态审校：空章节明确报未成型，而不是给假高分', () =>
   assert.ok(audited.text.checks.some((item) => item.id === 'body' && item.status === 'fail'));
   assert.ok(audited.interactive.checks.some((item) => item.id === 'choices' && item.status === 'fail'));
 });
+
+test('Galgame 审校：事件 CG 不再冒充背景覆盖', () => {
+  const graph: StoryGraph = {
+    version: '1.0',
+    entry: 's1',
+    scenes: [
+      {
+        id: 's1',
+        title: 'CG 场景',
+        content: '苏婉婉：「你终于来了。」'.repeat(8),
+        media: [image('cg1', 'cg', '墓园回眸 CG')],
+      },
+    ],
+    edges: [],
+  };
+  const audited = auditChapterFormats(graph, []);
+  const background = audited.galgame.checks.find((item) => item.id === 'backgrounds');
+  assert.equal(background?.status, 'fail');
+  assert.match(background?.detail ?? '', /0\/1/);
+});

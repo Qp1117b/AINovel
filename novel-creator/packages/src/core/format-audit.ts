@@ -264,7 +264,7 @@ export function auditChapterFormats(
   ];
 
   const backgroundScenes = cover(scenes, chapterMedia, (assets) =>
-    assets.some((asset) => asset.kind === 'image' && ['background', 'cg'].includes(asset.role ?? '')),
+    assets.some((asset) => asset.kind === 'image' && ['background', 'illustration'].includes(asset.role ?? '')),
   );
   const standingScenes = cover(scenes, chapterMedia, (assets) =>
     assets.some((asset) => asset.kind === 'image' && asset.role === 'standing'),

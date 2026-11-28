@@ -137,6 +137,28 @@ test('galgame export：WebGAL label/choose/setVar 与资源清单', () => {
   assert.match(assets, /"role": "voice"/);
 });
 
+test('galgame export：场景 CG 覆盖背景与立绘，台词按角色前缀输出', () => {
+  const cgStory: StoryGraph = {
+    ...story,
+    scenes: story.scenes.map((scene) =>
+      scene.id === 's1'
+        ? {
+            ...scene,
+            content: '苏婉婉：「你终于来了。」\n她提灯站在最后一排墓碑前。',
+            media: [...(scene.media ?? []), image('cg1', 'cg', '苏婉婉回眸 CG')],
+          }
+        : scene,
+    ),
+  };
+  const script = buildWebGalScript(cgStory, '第 6 章');
+  assert.match(script, /changeBg:cg_s1_1\.png -next;/);
+  assert.match(script, /changeFigure:none -next;/);
+  assert.match(script, /苏婉婉:你终于来了。;/);
+  const bundle = buildFormatExport(cgStory, '第 6 章', 'galgame', { profiles, generatedAt });
+  const assets = JSON.parse(bundle.files.find((file) => file.name === 'assets.json')!.content);
+  assert.ok(assets.assets.some((item: { role: string }) => item.role === 'cg'));
+});
+
 test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () => {
   const bundle = buildFormatExport(story, '第 6 章', 'video', { profiles, generatedAt });
   const srt = bundle.files.find((file) => file.name.endsWith('.srt'))!.content;

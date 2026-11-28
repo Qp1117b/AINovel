@@ -181,6 +181,16 @@ export {
 } from './character-card.ts';
 export type { CharacterCard, CreateCharacterCardOptions } from './character-card.ts';
 export {
+  buildGalgameStagePlan,
+  parseGalgameLines,
+} from './galgame-stage.ts';
+export type {
+  GalgameCgEntry,
+  GalgameLine,
+  GalgameStagePlan,
+  GalgameStageScene,
+} from './galgame-stage.ts';
+export {
   FUNCTION_BINDING_PROTOCOL,
   FUNCTION_BINDING_PROTOCOLS,
   FUNCTION_BINDING_SCHEMA,
