@@ -8,6 +8,10 @@
 import { Bm25Index, snippetAround } from '../core/bm25.ts';
 import { createCharacterCard, type CharacterCard } from '../core/character-card.ts';
 import {
+  normalizeFunctionBinding,
+  type CharacterFunctionBinding,
+} from '../core/function-binding.ts';
+import {
   isPublishedChapter,
   isReviewableChapter,
   normalizeChapterState,
@@ -560,6 +564,48 @@ export class LongFormService {
     const next = cards.filter((card) => card.id !== id);
     if (next.length === cards.length) return false;
     await this.repo.putProject({ ...project, characterCards: next });
+    return true;
+  }
+
+  /** 项目函数桥绑定 */
+  async listFunctionBindings(): Promise<CharacterFunctionBinding[]> {
+    await this.init();
+    const project = await this.repo.getProject(this.options.projectId);
+    return [...(project?.functionBindings ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /** 保存一条函数绑定；同 profile/function 覆盖，最多 64 条 */
+  async saveFunctionBinding(input: unknown): Promise<CharacterFunctionBinding> {
+    await this.init();
+    const binding = normalizeFunctionBinding(input);
+    const project =
+      (await this.repo.getProject(this.options.projectId)) ?? {
+        id: this.options.projectId,
+        title: this.options.projectTitle,
+        mode: 'long',
+        createdAt: Date.now(),
+      };
+    const rest = (project.functionBindings ?? []).filter(
+      (item) => !(item.profileId === binding.profileId && item.functionId === binding.functionId),
+    );
+    await this.repo.putProject({
+      ...project,
+      functionBindings: [binding, ...rest].slice(0, 64),
+    });
+    return binding;
+  }
+
+  /** 删除一条函数绑定；返回是否真的删掉了 */
+  async deleteFunctionBinding(profileId: string, functionId: string): Promise<boolean> {
+    await this.init();
+    const project = await this.repo.getProject(this.options.projectId);
+    if (!project) return false;
+    const bindings = project.functionBindings ?? [];
+    const next = bindings.filter(
+      (item) => !(item.profileId === profileId && item.functionId === functionId),
+    );
+    if (next.length === bindings.length) return false;
+    await this.repo.putProject({ ...project, functionBindings: next });
     return true;
   }
 

@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Engine,
+  CharacterFunctionRegistry,
   MemoryContentCache,
+  buildFunctionAccess,
   createWorkflowTemplate,
   defaultFormatProfiles,
   ensureStory,
@@ -12,8 +14,10 @@ import {
   normalizeFormatProfiles,
   parseWorkflow,
   parseWorkflowTemplate,
+  registerFunctionBindings,
   summarizeWorkflowTemplate,
   type ChapterFormat,
+  type CharacterFunctionBinding,
   type ContextReport,
   type EngineEvent,
   type EntityRecord,
@@ -153,6 +157,7 @@ export function App() {
   const [longArchive, setLongArchive] = useState(0);
   const [longTotalCost, setLongTotalCost] = useState<number | null>(null);
   const [longEntities, setLongEntities] = useState<EntityRecord[]>([]);
+  const [functionBindings, setFunctionBindings] = useState<CharacterFunctionBinding[]>([]);
   const [longGate, setLongGate] = useState(true);
   const [longPending, setLongPending] = useState(false);
   const [longDraft, setLongDraft] = useState<ChapterRecord | null>(null);
@@ -364,15 +369,20 @@ export function App() {
     return new CompositeHost(textHost, new MediaHost({ providers: toMediaProviders(resource) }));
   };
 
-  const buildEngine = (host: HostPort): Engine =>
-    new Engine({
+  const buildEngine = (host: HostPort): Engine => {
+    const functions = new CharacterFunctionRegistry();
+    registerFunctionBindings(functions, functionBindings);
+    return new Engine({
       registry,
+      functions,
+      functionAccess: buildFunctionAccess(functionBindings),
       host,
       prices: toPriceRules(resource),
       budget: { limit: resource.budgetCny > 0 ? resource.budgetCny : null, warnRatio: 0.8 },
       cache: STUDIO_CACHE,
       onEvent: handleEvent,
     });
+  };
 
   const resetRunState = (): void => {
     setLogs([]);
@@ -385,14 +395,17 @@ export function App() {
   };
 
   const refreshProject = async (): Promise<void> => {
-    const [nextChapters, nextRuns, entities] = await Promise.all([
+    const [nextChapters, nextRuns, entities, project] = await Promise.all([
       repo.listChapters(PROJECT_ID),
       repo.listRuns(PROJECT_ID),
       repo.loadEntities?.(PROJECT_ID) ?? Promise.resolve([]),
+      repo.getProject(PROJECT_ID),
     ]);
     applyChapterList(nextChapters);
     setRuns(nextRuns);
-    setLongEntities(entities);    setLongArchive(entities.length);
+    setLongEntities(entities);
+    setLongArchive(entities.length);
+    setFunctionBindings(project?.functionBindings ?? []);
   };
 
   // 闸门要跨“生成草稿 → 人工通过”两次点击，服务实例必须留着；预算或资源变了才重建。
@@ -696,6 +709,33 @@ export function App() {
       } 版`,
       tone: 'warn',
     });
+  };
+
+  const saveFunctionBinding = async (
+    binding: CharacterFunctionBinding,
+  ): Promise<CharacterFunctionBinding> => {
+    const saved = await ensureLongService().saveFunctionBinding(binding);
+    setFunctionBindings((prev) => [
+      saved,
+      ...prev.filter(
+        (item) => !(item.profileId === saved.profileId && item.functionId === saved.functionId),
+      ),
+    ]);
+    // 运行中的服务持有旧 registry，下次取服务时重建
+    longServiceRef.current = null;
+    pushLog({ text: `函数桥已保存：${saved.profileId} / ${saved.functionId}`, tone: 'ok' });
+    return saved;
+  };
+
+  const deleteFunctionBinding = async (profileId: string, functionId: string): Promise<boolean> => {
+    const removed = await ensureLongService().deleteFunctionBinding(profileId, functionId);
+    if (removed) {
+      setFunctionBindings((prev) =>
+        prev.filter((item) => !(item.profileId === profileId && item.functionId === functionId)),
+      );
+      longServiceRef.current = null;
+    }
+    return removed;
   };
 
   const saveChapterProfiles = async (profiles: FormatProfiles): Promise<void> => {
@@ -1354,6 +1394,9 @@ export function App() {
             ensureLongService().saveCharacterCard(note, cardId ? { cardId } : {})
           }
           deleteCard={(id) => ensureLongService().deleteCharacterCard(id)}
+          bindings={functionBindings}
+          onSaveBinding={saveFunctionBinding}
+          onDeleteBinding={deleteFunctionBinding}
         />
       )}
 

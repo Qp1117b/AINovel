@@ -48,6 +48,8 @@ export interface EngineOptions {
   cache?: ContentCache;
   /** 角色 functions 的 handler 注册表；不填则 functions 只能投影，不能执行 */
   functions?: CharacterFunctionRegistry;
+  /** 默认的角色函数权限；可在 RunOptions.functionAccess 按运行覆盖 */
+  functionAccess?: FunctionAccessPolicy;
   prices?: PriceRule[];
   budget?: BudgetConfig;
   onEvent?: EventSink;
@@ -137,6 +139,7 @@ export class Engine {
   private readonly checkpoint: CheckpointStore;
   private readonly cache: ContentCache;
   private readonly functions: CharacterFunctionRegistry;
+  private readonly functionAccess: FunctionAccessPolicy | undefined;
   private readonly prices: PriceRule[];
   private readonly budget: BudgetConfig;
   private readonly onEvent: EventSink;
@@ -149,6 +152,7 @@ export class Engine {
     this.checkpoint = options.checkpoint ?? new MemoryCheckpointStore();
     this.cache = options.cache ?? new MemoryContentCache({ maxEntries: 0 });
     this.functions = options.functions ?? new CharacterFunctionRegistry();
+    this.functionAccess = options.functionAccess;
     this.prices = options.prices ?? [];
     this.budget = options.budget ?? { limit: null, warnRatio: 0.8 };
     this.onEvent = options.onEvent ?? (() => {});
@@ -177,6 +181,7 @@ export class Engine {
     const retry: RetryPolicy = { ...DEFAULT_RETRY, ...options.retry };
     const nodeTimeoutMs = options.nodeTimeoutMs ?? 180_000;
     const maxConcurrency = options.maxConcurrency ?? 4;
+    const functionAccess = options.functionAccess ?? this.functionAccess;
 
     const index = buildIndex(workflow);
     const outputs = new Map<string, unknown>();
@@ -227,7 +232,7 @@ export class Engine {
             vars,
             cacheNamespace: options.cacheNamespace,
             bypassCache: options.bypassCache === true,
-            functionAccess: options.functionAccess,
+            functionAccess,
             reuse,
             degraded,
           });

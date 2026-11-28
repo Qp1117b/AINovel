@@ -267,3 +267,29 @@ test('长篇服务：角色卡按项目保存、重命名保留 id、可删除',
   const project = await repo.getProject('p4');
   assert.equal(project?.characterCards?.length, 0, '删除已落库');
 });
+
+test('长篇服务：函数绑定按 profile/function 覆盖并可删除', async () => {
+  const { repo, service } = build(1200);
+  const base = {
+    profileId: 'character.su_wanwan',
+    functionId: 'guide_in_graveyard',
+    enabled: true,
+    endpoint: 'http://127.0.0.1:4319/tools/guide',
+    allowSideEffects: ['read'],
+    grantedPermissions: ['read:graveyard'],
+    updatedAt: 1000,
+  };
+  const saved = await service.saveFunctionBinding(base);
+  assert.equal(saved.profileId, 'character.su_wanwan');
+  assert.equal((await service.listFunctionBindings()).length, 1);
+
+  await service.saveFunctionBinding({ ...base, endpoint: 'http://127.0.0.1:4319/tools/guide-v2', updatedAt: 2000 });
+  const list = await service.listFunctionBindings();
+  assert.equal(list.length, 1, '同 profile/function 覆盖');
+  assert.equal(list[0]?.endpoint, 'http://127.0.0.1:4319/tools/guide-v2');
+
+  assert.equal(await service.deleteFunctionBinding(base.profileId, base.functionId), true);
+  assert.equal((await service.listFunctionBindings()).length, 0);
+  const project = await repo.getProject('p4');
+  assert.equal(project?.functionBindings?.length, 0, '删除已落库');
+});

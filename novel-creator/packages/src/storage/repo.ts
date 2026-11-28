@@ -5,6 +5,7 @@
 
 import type { ChapterState } from '../core/chapter-state.ts';
 import type { CharacterCard } from '../core/character-card.ts';
+import type { CharacterFunctionBinding } from '../core/function-binding.ts';
 import type { ContextReport } from '../core/context-budget.ts';
 import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
@@ -20,6 +21,8 @@ export interface ProjectRecord {
   createdAt: number;
   /** 项目角色库：纪要原文为事实源，最多保留 24 张 */
   characterCards?: CharacterCard[];
+  /** 角色函数到外部 HTTP 桥的显式绑定，最多 64 条 */
+  functionBindings?: CharacterFunctionBinding[];
 }
 
 export interface StoredConsistencyIssue {

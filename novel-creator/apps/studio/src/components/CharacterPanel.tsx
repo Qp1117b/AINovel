@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   CHARACTER_CARD_SCHEMA,
+  FUNCTION_BINDING_SCHEMA,
   buildCharacterCompatibilityReport,
   compileCharacterNote,
   createCharacterCard,
@@ -9,6 +10,8 @@ import {
   serializeCharacterCard,
   type CharacterCard,
   type CharacterCompatibilityReport,
+  type CharacterFunctionBinding,
+  type CharacterFunctionEffect,
 } from '@engine/core';
 
 const BLANK_NOTE = `---
@@ -168,14 +171,33 @@ function statusLabel(report: CharacterCompatibilityReport): string {
   return '被阻断';
 }
 
+const FUNCTION_EFFECTS: CharacterFunctionEffect[] = ['none', 'read', 'write', 'external'];
+const EFFECT_LABELS: Record<CharacterFunctionEffect, string> = {
+  none: 'none · 无副作用',
+  read: 'read · 只读',
+  write: 'write · 写入',
+  external: 'external · 外部',
+};
+
 interface CharacterPanelProps {
   onClose: () => void;
   loadCards?: () => Promise<CharacterCard[]>;
   saveCard?: (note: string, cardId?: string) => Promise<CharacterCard>;
   deleteCard?: (id: string) => Promise<boolean>;
+  bindings?: CharacterFunctionBinding[];
+  onSaveBinding?: (binding: CharacterFunctionBinding) => Promise<CharacterFunctionBinding>;
+  onDeleteBinding?: (profileId: string, functionId: string) => Promise<boolean>;
 }
 
-export function CharacterPanel({ onClose, loadCards, saveCard, deleteCard }: CharacterPanelProps) {
+export function CharacterPanel({
+  onClose,
+  loadCards,
+  saveCard,
+  deleteCard,
+  bindings = [],
+  onSaveBinding,
+  onDeleteBinding,
+}: CharacterPanelProps) {
   const [note, setNote] = useState(SAMPLE_NOTE);
   const [cards, setCards] = useState<CharacterCard[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -183,6 +205,13 @@ export function CharacterPanel({ onClose, loadCards, saveCard, deleteCard }: Cha
   const [saving, setSaving] = useState(false);
   const [libraryError, setLibraryError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const [bindingTarget, setBindingTarget] = useState<string | null>(null);
+  const [bindingEnabled, setBindingEnabled] = useState(true);
+  const [bindingEndpoint, setBindingEndpoint] = useState('');
+  const [bindingEffects, setBindingEffects] = useState<CharacterFunctionEffect[]>(['none', 'read']);
+  const [bindingGrants, setBindingGrants] = useState<string[]>([]);
+  const [bindingSaving, setBindingSaving] = useState(false);
+  const [bindingMessage, setBindingMessage] = useState('');
   const { profile, report, compile } = useMemo(() => {
     const result = compileCharacterNote(note, { now: 1764000000000 });
     return {
@@ -193,6 +222,75 @@ export function CharacterPanel({ onClose, loadCards, saveCard, deleteCard }: Cha
   }, [note]);
 
   const dirty = note !== baseline;
+
+  const bindingFor = (functionId: string): CharacterFunctionBinding | undefined =>
+    bindings.find((item) => item.profileId === profile.id && item.functionId === functionId);
+
+  const openBinding = (functionId: string): void => {
+    const existing = bindingFor(functionId);
+    setBindingTarget(functionId);
+    setBindingEnabled(existing?.enabled ?? true);
+    setBindingEndpoint(existing?.endpoint ?? '');
+    setBindingEffects(existing?.allowSideEffects ?? ['none', 'read']);
+    setBindingGrants(existing?.grantedPermissions ?? []);
+    setBindingMessage('');
+  };
+
+  const toggleEffect = (effect: CharacterFunctionEffect): void => {
+    setBindingEffects((prev) =>
+      prev.includes(effect) ? prev.filter((item) => item !== effect) : [...prev, effect],
+    );
+  };
+
+  const toggleGrant = (permission: string): void => {
+    setBindingGrants((prev) =>
+      prev.includes(permission)
+        ? prev.filter((item) => item !== permission)
+        : [...prev, permission],
+    );
+  };
+
+  const saveBinding = async (): Promise<void> => {
+    const target = profile.functions.find((item) => item.id === bindingTarget);
+    if (!target || !onSaveBinding) return;
+    setBindingSaving(true);
+    setBindingMessage('');
+    try {
+      const saved = await onSaveBinding({
+        schema: FUNCTION_BINDING_SCHEMA,
+        profileId: profile.id,
+        functionId: target.id,
+        enabled: bindingEnabled,
+        endpoint: bindingEndpoint.trim(),
+        allowSideEffects: bindingEffects,
+        grantedPermissions: bindingGrants,
+        updatedAt: Date.now(),
+      });
+      setBindingMessage(
+        saved.enabled ? `已保存，工作流可调用 ${saved.functionId}` : `已保存但停用 ${saved.functionId}`,
+      );
+    } catch (error) {
+      setBindingMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBindingSaving(false);
+    }
+  };
+
+  const removeBinding = async (): Promise<void> => {
+    const target = profile.functions.find((item) => item.id === bindingTarget);
+    if (!target || !onDeleteBinding) return;
+    if (!window.confirm(`删除函数桥「${target.name}」？`)) return;
+    setBindingSaving(true);
+    setBindingMessage('');
+    try {
+      await onDeleteBinding(profile.id, target.id);
+      setBindingMessage('函数桥已删除');
+    } catch (error) {
+      setBindingMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBindingSaving(false);
+    }
+  };
 
   const load = async (): Promise<void> => {
     if (!loadCards) return;
@@ -313,6 +411,8 @@ export function CharacterPanel({ onClose, loadCards, saveCard, deleteCard }: Cha
       setLibraryError(error instanceof Error ? error.message : String(error));
     }
   };
+
+  const bindingFunction = profile.functions.find((item) => item.id === bindingTarget);
 
   return (
     <section className="character-panel" role="dialog" aria-label="角色卡设计纪要与工作流对接">
@@ -446,6 +546,117 @@ export function CharacterPanel({ onClose, loadCards, saveCard, deleteCard }: Cha
             )}
             {compile.missingSlots.length > 0 && (
               <div className="character-note-line warn">缺关键槽：{compile.missingSlots.join(', ')}</div>
+            )}
+          </div>
+
+          <div className="character-function-lab">
+            <div className="character-pane-label">
+              <span>函数接入 · 宿主桥</span>
+              <span>{profile.functions.length} 个声明 / {bindings.filter((item) => item.profileId === profile.id).length} 条绑定</span>
+            </div>
+            {profile.functions.length === 0 && (
+              <div className="character-function-empty">
+                纪要的「## 功能」还没有 JSON 声明。先写 functions，才谈授权与执行。
+              </div>
+            )}
+            {profile.functions.map((fn) => {
+              const binding = bindingFor(fn.id);
+              const interfaces = profile.interfaces.filter((item) =>
+                item.functionIds.includes(fn.id),
+              );
+              return (
+                <div className="character-function-row" key={fn.id}>
+                  <div className="character-function-main">
+                    <b>{fn.name}</b>
+                    <small>
+                      {fn.id} · {fn.sideEffect} · 权限{' '}
+                      {fn.permissions.length > 0 ? fn.permissions.join(' / ') : '无'}
+                    </small>
+                    <small className="soft">
+                      接口 {interfaces.map((item) => `${item.name}(${item.protocol})`).join('、') || '未声明'}
+                    </small>
+                  </div>
+                  <span className={`character-function-state ${binding?.enabled ? 'on' : binding ? 'off' : 'none'}`}>
+                    {binding?.enabled ? '已接入' : binding ? '已停用' : '未接入'}
+                  </span>
+                  <button className="ghost" onClick={() => openBinding(fn.id)}>
+                    {binding ? '编辑' : '配置'}
+                  </button>
+                </div>
+              );
+            })}
+
+            {bindingFunction && (
+              <div className="character-function-editor">
+                <div className="character-function-editor-head">
+                  <b>{bindingFunction.name}</b>
+                  <span>{bindingFunction.permissions.join(' / ') || '无需权限'}</span>
+                </div>
+                <label className="character-function-field">
+                  <span>HTTP 端点（POST JSON，返回 {'{ value }'} 或原始 JSON）</span>
+                  <input
+                    value={bindingEndpoint}
+                    placeholder="http://127.0.0.1:4319/tools/guide"
+                    spellCheck={false}
+                    onChange={(event) => setBindingEndpoint(event.target.value)}
+                  />
+                </label>
+                <div className="character-function-effects">
+                  <span>允许副作用</span>
+                  {FUNCTION_EFFECTS.map((effect) => (
+                    <label key={effect}>
+                      <input
+                        type="checkbox"
+                        checked={bindingEffects.includes(effect)}
+                        onChange={() => toggleEffect(effect)}
+                      />
+                      {EFFECT_LABELS[effect]}
+                    </label>
+                  ))}
+                </div>
+                <div className="character-function-effects">
+                  <span>授予权限</span>
+                  {bindingFunction.permissions.length === 0 && <small>该函数未声明权限</small>}
+                  {bindingFunction.permissions.map((permission) => (
+                    <label key={permission}>
+                      <input
+                        type="checkbox"
+                        checked={bindingGrants.includes(permission)}
+                        onChange={() => toggleGrant(permission)}
+                      />
+                      {permission}
+                    </label>
+                  ))}
+                </div>
+                <label className="character-function-check">
+                  <input
+                    type="checkbox"
+                    checked={bindingEnabled}
+                    onChange={(event) => setBindingEnabled(event.target.checked)}
+                  />
+                  启用并在工作流注册 handler
+                </label>
+                {bindingMessage && <div className="character-function-msg">{bindingMessage}</div>}
+                <div className="character-function-actions">
+                  <button
+                    className="ghost"
+                    disabled={!onSaveBinding || bindingSaving || bindingEndpoint.trim() === '' || bindingEffects.length === 0}
+                    onClick={() => void saveBinding()}
+                  >
+                    {bindingSaving ? '保存中…' : '保存接入'}
+                  </button>
+                  <button
+                    className="ghost"
+                    disabled={!onDeleteBinding || bindingSaving || !bindingFor(bindingFunction.id)}
+                    onClick={() => void removeBinding()}
+                  >
+                    删除绑定
+                  </button>
+                  <button className="ghost" onClick={() => setBindingTarget(null)}>
+                    收起
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>

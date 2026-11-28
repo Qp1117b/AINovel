@@ -25,6 +25,8 @@ export interface FunctionAccessPolicy {
   allowSideEffects?: CharacterFunctionEffect[];
   /** 已授予的权限字符串；函数声明的每个 permission 都必须在这里 */
   grantedPermissions?: string[];
+  /** 按 `profileId/functionId` 覆盖上面的全局策略 */
+  byFunction?: Record<string, FunctionAccessPolicy>;
 }
 
 export interface FunctionCallContext {
@@ -57,7 +59,7 @@ export interface FunctionCallResult {
 const DEFAULT_SIDE_EFFECTS: CharacterFunctionEffect[] = ['none', 'read'];
 
 export function defaultFunctionAccess(): Required<FunctionAccessPolicy> {
-  return { allowSideEffects: [...DEFAULT_SIDE_EFFECTS], grantedPermissions: [] };
+  return { allowSideEffects: [...DEFAULT_SIDE_EFFECTS], grantedPermissions: [], byFunction: {} };
 }
 
 function keyOf(profileId: string, functionId: string): string {
@@ -116,6 +118,15 @@ function permissionProblems(definition: CharacterFunction, access: FunctionAcces
   return definition.permissions.filter((permission) => !granted.has(permission));
 }
 
+/** 取 `profileId/functionId` 的局部授权；没有则回落到全局策略 */
+export function scopedFunctionAccess(
+  access: FunctionAccessPolicy,
+  profileId: string,
+  functionId: string,
+): FunctionAccessPolicy {
+  return access.byFunction?.[`${profileId}/${functionId}`] ?? access;
+}
+
 /**
  * 调用一个已声明 function。所有失败都映射成 EngineError，
  * 让工作流仍然走统一的节点错误与降级策略。
@@ -139,7 +150,11 @@ export async function invokeCharacterFunction(args: InvokeFunctionArgs): Promise
     );
   }
 
-  const access = args.access ?? defaultFunctionAccess();
+  const access = scopedFunctionAccess(
+    args.access ?? defaultFunctionAccess(),
+    args.profile.id,
+    args.functionId,
+  );
   const missingPermissions = permissionProblems(definition, access);
   if (missingPermissions.length > 0) {
     throw new EngineError(

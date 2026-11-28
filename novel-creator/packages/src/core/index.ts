@@ -23,6 +23,7 @@ export {
   CharacterFunctionRegistry,
   defaultFunctionAccess,
   invokeCharacterFunction,
+  scopedFunctionAccess,
 } from './function-registry.ts';
 export type {
   CharacterFunctionHandler,
@@ -147,6 +148,8 @@ export type {
   CharacterCapability,
   CharacterIdentity,
   CharacterImportResult,
+  CharacterFunction,
+  CharacterFunctionEffect,
   CharacterKind,
   CharacterKnowledge,
   CharacterNarrative,
@@ -177,6 +180,18 @@ export {
   serializeCharacterCard,
 } from './character-card.ts';
 export type { CharacterCard, CreateCharacterCardOptions } from './character-card.ts';
+export {
+  FUNCTION_BINDING_PROTOCOL,
+  FUNCTION_BINDING_SCHEMA,
+  buildFunctionAccess,
+  buildHttpFunctionHandler,
+  normalizeFunctionBinding,
+  registerFunctionBindings,
+} from './function-binding.ts';
+export type {
+  CharacterFunctionBinding,
+  HttpFunctionBridgeOptions,
+} from './function-binding.ts';
 export {
   CHARACTER_TARGET_CONTRACTS,
   buildCharacterCompatibilityReport,
