@@ -14,7 +14,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 
-import type { NodeInstance, NodeSpec, Port, Workflow } from '@engine/core';
+import type { NodeInstance, NodeSpec, Port, Workflow, WorkflowTemplateSummary } from '@engine/core';
 import { layeredLayout } from '../layout';
 
 export type NodeStatus = 'idle' | 'running' | 'done' | 'degraded' | 'failed' | 'reused';
@@ -134,6 +134,10 @@ interface Props {
   fitToken?: number;
   /** 与 fitToken 配合：只把新插入片段纳入视野，避免缩到整张图 */
   fitNodeIds?: string[];
+  templates: WorkflowTemplateSummary[];
+  onSaveTemplate: (name: string) => void;
+  onApplyTemplate: (templateId: string) => void;
+  onDeleteTemplate: (templateId: string) => void;
 }
 
 export function CanvasView({
@@ -152,8 +156,14 @@ export function CanvasView({
   onResetWorkflow,
   fitToken,
   fitNodeIds,
+  templates,
+  onSaveTemplate,
+  onApplyTemplate,
+  onDeleteTemplate,
 }: Props) {
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<'nodes' | 'templates'>('nodes');
+  const [templateName, setTemplateName] = useState('');
   const [query, setQuery] = useState('');
   const flowRef = useRef<ReactFlowInstance<StudioNode, Edge> | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -276,6 +286,15 @@ export function CanvasView({
               删除选中
             </button>
           )}
+          <button
+            className="ghost"
+            onClick={() => {
+              setLibraryTab('templates');
+              setLibraryOpen(true);
+            }}
+          >
+            模板库 {templates.length > 0 ? `· ${templates.length}` : ''}
+          </button>
           <button className="primary" onClick={() => setLibraryOpen((open) => !open)}>
             节点库
           </button>
@@ -321,37 +340,129 @@ export function CanvasView({
           <aside className="node-library" onMouseDown={(e) => e.stopPropagation()}>
             <header>
               <div>
-                <b>节点库</b>
-                <small>点击插入画布；参数在右侧属性面板编辑</small>
+                <b>{libraryTab === 'nodes' ? '节点库' : '工作流模板'}</b>
+                <small>
+                  {libraryTab === 'nodes'
+                    ? '点击插入画布；参数在右侧属性面板编辑'
+                    : '保存整张画布，插入时自动改 id 并只框选新片段'}
+                </small>
               </div>
               <button className="ghost rp-close" onClick={() => setLibraryOpen(false)}>
                 ×
               </button>
             </header>
-            <input
-              className="node-search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索节点 / 类型"
-              spellCheck={false}
-            />
-            <div className="node-list">
-              {groups.map(([category, list]) => (
-                <section key={category}>
-                  <h4>{CATEGORY_LABELS[category] ?? category}</h4>
-                  {list.map((spec) => (
-                    <button key={spec.type} className="node-entry" onClick={() => addNode(spec.type)}>
-                      <span>{spec.name}</span>
-                      <small>{spec.type}</small>
-                      <em>{spec.description}</em>
-                    </button>
-                  ))}
-                </section>
-              ))}
-              {groups.length === 0 && <div className="empty">没有匹配节点</div>}
+
+            <div className="library-tabs">
+              <button
+                className={libraryTab === 'nodes' ? 'active' : ''}
+                onClick={() => setLibraryTab('nodes')}
+              >
+                节点
+              </button>
+              <button
+                className={libraryTab === 'templates' ? 'active' : ''}
+                onClick={() => setLibraryTab('templates')}
+              >
+                模板 · {templates.length}
+              </button>
             </div>
+
+            {libraryTab === 'nodes' ? (
+              <>
+                <input
+                  className="node-search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="搜索节点 / 类型"
+                  spellCheck={false}
+                />
+                <div className="node-list">
+                  {groups.map(([category, list]) => (
+                    <section key={category}>
+                      <h4>{CATEGORY_LABELS[category] ?? category}</h4>
+                      {list.map((spec) => (
+                        <button key={spec.type} className="node-entry" onClick={() => addNode(spec.type)}>
+                          <span>{spec.name}</span>
+                          <small>{spec.type}</small>
+                          <em>{spec.description}</em>
+                        </button>
+                      ))}
+                    </section>
+                  ))}
+                  {groups.length === 0 && <div className="empty">没有匹配节点</div>}
+                </div>
+              </>
+            ) : (
+              <div className="template-pane">
+                <form
+                  className="template-save"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const name = templateName.trim();
+                    if (!name) return;
+                    onSaveTemplate(name);
+                    setTemplateName('');
+                  }}
+                >
+                  <input
+                    value={templateName}
+                    onChange={(event) => setTemplateName(event.target.value)}
+                    placeholder="模板名，例如「游戏补齐样片」"
+                    maxLength={40}
+                    spellCheck={false}
+                  />
+                  <button className="primary" type="submit" disabled={!templateName.trim()}>
+                    保存当前画布
+                  </button>
+                </form>
+                <p className="template-hint">
+                  模板只存节点、连线与入口，不存运行状态和产物；相同模板可反复插入，节点 id 会自动加后缀避让。
+                </p>
+                <div className="template-list">
+                  {templates.length === 0 && (
+                    <div className="empty">还没有模板。先把画布调顺，再保存成可复用的起点。</div>
+                  )}
+                  {templates.map((template) => (
+                    <article className="template-entry" key={template.id}>
+                      <header>
+                        <b>{template.name}</b>
+                        <small>
+                          {template.nodeCount} 节点 · {template.connectionCount} 连线 ·{' '}
+                          {new Date(template.createdAt).toLocaleString('zh-CN', {
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </small>
+                      </header>
+                      {template.description && <p>{template.description}</p>}
+                      <div className="template-actions">
+                        <button
+                          className="primary"
+                          onClick={() => {
+                            onApplyTemplate(template.id);
+                            setLibraryOpen(false);
+                          }}
+                        >
+                          插入画布
+                        </button>
+                        <button className="ghost" onClick={() => onDeleteTemplate(template.id)}>
+                          删除
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <footer>
-              <span>新增节点默认不连线；运行前需补齐必填端口。</span>
+              <span>
+                {libraryTab === 'nodes'
+                  ? '新增节点默认不连线；运行前需补齐必填端口。'
+                  : `最多保留 16 个模板；当前 ${templates.length} 个。`}
+              </span>
               <button className="ghost" onClick={onResetWorkflow}>
                 重置为迁移图
               </button>

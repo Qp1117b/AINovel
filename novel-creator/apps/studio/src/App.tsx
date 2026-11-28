@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Engine,
   MemoryContentCache,
+  createWorkflowTemplate,
   defaultFormatProfiles,
   ensureStory,
   isPublishedChapter,
@@ -10,6 +11,8 @@ import {
   normalizeFormats,
   normalizeFormatProfiles,
   parseWorkflow,
+  parseWorkflowTemplate,
+  summarizeWorkflowTemplate,
   type ChapterFormat,
   type ContextReport,
   type EngineEvent,
@@ -24,6 +27,8 @@ import {
   type RepairWorkflowFragment,
   type StoryGraph,
   type Workflow,
+  type WorkflowTemplate,
+  type WorkflowTemplateSummary,
 } from '@engine/core';
 import { createDefaultRegistry } from '@engine/nodes';
 import { MockHost } from '@engine/mock';
@@ -73,6 +78,7 @@ const PROJECT_ID = 'novel-demo';
 const WORLDBOOK = '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。';
 const WORKFLOW_KEY = 'novel-studio.workflow.v1';
 const FORMAT_DEFAULTS_KEY = 'novel-studio.format-defaults.v1';
+const TEMPLATES_KEY = 'novel-studio.workflow-templates.v1';
 const IDLE_PROBE: ProbeState = { status: 'idle', message: '尚未检测', models: [] };
 
 function loadFormatDefaults(): FormatProfiles {
@@ -92,6 +98,24 @@ function loadSavedWorkflow(fallback: Workflow): Workflow {
     return parseWorkflow(JSON.parse(raw));
   } catch {
     return fallback;
+  }
+}
+
+function loadWorkflowTemplates(): WorkflowTemplate[] {
+  try {
+    const raw = localStorage.getItem(TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item) => {
+      try {
+        return [parseWorkflowTemplate(item)];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
   }
 }
 
@@ -144,8 +168,26 @@ export function App() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [formatDefaults, setFormatDefaults] = useState<FormatProfiles>(() => loadFormatDefaults());
+  const [templates, setTemplates] = useState<WorkflowTemplate[]>(() => loadWorkflowTemplates());
   const [canvasFitToken, setCanvasFitToken] = useState(0);
   const [canvasFitNodes, setCanvasFitNodes] = useState<string[]>([]);
+  const templateSummaries: WorkflowTemplateSummary[] = templates.map(summarizeWorkflowTemplate);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TEMPLATES_KEY, JSON.stringify(templates));
+    } catch {
+      /* localStorage 不可用时只保留内存模板 */
+    }
+  }, [templates]);
+
+  useEffect(() => {
+    const ids = pendingFitRef.current;
+    if (!ids) return;
+    pendingFitRef.current = null;
+    setCanvasFitNodes(ids);
+    setCanvasFitToken((token) => token + 1);
+  }, [workflow]);
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -156,6 +198,7 @@ export function App() {
   const registry = useMemo(() => createDefaultRegistry(), []);
   const repo = useMemo(() => new IndexedDbRepo(), []);
   const controllerRef = useRef<AbortController | null>(null);
+  const pendingFitRef = useRef<string[] | null>(null);
   const longServiceRef = useRef<{ service: LongFormService; budget: number; signature: string } | null>(null);
 
   const applyChapterList = (all: ChapterRecord[]): void => {
@@ -786,7 +829,9 @@ export function App() {
     return id;
   };
 
-  const insertRepairWorkflow = (fragment: RepairWorkflowFragment): void => {
+  const insertFragment = (
+    fragment: Pick<RepairWorkflowFragment, 'name' | 'entry' | 'nodes' | 'connections'>,
+  ): void => {
     setWorkflow((prev) => {
       const layout = layeredLayout(prev);
       const maxY = Math.max(0, ...Object.values(layout).map((point) => point.y));
@@ -833,18 +878,57 @@ export function App() {
           to: `${idMap.get(toNode) ?? toNode}:${toPort}`,
         };
       });
+      pendingFitRef.current = nodes.map((node) => node.id);
       return {
         ...prev,
         nodes: [...prev.nodes, ...nodes],
         connections: [...prev.connections, ...connections],
       };
     });
-    setCanvasFitNodes(fragment.nodes.map((node) => node.id));
-    setCanvasFitToken((token) => token + 1);
     pushLog({
       text: `已插入「${fragment.name}」：${fragment.nodes.length} 个节点 / ${fragment.connections.length} 条连线；请检查提示词与媒体供应商`,
       tone: 'ok',
     });
+  };
+
+  const insertRepairWorkflow = (fragment: RepairWorkflowFragment): void => insertFragment(fragment);
+
+  const saveWorkflowTemplate = (name: string): void => {
+    try {
+      const template = createWorkflowTemplate(workflow, { name });
+      setTemplates((prev) => [template, ...prev].slice(0, 16));
+      pushLog({
+        text: `已保存模板「${template.name}」：${template.nodes.length} 个节点 / ${template.connections.length} 条连线`,
+        tone: 'ok',
+      });
+    } catch (error) {
+      pushLog({
+        text: `模板保存失败：${error instanceof Error ? error.message : String(error)}`,
+        tone: 'err',
+      });
+    }
+  };
+
+  const applyWorkflowTemplate = (templateId: string): void => {
+    const template = templates.find((item) => item.id === templateId);
+    if (!template) {
+      pushLog({ text: '模板不存在或已删除', tone: 'warn' });
+      return;
+    }
+    insertFragment({
+      name: template.name,
+      entry: template.entries[0]!,
+      nodes: template.nodes,
+      connections: template.connections,
+    });
+  };
+
+  const deleteWorkflowTemplate = (templateId: string): void => {
+    const target = templates.find((item) => item.id === templateId);
+    if (!target) return;
+    if (!window.confirm(`删除模板「${target.name}」？画布上已插入的节点不受影响。`)) return;
+    setTemplates((prev) => prev.filter((item) => item.id !== templateId));
+    pushLog({ text: `已删除模板「${target.name}」`, tone: 'plain' });
   };
 
   const moveNode = (nodeId: string, position: { x: number; y: number }): void => {
@@ -1052,6 +1136,10 @@ export function App() {
             onResetWorkflow={resetWorkflow}
             fitToken={canvasFitToken}
             fitNodeIds={canvasFitNodes}
+            templates={templateSummaries}
+            onSaveTemplate={saveWorkflowTemplate}
+            onApplyTemplate={applyWorkflowTemplate}
+            onDeleteTemplate={deleteWorkflowTemplate}
           />
         </Suspense>
       ) : (

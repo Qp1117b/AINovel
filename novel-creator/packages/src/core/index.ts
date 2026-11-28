@@ -116,6 +116,19 @@ export type {
 } from './format-repair.ts';
 export { buildRepairWorkflowFragment } from './format-repair-workflow.ts';
 export type { RepairWorkflowFragment, RepairWorkflowOptions } from './format-repair-workflow.ts';
+export {
+  WORKFLOW_TEMPLATE_SCHEMA,
+  createWorkflowTemplate,
+  instantiateWorkflowTemplate,
+  parseWorkflowTemplate,
+  serializeWorkflowTemplate,
+  summarizeWorkflowTemplate,
+} from './workflow-template.ts';
+export type {
+  InstantiatedTemplate,
+  WorkflowTemplate,
+  WorkflowTemplateSummary,
+} from './workflow-template.ts';
 export { buildAllFormatExports, buildFormatExport, buildWebGalScript } from './format-export.ts';
 export type { ExportFile, FormatExportBundle, FormatExportOptions, FormatExportQuality } from './format-export.ts';
 export { buildZip } from './zip.ts';

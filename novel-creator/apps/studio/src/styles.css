@@ -2109,6 +2109,108 @@ button.ghost {
   color: #7d8598;
   font-size: 10px;
 }
+.library-tabs {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 6px;
+  border-bottom: 1px solid #1d2431;
+}
+.library-tabs button {
+  flex: 1;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid #242c3c;
+  background: #0b0f17;
+  color: #7f8ba3;
+  font-size: 10.5px;
+}
+.library-tabs button.active {
+  border-color: #4d63a0;
+  background: #162033;
+  color: #dbe4ff;
+}
+.template-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.template-save {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 12px 14px 6px;
+}
+.template-save input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid #242c3c;
+  background: #090c12;
+  color: #d7dbe6;
+  font-size: 10.5px;
+}
+.template-save input:focus {
+  outline: none;
+  border-color: #485b96;
+}
+.template-save button {
+  flex: none;
+  padding: 0 10px;
+  font-size: 10px;
+}
+.template-hint {
+  flex: none;
+  margin: 0;
+  padding: 2px 14px 8px;
+  color: #6f788b;
+  font-size: 9px;
+  line-height: 1.6;
+}
+.template-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+.template-entry {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid #232b3a;
+  background: #10151f;
+}
+.template-entry header b {
+  display: block;
+  color: #e2e7f2;
+  font-size: 11.5px;
+}
+.template-entry header small {
+  display: block;
+  margin-top: 2px;
+  color: #6f7b91;
+  font-size: 9px;
+}
+.template-entry p {
+  margin: 5px 0 8px;
+  color: #8790a3;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+.template-actions {
+  display: flex;
+  gap: 6px;
+}
+.template-actions button {
+  flex: 1;
+  height: 27px;
+  font-size: 10px;
+}
 .node-search {
   flex: none;
   margin: 12px 14px 6px;
