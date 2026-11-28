@@ -36,6 +36,7 @@ import type { NodeStatus } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
 import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPanel';
 import { ChapterFormsPanel } from './components/ChapterFormsPanel';
+import { ChapterPreview } from './components/ChapterPreview';
 import { BranchEditor } from './components/BranchEditor';
 import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
@@ -119,6 +120,7 @@ export function App() {
   const [longMediaError, setLongMediaError] = useState('');
   const [formatBusy, setFormatBusy] = useState(false);
   const [branchOpen, setBranchOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -975,6 +977,7 @@ export function App() {
               busy={formatBusy}
               onToggle={(format) => void toggleChapterFormat(format)}
               onEditStory={() => setBranchOpen(true)}
+              onPreview={() => setPreviewOpen(true)}
             />
           )}
           <div className="panel-head">
@@ -1066,6 +1069,17 @@ export function App() {
           story={displayStory}
           onSave={saveChapterStory}
           onClose={() => setBranchOpen(false)}
+        />
+      )}
+
+      {previewOpen && displayChapter && displayStory && (
+        <ChapterPreview
+          chapterTitle={displayChapter.title}
+          chapterIndex={displayChapter.index}
+          chapterMedia={displayChapter.media}
+          formats={displayFormats}
+          story={displayStory}
+          onClose={() => setPreviewOpen(false)}
         />
       )}
 

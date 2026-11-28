@@ -51,6 +51,7 @@ export {
   ensureStory,
   linearizeStory,
   mainlineSceneIds,
+  mainlineScenes,
   normalizeFormats,
   outgoingEdges,
   reachableSceneIds,
@@ -67,6 +68,8 @@ export type {
   StoryScene,
   StoryVariable,
 } from './story.ts';
+export { buildGameManifest, buildStoryboard, sceneDuration } from './story-export.ts';
+export type { GameChoice, GameManifest, GameScene, StoryboardShot } from './story-export.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export type {

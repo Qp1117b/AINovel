@@ -264,13 +264,16 @@ export function mainlineSceneIds(graph: StoryGraph): string[] {
   return path;
 }
 
+/** 主线场景对象，供阅读器、分镜、游戏导出共用 */
+export function mainlineScenes(graph: StoryGraph): StoryScene[] {
+  return mainlineSceneIds(graph)
+    .map((sceneId) => graph.scenes.find((item) => item.id === sceneId))
+    .filter((scene): scene is StoryScene => Boolean(scene));
+}
+
 /** 纯文本/主线预览：只沿一条路线走，不把所有分支拼在一起 */
 export function linearizeStory(graph: StoryGraph): string {
-  return mainlineSceneIds(graph)
-    .map((sceneId) => {
-      const scene = graph.scenes.find((item) => item.id === sceneId);
-      return scene ? `## ${scene.title}\n\n${scene.content}` : '';
-    })
-    .filter(Boolean)
+  return mainlineScenes(graph)
+    .map((scene) => `## ${scene.title}\n\n${scene.content}`)
     .join('\n\n');
 }

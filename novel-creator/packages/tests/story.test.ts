@@ -2,12 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildGameManifest,
+  buildStoryboard,
   defaultStory,
   ensureStory,
   evaluateCondition,
   linearizeStory,
   mainlineSceneIds,
+  mainlineScenes,
   normalizeFormats,
+  sceneDuration,
   validateStory,
   StoryPlayer,
 } from '../src/core/index.ts';
@@ -127,6 +131,61 @@ test('主线线性化：只沿一条路线走，不把分支拼在一起', () =>
   assert.ok(text.includes('她伸手拉住了他'));
   assert.ok(text.includes('门开了'));
   assert.ok(!text.includes('他独自走进雨里'));
+});
+
+test('主线场景：文本、视频、游戏共用同一条路线', () => {
+  assert.deepEqual(
+    mainlineScenes(branching).map((scene) => scene.id),
+    ['s1', 's2', 's4'],
+  );
+  assert.equal(sceneDuration(''), 4);
+  assert.equal(sceneDuration('字'.repeat(220)), 12);
+
+  const shots = buildStoryboard(branching);
+  assert.equal(shots.length, 3);
+  assert.equal(shots[0]?.sceneId, 's1');
+  assert.equal(shots[1]?.sceneId, 's2');
+  assert.equal(shots[2]?.sceneId, 's4');
+  assert.ok(shots.every((shot) => shot.duration >= 4));
+});
+
+test('游戏导出：场景、选择、变量和结局标记完整', () => {
+  const manifest = buildGameManifest(branching, '墓碑试炼');
+  assert.equal(manifest.schema, 'novel-creator/godot@1');
+  assert.equal(manifest.engine, 'godot-4');
+  assert.equal(manifest.chapter, '墓碑试炼');
+  assert.equal(manifest.entry, 's1');
+  assert.equal(manifest.stats.scenes, 4);
+  assert.equal(manifest.stats.choices, 3);
+  assert.equal(manifest.stats.variables, 2);
+  assert.deepEqual(manifest.scenes.find((scene) => scene.id === 's1')?.choices.map((choice) => choice.label), ['帮她', '离开']);
+  assert.equal(manifest.scenes.find((scene) => scene.id === 's3')?.ending, true);
+  assert.equal(JSON.parse(JSON.stringify(manifest)).scenes.length, 4);
+});
+
+test('分镜与游戏清单：场景媒体按 role 带出', () => {
+  const withMedia: StoryGraph = {
+    version: '1.0',
+    entry: 'm1',
+    scenes: [
+      {
+        id: 'm1',
+        title: '带媒体的场景',
+        content: '雨停在墓碑前。',
+        media: [
+          { id: 'bg', kind: 'image', url: 'https://example.com/bg.png', mime: 'image/png', provider: 'mock', model: 'image', role: 'background', createdAt: 1 },
+          { id: 'voice', kind: 'audio', url: 'https://example.com/voice.mp3', mime: 'audio/mpeg', provider: 'mock', model: 'tts', role: 'voice', createdAt: 1 },
+          { id: 'clip', kind: 'video', url: 'https://example.com/clip.mp4', mime: 'video/mp4', provider: 'mock', model: 'video', role: 'clip', createdAt: 1 },
+        ],
+      },
+    ],
+    edges: [],
+  };
+  const shot = buildStoryboard(withMedia)[0];
+  assert.equal(shot?.image?.id, 'bg');
+  assert.equal(shot?.voice?.id, 'voice');
+  assert.equal(shot?.clip?.id, 'clip');
+  assert.equal(buildGameManifest(withMedia, '媒体章').stats.media, 3);
 });
 
 test('normalizeFormats：六种形态多选，空值回退文本', () => {

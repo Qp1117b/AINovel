@@ -1,0 +1,631 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CHAPTER_FORMATS,
+  StoryPlayer,
+  buildGameManifest,
+  buildStoryboard,
+  mainlineScenes,
+  normalizeFormats,
+  type ChapterFormat,
+  type GameManifest,
+  type MediaAsset,
+  type StoryChoice,
+  type StoryGraph,
+  type StoryPlayerState,
+  type StoryScene,
+} from '@engine/core';
+
+interface Props {
+  chapterTitle: string;
+  chapterIndex: number;
+  chapterMedia?: MediaAsset[];
+  formats: ChapterFormat[] | undefined;
+  story: StoryGraph;
+  onClose: () => void;
+}
+
+const IMAGE_ROLES = ['illustration', 'background', 'cg'];
+const SAVE_PREFIX = 'novel-studio.story-save.v1.';
+
+function assetsFor(scene: StoryScene, chapterMedia: MediaAsset[] | undefined): MediaAsset[] {
+  return [...(scene.media ?? []), ...(chapterMedia ?? [])];
+}
+
+function pickImage(assets: MediaAsset[]): MediaAsset | undefined {
+  return assets.find((asset) => asset.kind === 'image' && IMAGE_ROLES.includes(asset.role ?? 'illustration'));
+}
+
+function pickAudio(assets: MediaAsset[], roles: string[]): MediaAsset | undefined {
+  return assets.find((asset) => asset.kind === 'audio' && roles.includes(asset.role ?? ''));
+}
+
+function paragraphs(text: string) {
+  const blocks = text.split(/\n+/).map((part) => part.trim()).filter(Boolean);
+  return blocks.length > 0 ? blocks : ['本场景还没有正文。'];
+}
+
+function clock(seconds: number): string {
+  const value = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+}
+
+function Artwork({
+  asset,
+  label,
+  compact = false,
+}: {
+  asset?: MediaAsset;
+  label: string;
+  compact?: boolean;
+}) {
+  return asset ? (
+    <img className={compact ? 'cp-art compact' : 'cp-art'} src={asset.url} alt={asset.prompt ?? label} loading="lazy" />
+  ) : (
+    <div className={`cp-art-empty${compact ? ' compact' : ''}`}>
+      <b>{label}</b>
+      <small>待生成 · 媒体会绑定到 sceneId + role</small>
+    </div>
+  );
+}
+
+export function ChapterPreview({
+  chapterTitle,
+  chapterIndex,
+  chapterMedia,
+  formats,
+  story,
+  onClose,
+}: Props) {
+  const available = normalizeFormats(formats);
+  const [format, setFormat] = useState<ChapterFormat>(available[0] ?? 'text');
+  const spec = CHAPTER_FORMATS.find((item) => item.id === format) ?? CHAPTER_FORMATS[0]!;
+  const mainline = useMemo(() => mainlineScenes(story), [story]);
+  const shots = useMemo(() => buildStoryboard(story), [story]);
+  const playerRef = useRef<StoryPlayer>(new StoryPlayer(story));
+  const [runtime, setRuntime] = useState<StoryPlayerState>(() => playerRef.current.getState());
+  const [runtimeError, setRuntimeError] = useState('');
+  const [notice, setNotice] = useState('');
+  const saveKey = `${SAVE_PREFIX}${chapterIndex}`;
+  const [hasSave, setHasSave] = useState(() => {
+    try {
+      return Boolean(localStorage.getItem(saveKey));
+    } catch {
+      return false;
+    }
+  });
+  const [videoTick, setVideoTick] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+
+  const scene = story.scenes.find((item) => item.id === runtime.sceneId) ?? story.scenes[0];
+  const choices = useMemo<StoryChoice[]>(() => playerRef.current.choices(), [runtime]);
+  const ending = choices.length === 0;
+  const locked = choices.length > 0 && choices.every((choice) => !choice.enabled);
+  const totalVideo = shots.reduce((sum, shot) => sum + shot.duration, 0);
+  const videoCursor = useMemo(() => {
+    let start = 0;
+    for (const shot of shots) {
+      if (videoTick < start + shot.duration || shot === shots[shots.length - 1]) {
+        return { shot, start, elapsed: Math.max(0, videoTick - start) };
+      }
+      start += shot.duration;
+    }
+    return { shot: shots[0], start: 0, elapsed: 0 };
+  }, [shots, videoTick]);
+
+  useEffect(() => {
+    if (format !== 'video' || !videoPlaying) return;
+    const timer = setInterval(() => setVideoTick((tick) => Math.min(totalVideo, tick + 1)), 1000);
+    return () => clearInterval(timer);
+  }, [format, totalVideo, videoPlaying]);
+
+  useEffect(() => {
+    if (format === 'video' && videoPlaying && videoTick >= totalVideo) setVideoPlaying(false);
+  }, [format, totalVideo, videoPlaying, videoTick]);
+
+  const choose = (edgeId: string): void => {
+    try {
+      setRuntime(playerRef.current.choose(edgeId));
+      setRuntimeError('');
+      setNotice('');
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const back = (): void => {
+    const previous = playerRef.current.back();
+    if (!previous) {
+      setRuntimeError('已经回到本章开头。');
+      return;
+    }
+    setRuntime(previous);
+    setRuntimeError('');
+  };
+
+  const restart = (): void => {
+    playerRef.current = new StoryPlayer(story);
+    setRuntime(playerRef.current.getState());
+    setRuntimeError('');
+    setNotice('');
+  };
+
+  const saveProgress = (): void => {
+    try {
+      localStorage.setItem(saveKey, JSON.stringify(runtime));
+      setHasSave(true);
+      setNotice('进度已存到本地');
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const loadProgress = (): void => {
+    try {
+      const raw = localStorage.getItem(saveKey);
+      if (!raw) {
+        setRuntimeError('没有找到本章存档。');
+        return;
+      }
+      const saved = JSON.parse(raw) as StoryPlayerState;
+      playerRef.current.restore(saved);
+      setRuntime(playerRef.current.getState());
+      setRuntimeError('');
+      setNotice('已读取本地存档');
+    } catch (error) {
+      setRuntimeError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const downloadManifest = (manifest: GameManifest): void => {
+    const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${chapterTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '-') || 'chapter'}-godot.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const seekShot = (index: number): void => {
+    const target = shots.slice(0, index).reduce((sum, shot) => sum + shot.duration, 0);
+    setVideoTick(target);
+    setVideoPlaying(false);
+  };
+
+  return (
+    <div className="chapter-preview-overlay" onMouseDown={onClose}>
+      <div className="chapter-preview" onMouseDown={(event) => event.stopPropagation()}>
+        <header className="cp-head">
+          <div className="cp-head-title">
+            <span className="eyebrow">CHAPTER {String(chapterIndex).padStart(2, '0')} · RUNTIME PREVIEW</span>
+            <b>{chapterTitle}</b>
+            <small>
+              {spec.name} · {story.scenes.length} 场景 / {story.edges.length} 条边 · 六形态共用同一张故事图
+            </small>
+          </div>
+          <button className="ghost cp-close" onClick={onClose} title="关闭预览">
+            ×
+          </button>
+        </header>
+
+        <div className="cp-tabs">
+          {CHAPTER_FORMATS.map((item) => (
+            <button
+              key={item.id}
+              className={`cp-tab${format === item.id ? ' active' : ''}${available.includes(item.id) ? ' available' : ''}`}
+              data-format={item.id}
+              onClick={() => setFormat(item.id)}
+              title={available.includes(item.id) ? '本章已启用' : '未勾选，仍可预览'}
+            >
+              <i />
+              {item.short}
+            </button>
+          ))}
+          <div className="cp-tabs-note">
+            {available.includes(format) ? '本章已启用' : '未勾选 · 样片预览'}
+            {available.length > 1 ? ` · 共 ${available.length} 种形态` : ''}
+          </div>
+        </div>
+
+        <div className="cp-body">
+          {format === 'text' && (
+            <div className="cp-reader">
+              <div className="cp-reader-meta">
+                <span>主线阅读</span>
+                <small>{mainline.length} 场景 · 只走一条路线</small>
+              </div>
+              {mainline.map((item, index) => (
+                <article className="cp-text-scene" key={item.id}>
+                  <div className="cp-scene-index">{String(index + 1).padStart(2, '0')}</div>
+                  <div className="cp-text-copy">
+                    <h2>{item.title}</h2>
+                    {paragraphs(item.content).map((part, partIndex) => (
+                      <p key={`${item.id}-${partIndex}`}>{part}</p>
+                    ))}
+                  </div>
+                </article>
+              ))}
+              <div className="cp-endmark">本章完</div>
+            </div>
+          )}
+
+          {format === 'illustrated' && (
+            <div className="cp-illustrated">
+              {mainline.map((item, index) => {
+                const image = pickImage(assetsFor(item, chapterMedia));
+                return (
+                  <article className={`illustrated-scene${index % 2 === 1 ? ' alt' : ''}`} key={item.id}>
+                    <div className="illustrated-art">
+                      <Artwork asset={image} label={`场景 ${index + 1} · ${item.title}`} />
+                    </div>
+                    <div className="illustrated-copy">
+                      <span className="cp-kicker">SCENE {String(index + 1).padStart(2, '0')}</span>
+                      <h2>{item.title}</h2>
+                      {paragraphs(item.content).map((part, partIndex) => (
+                        <p key={`${item.id}-${partIndex}`}>{part}</p>
+                      ))}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {format === 'interactive' && scene && (
+            <div className="cp-play-layout">
+              <main className="cp-play-main">
+                <div className="cp-play-head">
+                  <div>
+                    <span className="cp-kicker">场景节点 · {runtime.sceneId}</span>
+                    <h2>{scene.title}</h2>
+                  </div>
+                  <div className="cp-play-tools">
+                    <button className="ghost" onClick={back} disabled={runtime.history.length === 0}>
+                      回退
+                    </button>
+                    <button className="ghost" onClick={restart}>
+                      重开
+                    </button>
+                  </div>
+                </div>
+                <article className="cp-prose">
+                  {paragraphs(scene.content).map((part, index) => (
+                    <p key={`${scene.id}-${index}`}>{part}</p>
+                  ))}
+                </article>
+                {ending ? (
+                  <div className="cp-ending">
+                    <b>到达结局</b>
+                    <span>已访问 {runtime.visited.length} 个场景 · 本章分支结束</span>
+                    <button className="primary" onClick={restart}>
+                      从头开始
+                    </button>
+                  </div>
+                ) : (
+                  <div className="cp-choices">
+                    <div className="cp-choices-head">
+                      <span>选择出口</span>
+                      {locked && <small>条件都不满足，检查变量或分支</small>}
+                    </div>
+                    {choices.map((choice) => (
+                      <button
+                        key={choice.edge.id}
+                        className="cp-choice"
+                        disabled={!choice.enabled}
+                        onClick={() => choose(choice.edge.id)}
+                      >
+                        <span>{choice.label || '继续'}</span>
+                        <small>
+                          → {choice.edge.to}
+                          {choice.edge.condition ? ` · 条件 ${choice.edge.condition}` : ''}
+                        </small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {(runtimeError || notice) && (
+                  <div className={`cp-runtime-note${runtimeError ? ' error' : ''}`}>{runtimeError || notice}</div>
+                )}
+              </main>
+              <aside className="cp-play-rail">
+                <section>
+                  <span className="cp-rail-label">变量</span>
+                  <div className="cp-vars">
+                    {Object.entries(runtime.variables).length === 0 && <small>本章没有变量</small>}
+                    {Object.entries(runtime.variables).map(([key, value]) => (
+                      <div className="cp-var" key={key}>
+                        <span>{key}</span>
+                        <b>{String(value)}</b>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <section>
+                  <span className="cp-rail-label">运行时</span>
+                  <div className="cp-runtime-facts">
+                    <span>已访问</span>
+                    <b>{runtime.visited.length}</b>
+                    <span>历史步数</span>
+                    <b>{runtime.history.length}</b>
+                    <span>状态</span>
+                    <b>{ending ? '结束' : locked ? '卡住' : '可推进'}</b>
+                  </div>
+                </section>
+                <div className="cp-save-row">
+                  <button className="ghost" onClick={saveProgress}>
+                    存档
+                  </button>
+                  <button className="ghost" onClick={loadProgress} disabled={!hasSave}>
+                    读档
+                  </button>
+                </div>
+                <small className="cp-rail-hint">存档只记录当前场景、变量与历史；分支数据仍在章节里。</small>
+              </aside>
+            </div>
+          )}
+
+          {format === 'galgame' && scene && (
+            <div className="gal-wrap">
+              <div className="gal-stage">
+                {(() => {
+                  const assets = assetsFor(scene, chapterMedia);
+                  const background = pickImage(assets);
+                  const standings = assets.filter((asset) => asset.kind === 'image' && asset.role === 'standing').slice(0, 2);
+                  const bgm = pickAudio(assets, ['bgm']);
+                  const voice = pickAudio(assets, ['voice', 'voiceover']);
+                  return (
+                    <>
+                      <div className="gal-backdrop">
+                        {background ? (
+                          <img src={background.url} alt={background.prompt ?? '场景背景'} />
+                        ) : (
+                          <div className="gal-backdrop-empty">
+                            <span>BACKGROUND</span>
+                            <small>{scene.id} · 背景待生成</small>
+                          </div>
+                        )}
+                      </div>
+                      <div className="gal-standings">
+                        {standings.map((asset) => (
+                          <img key={asset.id} src={asset.url} alt={asset.prompt ?? '角色立绘'} />
+                        ))}
+                      </div>
+                      <div className="gal-topline">
+                        <span>CH.{String(chapterIndex).padStart(2, '0')}</span>
+                        <small>{scene.title}</small>
+                      </div>
+                      <div className="gal-tools">
+                        <button className="ghost" onClick={back} disabled={runtime.history.length === 0}>
+                          回退
+                        </button>
+                        <button className="ghost" onClick={saveProgress}>
+                          存档
+                        </button>
+                        <button className="ghost" onClick={loadProgress} disabled={!hasSave}>
+                          读档
+                        </button>
+                      </div>
+                      {(bgm || voice) && (
+                        <div className="gal-audio">
+                          {bgm && <audio controls preload="metadata" src={bgm.url} />}
+                          {voice && <audio controls preload="metadata" src={voice.url} />}
+                        </div>
+                      )}
+                      <div className="gal-dialogue">
+                        <div className="gal-speaker">{scene.title}</div>
+                        <div className="gal-lines">
+                          {paragraphs(scene.content).map((part, index) => (
+                            <p key={`${scene.id}-${index}`}>{part}</p>
+                          ))}
+                        </div>
+                        {ending ? (
+                          <div className="gal-ending">
+                            <span>本章结束</span>
+                            <button className="ghost" onClick={restart}>
+                              从开头重玩
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="gal-choices">
+                            {choices.map((choice) => (
+                              <button
+                                key={choice.edge.id}
+                                disabled={!choice.enabled}
+                                onClick={() => choose(choice.edge.id)}
+                              >
+                                {choice.label || '继续'}
+                                {choice.edge.condition && <small>{choice.edge.condition}</small>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {(runtimeError || notice) && (
+                          <div className={`cp-runtime-note${runtimeError ? ' error' : ''}`}>{runtimeError || notice}</div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="gal-caption">
+                <span>演出预览：背景 / 立绘 / CG / BGM / 语音 / 选项 / 存档</span>
+                <small>当前是最小可玩舞台；演出指令层、CG 鉴赏与多结局在 V4 接。</small>
+              </div>
+            </div>
+          )}
+
+          {format === 'video' && (
+            <div className="cp-video">
+              {shots.length === 0 ? (
+                <div className="empty">没有分镜。先在本章添加场景。</div>
+              ) : (
+                <>
+                  <div className="cp-video-stage">
+                    {videoCursor.shot?.image ? (
+                      <img src={videoCursor.shot.image.url} alt={videoCursor.shot.title} />
+                    ) : videoCursor.shot?.clip ? (
+                      <video src={videoCursor.shot.clip.url} muted autoPlay loop playsInline />
+                    ) : (
+                      <div className="cp-video-empty">
+                        <span>SHOT {String((videoCursor.shot?.index ?? 0) + 1).padStart(2, '0')}</span>
+                        <b>{videoCursor.shot?.title}</b>
+                        <small>分镜图待生成 · 当前按场景时长预演</small>
+                      </div>
+                    )}
+                    <div className="cp-video-shade" />
+                    <div className="cp-video-top">
+                      <span>{chapterTitle}</span>
+                      <small>
+                        {clock(videoTick)} / {clock(totalVideo)}
+                      </small>
+                    </div>
+                    <div className="cp-video-subtitle">{videoCursor.shot?.text.slice(0, 90) || '旁白待生成'}</div>
+                  </div>
+                  <div className="cp-video-controls">
+                    <button className="primary" onClick={() => {
+                      if (videoTick >= totalVideo) setVideoTick(0);
+                      setVideoPlaying((playing) => !playing);
+                    }}>
+                      {videoPlaying ? '暂停' : '播放'}
+                    </button>
+                    <button
+                      className="ghost"
+                      onClick={() => seekShot(Math.max(0, (videoCursor.shot?.index ?? 0) - 1))}
+                    >
+                      上一镜
+                    </button>
+                    <button
+                      className="ghost"
+                      onClick={() => seekShot(Math.min(shots.length - 1, (videoCursor.shot?.index ?? 0) + 1))}
+                    >
+                      下一镜
+                    </button>
+                    <div className="cp-video-progress">
+                      <i style={{ width: `${totalVideo > 0 ? (videoTick / totalVideo) * 100 : 0}%` }} />
+                    </div>
+                  </div>
+                  <div className="cp-shots">
+                    {shots.map((shot) => (
+                      <button
+                        key={shot.id}
+                        className={`cp-shot${videoCursor.shot?.id === shot.id ? ' active' : ''}`}
+                        onClick={() => seekShot(shot.index)}
+                      >
+                        <span>{String(shot.index + 1).padStart(2, '0')}</span>
+                        <b>{shot.title}</b>
+                        <small>{shot.duration}s</small>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="cp-video-note">
+                    <span>分镜预演不是最终成片</span>
+                    <small>镜头时长、旁白、字幕、转场与合成在 V5 接时间线与渲染器。</small>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {format === 'game' && (
+            <GameBridge chapterTitle={chapterTitle} story={story} onDownload={downloadManifest} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GameBridge({
+  chapterTitle,
+  story,
+  onDownload,
+}: {
+  chapterTitle: string;
+  story: StoryGraph;
+  onDownload: (manifest: GameManifest) => void;
+}) {
+  const manifest = useMemo(() => buildGameManifest(story, chapterTitle), [chapterTitle, story]);
+  return (
+    <div className="cp-game">
+      <div className="cp-game-top">
+        <div>
+          <span className="eyebrow">GODOT DATA BRIDGE · AAA 设计态</span>
+          <h2>叙事游戏导出清单</h2>
+          <p>
+            StoryGraph 先导出为 Godot 可读的 manifest；场景、对白、选项、条件与变量都保留结构化。
+            Blender 资产按 <code>sceneId + role</code> 对齐。当前不生成 3A 场景，只保证数据桥可导入。
+          </p>
+        </div>
+        <button className="primary" onClick={() => onDownload(manifest)}>
+          下载 Godot JSON
+        </button>
+      </div>
+
+      <div className="cp-game-stats">
+        <div><b>{manifest.stats.scenes}</b><span>场景</span></div>
+        <div><b>{manifest.stats.choices}</b><span>选择边</span></div>
+        <div><b>{manifest.stats.variables}</b><span>变量</span></div>
+        <div><b>{manifest.stats.media}</b><span>场景媒体</span></div>
+        <div><b>{manifest.entry}</b><span>入口</span></div>
+      </div>
+
+      <div className="cp-pipeline">
+        <div>
+          <span>01</span>
+          <b>StoryGraph</b>
+          <small>章节唯一事实源</small>
+        </div>
+        <i />
+        <div>
+          <span>02</span>
+          <b>Godot 4</b>
+          <small>场景 / 对话 / 选择 / 状态</small>
+        </div>
+        <i />
+        <div>
+          <span>03</span>
+          <b>Blender</b>
+          <small>角色 / 场景 / 分镜预演</small>
+        </div>
+      </div>
+
+      <div className="cp-game-grid">
+        <div className="cp-game-scenes">
+          {manifest.scenes.map((scene) => (
+            <div className={`cp-game-scene${scene.ending ? ' ending' : ''}`} key={scene.id}>
+              <div>
+                <span>{scene.id}</span>
+                <b>{scene.title}</b>
+              </div>
+              <small>
+                {scene.choices.length} 出口
+                {scene.ending ? ' · 结局' : ''}
+                {scene.media.length > 0 ? ` · ${scene.media.length} 资产` : ''}
+              </small>
+              {scene.choices.length > 0 && (
+                <div className="cp-game-choices">
+                  {scene.choices.map((choice) => (
+                    <span key={choice.id}>
+                      {choice.label || '继续'} → {choice.to}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="cp-game-json">
+          <div className="cp-game-json-head">
+            <span>manifest preview</span>
+            <small>{manifest.schema}</small>
+          </div>
+          <pre>{JSON.stringify(manifest, null, 2)}</pre>
+        </div>
+      </div>
+      <div className="cp-game-note">
+        <span>长期目标：叙事向 AAA 游戏。</span>
+        <small>运行时走 Godot，资产与预演走 Blender；规模化表演与角色资产等 Fable 5.2 一代再谈。</small>
+      </div>
+    </div>
+  );
+}

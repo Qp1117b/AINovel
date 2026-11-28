@@ -12,9 +12,10 @@ interface Props {
   busy: boolean;
   onToggle: (format: ChapterFormat) => void;
   onEditStory: () => void;
+  onPreview: () => void;
 }
 
-export function ChapterFormsPanel({ formats, story, busy, onToggle, onEditStory }: Props) {
+export function ChapterFormsPanel({ formats, story, busy, onToggle, onEditStory, onPreview }: Props) {
   const active = normalizeFormats(formats);
   const branches = story.edges.filter((edge) => edge.kind === 'choice').length;
   const issues = validateStory(story).filter((issue) => issue.severity === 'error');
@@ -47,6 +48,11 @@ export function ChapterFormsPanel({ formats, story, busy, onToggle, onEditStory 
         </span>
         <button className="ghost" onClick={onEditStory}>
           分支编辑
+        </button>
+      </div>
+      <div className="row story-actions">
+        <button className="primary" onClick={onPreview}>
+          预览六形态
         </button>
       </div>
       <small className="format-hint">
