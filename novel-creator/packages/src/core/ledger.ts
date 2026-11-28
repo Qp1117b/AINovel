@@ -52,7 +52,8 @@ export class UsageLedger {
     return (
       this.prices.find((p) => p.provider === provider && p.model === model) ??
       this.prices.find((p) => p.provider === provider && p.model === '*') ??
-      this.prices.find((p) => p.provider === '*' && p.model === model)
+      this.prices.find((p) => p.provider === '*' && p.model === model) ??
+      this.prices.find((p) => p.provider === '*' && p.model === '*')
     );
   }
 

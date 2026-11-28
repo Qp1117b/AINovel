@@ -7,3 +7,17 @@ export { MockHost } from './host/mock.ts';
 export type { MockFailure, MockHostOptions } from './host/mock.ts';
 export { implementations, createDefaultRegistry } from './nodes/index.ts';
 export { simpleStory } from './templates/simple-story.ts';
+export { migrateV1Config } from './migrate/v1-config.ts';
+export type { MigrationResult, MigrationStats } from './migrate/v1-config.ts';
+
+export { SillyTavernHost } from './host/sillytavern.ts';
+export type { SillyTavernHostOptions, TavernTextRunOptions, TavernTextRunResult } from './host/sillytavern.ts';
+export { ElectronHost } from './host/electron.ts';
+export type { ElectronHostOptions, ElectronIpcBridge } from './host/electron.ts';
+
+export { MemoryRepo } from './storage/repo.ts';
+export type { ChapterRecord, ProjectRecord, Repo, RunRecord } from './storage/repo.ts';
+export { JsonFileRepo } from './storage/json-file.ts';
+
+export { ChapterService } from './app/chapter-service.ts';
+export type { RunChapterOptions, RunChapterResult } from './app/chapter-service.ts';

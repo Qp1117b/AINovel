@@ -102,12 +102,12 @@ export class Engine {
   /** 给 UI 用的预检：不执行，只报问题 */
   validate(workflowLike: unknown): Issue[] {
     const workflow = parseWorkflow(workflowLike);
-    return validateWorkflow(workflow, (type) => this.registry.spec(type));
+    return validateWorkflow(workflow, (node) => this.registry.specFor(node));
   }
 
   async run(workflowLike: unknown, options: RunOptions = {}): Promise<RunSummary> {
     const workflow = parseWorkflow(workflowLike);
-    const issues = validateWorkflow(workflow, (type) => this.registry.spec(type));
+    const issues = validateWorkflow(workflow, (node) => this.registry.specFor(node));
     if (issues.length > 0) {
       throw new EngineError('validation', '工作流校验未通过：\n' + issues.map((i) => `- ${i.message}`).join('\n'));
     }
@@ -210,8 +210,8 @@ export class Engine {
     if (!node) throw new EngineError('validation', `节点不存在：${nodeId}`);
 
     const impl = this.registry.get(node.type);
-    if (!impl) throw new EngineError('validation', `未注册的节点类型：${node.type}`, nodeId);
-    const spec = impl.spec;
+    const spec = this.registry.specFor(node);
+    if (!impl || !spec) throw new EngineError('validation', `未注册的节点类型：${node.type}`, nodeId);
 
     const inputHash = this.fingerprint(node.id, node.type, node.params, spec.inputs.map((p) => p.id), index, outputs);
     const startedAt = this.now();

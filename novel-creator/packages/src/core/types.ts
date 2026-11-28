@@ -42,6 +42,11 @@ export interface NodeSpec {
   inputs: Port[];
   outputs: Port[];
   params: ParamSpec[];
+  /**
+   * 由节点参数派生输入端口（例如模板按 {{占位符}} 生成端口）。
+   * 端口仍然只从 spec 来，只是这份 spec 与节点实例相关。
+   */
+  deriveInputs?: (node: NodeInstance, spec: NodeSpec) => Port[];
 }
 
 export interface Position {

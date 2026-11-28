@@ -31,6 +31,19 @@ export class NodeRegistry {
     return this.byType.get(type)?.spec;
   }
 
+  /**
+   * 节点实例对应的 spec：静态端口 + 按参数派生的端口。
+   * 校验、上下文、画布都必须走这里，不能直接读 spec(type)。
+   */
+  specFor(node: NodeInstance): NodeSpec | undefined {
+    const impl = this.byType.get(node.type);
+    if (!impl) return undefined;
+    const spec = impl.spec;
+    if (!spec.deriveInputs) return spec;
+    const derived = spec.deriveInputs(node, spec);
+    return { ...spec, inputs: derived };
+  }
+
   types(): string[] {
     return [...this.byType.keys()].sort();
   }

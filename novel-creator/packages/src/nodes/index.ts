@@ -8,9 +8,10 @@ import { createRegistry } from '../core/registry.ts';
 import chapter from './io/chapter.ts';
 import userInput from './io/user-input.ts';
 import generate from './llm/generate.ts';
+import constant from './util/constant.ts';
 import template from './util/template.ts';
 
-export const implementations: NodeImplementation[] = [userInput, chapter, generate, template];
+export const implementations: NodeImplementation[] = [userInput, chapter, generate, template, constant];
 
 export function createDefaultRegistry() {
   return createRegistry(implementations);

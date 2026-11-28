@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "v3 创作引擎：纯 TS 内核 + 宿主抽象（P1/M1）",
+  "description": "v3 创作引擎：纯 TS 内核 + 宿主抽象 + 配置迁移（P2/M2）",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test tests/*.test.ts",
     "demo": "node scripts/demo.ts",
+    "demo:migrate": "node scripts/demo-migrate.ts",
     "check": "npm run typecheck && npm run test"
   },
   "dependencies": {

@@ -109,7 +109,7 @@ export function topologicalOrder(workflow: Workflow): string[] {
  */
 export function validateWorkflow(
   workflow: Workflow,
-  getSpec: (type: string) => NodeSpec | undefined,
+  specForNode: (node: NodeInstance) => NodeSpec | undefined,
 ): Issue[] {
   const issues: Issue[] = [];
   const index = buildIndex(workflow);
@@ -125,7 +125,7 @@ export function validateWorkflow(
 
   // 2. 节点类型已注册 + 参数合法
   for (const node of workflow.nodes) {
-    const spec = getSpec(node.type);
+    const spec = specForNode(node);
     if (!spec) {
       issues.push({
         code: 'WF_UNKNOWN_NODE_TYPE',
@@ -176,8 +176,8 @@ export function validateWorkflow(
       issues.push({ code: 'CONN_SELF_LOOP', message: `节点不能连自己：${from.nodeId}`, nodeId: from.nodeId });
     }
 
-    const fromSpec = getSpec(fromNode.type);
-    const toSpec = getSpec(toNode.type);
+    const fromSpec = specForNode(fromNode);
+    const toSpec = specForNode(toNode);
     if (!fromSpec || !toSpec) continue;
 
     const fromPort = fromSpec.outputs.find((p) => p.id === from.portId);

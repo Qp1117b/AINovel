@@ -14,6 +14,7 @@ import type {
   RequestInputRequest,
 } from '../core/host-port.ts';
 import { hashOf } from '../core/hash.ts';
+import { estimateTokens } from './tokens.ts';
 
 export interface MockFailure {
   /** 只对包含该片段的 prompt 生效；不填则对所有请求生效 */
@@ -55,10 +56,6 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
     }
     signal?.addEventListener('abort', onAbort, { once: true });
   });
-}
-
-function estimateTokens(text: string): number {
-  return Math.max(1, Math.ceil(text.length / 4));
 }
 
 interface ResolvedOptions {
