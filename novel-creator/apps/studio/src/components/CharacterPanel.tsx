@@ -4,6 +4,7 @@ import {
   CHARACTER_CARD_SCHEMA,
   FUNCTION_BINDING_SCHEMA,
   buildCharacterCompatibilityReport,
+  buildCharacterFunctionFragment,
   compileCharacterNote,
   createCharacterCard,
   parseCharacterCard,
@@ -12,6 +13,7 @@ import {
   type CharacterCompatibilityReport,
   type CharacterFunctionBinding,
   type CharacterFunctionEffect,
+  type CharacterWorkflowFragment,
 } from '@engine/core';
 
 const BLANK_NOTE = `---
@@ -187,6 +189,7 @@ interface CharacterPanelProps {
   bindings?: CharacterFunctionBinding[];
   onSaveBinding?: (binding: CharacterFunctionBinding) => Promise<CharacterFunctionBinding>;
   onDeleteBinding?: (profileId: string, functionId: string) => Promise<boolean>;
+  onInsertFunctionWorkflow?: (fragment: CharacterWorkflowFragment) => void;
 }
 
 export function CharacterPanel({
@@ -197,6 +200,7 @@ export function CharacterPanel({
   bindings = [],
   onSaveBinding,
   onDeleteBinding,
+  onInsertFunctionWorkflow,
 }: CharacterPanelProps) {
   const [note, setNote] = useState(SAMPLE_NOTE);
   const [cards, setCards] = useState<CharacterCard[]>([]);
@@ -410,6 +414,21 @@ export function CharacterPanel({
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : String(error));
     }
+  };
+
+  const insertFunctionWorkflow = (): void => {
+    const target = profile.functions.find((item) => item.id === bindingTarget);
+    const binding = target ? bindingFor(target.id) : undefined;
+    if (!target || !binding?.enabled || !onInsertFunctionWorkflow) return;
+    const fragment = buildCharacterFunctionFragment({
+      note,
+      functionId: target.id,
+      profileId: profile.id,
+      name: `${profile.identity.name || profile.displayName} · ${target.name}`,
+      idPrefix: profile.id.replace(/^character\./, 'char_'),
+    });
+    onInsertFunctionWorkflow(fragment);
+    onClose();
   };
 
   const bindingFunction = profile.functions.find((item) => item.id === bindingTarget);
@@ -644,6 +663,14 @@ export function CharacterPanel({
                     onClick={() => void saveBinding()}
                   >
                     {bindingSaving ? '保存中…' : '保存接入'}
+                  </button>
+                  <button
+                    className="ghost"
+                    disabled={!onInsertFunctionWorkflow || !bindingFor(bindingFunction.id)?.enabled}
+                    title="生成 纪要常量 → 编译 → 函数调用 的三节点子工作流"
+                    onClick={insertFunctionWorkflow}
+                  >
+                    插入画布
                   </button>
                   <button
                     className="ghost"

@@ -18,6 +18,7 @@ import {
   summarizeWorkflowTemplate,
   type ChapterFormat,
   type CharacterFunctionBinding,
+  type CharacterWorkflowFragment,
   type ContextReport,
   type EngineEvent,
   type EntityRecord,
@@ -947,6 +948,7 @@ export function App() {
   };
 
   const insertRepairWorkflow = (fragment: RepairWorkflowFragment): void => insertFragment(fragment);
+  const insertCharacterWorkflow = (fragment: CharacterWorkflowFragment): void => insertFragment(fragment);
 
   const saveWorkflowTemplate = (name: string): void => {
     try {
@@ -1397,6 +1399,7 @@ export function App() {
           bindings={functionBindings}
           onSaveBinding={saveFunctionBinding}
           onDeleteBinding={deleteFunctionBinding}
+          onInsertFunctionWorkflow={insertCharacterWorkflow}
         />
       )}
 
