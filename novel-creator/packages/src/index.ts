@@ -17,6 +17,11 @@ export { SillyTavernHost } from './host/sillytavern.ts';
 export type { SillyTavernHostOptions, TavernTextRunOptions, TavernTextRunResult } from './host/sillytavern.ts';
 export { ElectronHost } from './host/electron.ts';
 export type { ElectronHostOptions, ElectronIpcBridge } from './host/electron.ts';
+export { MediaHost } from './host/media.ts';
+export type { MediaHostOptions, MediaProviderConfig } from './host/media.ts';
+export { CompositeHost } from './host/composite.ts';
+export { MEDIA_DEFAULTS, MEDIA_PRESETS, mediaPreset } from './media/catalog.ts';
+export type { MediaDefaults, MediaProtocol, MediaProviderPreset } from './media/catalog.ts';
 
 export { MemoryRepo } from './storage/repo.ts';
 export type { ChapterRecord, ProjectRecord, Repo, RunRecord } from './storage/repo.ts';

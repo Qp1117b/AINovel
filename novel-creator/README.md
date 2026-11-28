@@ -3,9 +3,11 @@
 > **v3 重构进行中。** 旧 `src/*.js` 已冻结存档（tag `v2-freeze`）。新引擎在 `packages/`（纯 TS 内核 + 宿主 + 迁移），工作台在 `apps/studio/`（React 19 + Shadow DOM）。入口：
 > - `packages/README.md` —— 引擎用法、v2 硬伤对照、验收命令
 > - `docs/重构总纲.md` —— 决策、路线图、进度
-> - `apps/studio` —— `npm install && npm run dev` 打开五区工作台；顶栏切「长篇」或加 `?mode=long`：先审后落库（草稿状态机）、预算账、一致性面板；顶栏「资源」可切 Mock / Pollinations 免费 / OpenRouter / DeepSeek / Ollama，检测连接并拉模型
-> - 工作台视觉 —— Editorial Dark：品牌顶栏、长篇四卡写作台、单章画布状态头 + 小地图、资源抽屉分区卡片；截图 `docs/studio-editorial.png`、`docs/studio-single-editorial.png`
-> - 本地一体化启动：`cd apps/studio && npm start`（构建 + 静态服务 + `/api/llm` 反代，默认 http://localhost:4173）
+> - `apps/studio` —— `npm install && npm run dev` 打开五区工作台；顶栏切「长篇」或加 `?mode=long`：先审后落库（草稿状态机）、预算账、一致性面板；顶栏「资源」四类配置：文本 / 图像 / 音频 / 视频，支持 Mock、OpenRouter、DeepSeek、Moonshot、智谱、SiliconFlow、MiniMax、Seedream、OpenAI、Pollinations、Seedance、Hailuo 等预设
+> - 多模态 —— `MediaAsset` + `MediaHost` + `CompositeHost`；章节媒体随章节持久化；图像/音频/视频节点接入工作流；浏览器媒体请求走 `/api/media` 同源反代
+> - 工作流 —— 节点库插入、端口级连线、拖拽布局、Delete 删除、localStorage 持久化、重置迁移图；截图 `docs/studio-canvas-library.png`、`docs/studio-canvas-node.png`
+> - 工作台视觉 —— Editorial Dark：品牌顶栏、长篇四卡写作台、单章画布状态头 + 小地图、资源抽屉四分类；截图 `docs/studio-editorial.png`、`docs/studio-single-editorial.png`、`docs/studio-long-media.png`
+> - 本地一体化启动：`cd apps/studio && npm start`（构建 + 静态服务 + `/api/llm`、`/api/media` 反代，默认 http://localhost:4173）
 >
 > 下文为 v1 时代的说明，保留作历史参考。
 

@@ -98,7 +98,7 @@ export class MockHost implements HostPort {
   }
 
   capabilities(): HostCapabilities {
-    return { text: true, image: false, audio: false, userInput: true, worldbook: false, streaming: this.options.streaming };
+    return { text: true, image: false, audio: false, video: false, userInput: true, worldbook: false, streaming: this.options.streaming };
   }
 
   async generateText(req: GenerateTextRequest): Promise<GenerateTextResult> {

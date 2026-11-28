@@ -1,12 +1,50 @@
 /**
- * 工作台资源设置：供应方 / 端点 / 模型 / 计费。
+ * 工作台资源设置：文本 / 图像 / 音频 / 视频供应商与计费。
  * 只存本机 localStorage；不写进项目配置，避免 API Key 跟着文档走。
  */
 
 import type { PriceRule } from '@engine/core';
+import type { MediaKind } from '@engine/core';
+import type { MediaProviderConfig } from '@engine/host-media';
+import { MEDIA_DEFAULTS, MEDIA_PRESETS, mediaPreset, type MediaProtocol } from '@engine/media';
 
 export type ResourceKind = 'mock' | 'openai';
-export type PresetId = 'mock' | 'pollinations' | 'openrouter' | 'deepseek' | 'ollama' | 'custom';
+export type PresetId =
+  | 'mock'
+  | 'pollinations'
+  | 'openrouter'
+  | 'deepseek'
+  | 'moonshot'
+  | 'zhipu'
+  | 'siliconflow'
+  | 'minimax'
+  | 'ollama'
+  | 'custom';
+
+export interface MediaSettings {
+  enabled: boolean;
+  presetId: string;
+  name: string;
+  protocol: MediaProtocol;
+  baseUrl: string;
+  path: string;
+  queryPath: string;
+  filePath: string;
+  model: string;
+  apiKey: string;
+  /** 浏览器直连被 CORS 拦时走本地 /api/media */
+  viaProxy: boolean;
+  size: string;
+  width: number;
+  height: number;
+  ratio: string;
+  duration: number;
+  resolution: string;
+  voiceId: string;
+  format: string;
+  /** 每次生成的估价（人民币） */
+  perCall: number;
+}
 
 export interface ResourceConfig {
   presetId: PresetId;
@@ -27,6 +65,9 @@ export interface ResourceConfig {
   extractEntities: boolean;
   /** 长篇落库后做一致性审校 */
   checkConsistency: boolean;
+  image: MediaSettings;
+  audio: MediaSettings;
+  video: MediaSettings;
 }
 
 export interface ResourcePreset {
@@ -35,6 +76,43 @@ export interface ResourcePreset {
   note: string;
   config: ResourceConfig;
 }
+
+export function mediaSettingsFromPreset(
+  kind: MediaKind,
+  presetId: string,
+  enabled = false,
+): MediaSettings {
+  const preset = mediaPreset(kind, presetId);
+  const merged = { ...MEDIA_DEFAULTS, ...preset.defaults };
+  return {
+    enabled,
+    presetId: preset.id,
+    name: preset.name,
+    protocol: preset.protocol,
+    baseUrl: preset.baseUrl,
+    path: preset.path,
+    queryPath: preset.queryPath ?? '',
+    filePath: preset.filePath ?? '',
+    model: preset.defaultModel,
+    apiKey: '',
+    viaProxy: true,
+    size: merged.size,
+    width: merged.width,
+    height: merged.height,
+    ratio: merged.ratio,
+    duration: merged.duration,
+    resolution: merged.resolution,
+    voiceId: merged.voiceId,
+    format: merged.format,
+    perCall: 0,
+  };
+}
+
+const defaultMedia: Pick<ResourceConfig, 'image' | 'audio' | 'video'> = {
+  image: mediaSettingsFromPreset('image', 'pollinations-image', true),
+  audio: mediaSettingsFromPreset('audio', 'minimax-tts', false),
+  video: mediaSettingsFromPreset('video', 'seedance', false),
+};
 
 const base: Omit<ResourceConfig, 'presetId' | 'name' | 'kind' | 'baseUrl' | 'chatPath' | 'modelsPath' | 'model' | 'provider'> = {
   apiKey: '',
@@ -45,6 +123,7 @@ const base: Omit<ResourceConfig, 'presetId' | 'name' | 'kind' | 'baseUrl' | 'cha
   budgetCny: 5,
   extractEntities: true,
   checkConsistency: true,
+  ...defaultMedia,
 };
 
 export const PRESETS: ResourcePreset[] = [
@@ -115,6 +194,70 @@ export const PRESETS: ResourcePreset[] = [
     },
   },
   {
+    id: 'moonshot',
+    name: 'Moonshot / Kimi',
+    note: '月之暗面 OpenAI 兼容端点；长上下文与中文叙事见长，模型 ID 以控制台为准。',
+    config: {
+      ...base,
+      presetId: 'moonshot',
+      name: 'Moonshot / Kimi',
+      kind: 'openai',
+      baseUrl: 'https://api.moonshot.cn/v1',
+      chatPath: '/chat/completions',
+      modelsPath: '/models',
+      model: 'kimi-k2.5',
+      provider: 'moonshot',
+    },
+  },
+  {
+    id: 'zhipu',
+    name: '智谱 GLM',
+    note: '智谱开放平台 OpenAI 兼容端点；GLM 系列适合中文长文与结构化输出。',
+    config: {
+      ...base,
+      presetId: 'zhipu',
+      name: '智谱 GLM',
+      kind: 'openai',
+      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      chatPath: '/chat/completions',
+      modelsPath: '/models',
+      model: 'glm-4.6',
+      provider: 'zhipu',
+    },
+  },
+  {
+    id: 'siliconflow',
+    name: 'SiliconFlow',
+    note: '硅基流动聚合开源模型；一个 Key 可切 DeepSeek、Qwen、Kimi 等，模型 ID 用斜杠全名。',
+    config: {
+      ...base,
+      presetId: 'siliconflow',
+      name: 'SiliconFlow',
+      kind: 'openai',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      chatPath: '/chat/completions',
+      modelsPath: '/models',
+      model: 'deepseek-ai/DeepSeek-V3',
+      provider: 'siliconflow',
+    },
+  },
+  {
+    id: 'minimax',
+    name: 'MiniMax 文本',
+    note: 'MiniMax 开放平台也提供 OpenAI 兼容文本端点；与下方 MiniMax 图像/音频/视频共用账号。',
+    config: {
+      ...base,
+      presetId: 'minimax',
+      name: 'MiniMax 文本',
+      kind: 'openai',
+      baseUrl: 'https://api.minimax.cn/v1',
+      chatPath: '/chat/completions',
+      modelsPath: '/models',
+      model: 'MiniMax-M2.1',
+      provider: 'minimax',
+    },
+  },
+  {
     id: 'ollama',
     name: 'Ollama 本地',
     note: '本机 11434 端口；模型名填已 pull 的模型（如 qwen2.5:7b），零成本、无网络依赖。',
@@ -150,15 +293,47 @@ export const PRESETS: ResourcePreset[] = [
 
 export const DEFAULT_RESOURCE: ResourceConfig = PRESETS[0]!.config;
 
-const STORAGE_KEY = 'novel-studio.resource.v2';
+const STORAGE_KEY = 'novel-studio.resource.v3';
+const LEGACY_KEY = 'novel-studio.resource.v2';
 
 export function presetById(id: PresetId): ResourcePreset {
   return PRESETS.find((preset) => preset.id === id) ?? PRESETS[0]!;
 }
 
+function normalizeMedia(value: unknown, kind: MediaKind): MediaSettings {
+  const fallback = mediaSettingsFromPreset(kind, kind === 'image' ? 'pollinations-image' : kind === 'audio' ? 'minimax-tts' : 'seedance', kind === 'image');
+  if (!value || typeof value !== 'object') return fallback;
+  const rec = value as Partial<MediaSettings>;
+  const preset = mediaPreset(kind, typeof rec.presetId === 'string' ? rec.presetId : fallback.presetId);
+  return {
+    ...fallback,
+    ...rec,
+    enabled: rec.enabled === true,
+    presetId: preset.id,
+    name: typeof rec.name === 'string' ? rec.name : preset.name,
+    protocol: preset.protocol,
+    baseUrl: typeof rec.baseUrl === 'string' ? rec.baseUrl : preset.baseUrl,
+    path: typeof rec.path === 'string' ? rec.path : preset.path,
+    queryPath: typeof rec.queryPath === 'string' ? rec.queryPath : (preset.queryPath ?? ''),
+    filePath: typeof rec.filePath === 'string' ? rec.filePath : (preset.filePath ?? ''),
+    model: typeof rec.model === 'string' && rec.model !== '' ? rec.model : preset.defaultModel,
+    apiKey: typeof rec.apiKey === 'string' ? rec.apiKey : '',
+    viaProxy: rec.viaProxy !== false,
+    size: typeof rec.size === 'string' ? rec.size : fallback.size,
+    width: Math.round(clampNumber(rec.width, 64, 8192, fallback.width)),
+    height: Math.round(clampNumber(rec.height, 64, 8192, fallback.height)),
+    ratio: typeof rec.ratio === 'string' ? rec.ratio : fallback.ratio,
+    duration: clampNumber(rec.duration, 1, 30, fallback.duration),
+    resolution: typeof rec.resolution === 'string' ? rec.resolution : fallback.resolution,
+    voiceId: typeof rec.voiceId === 'string' ? rec.voiceId : fallback.voiceId,
+    format: typeof rec.format === 'string' ? rec.format : fallback.format,
+    perCall: clampNumber(rec.perCall, 0, 10000, fallback.perCall),
+  };
+}
+
 export function loadResource(): ResourceConfig {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_KEY);
     if (!raw) return { ...DEFAULT_RESOURCE };
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return { ...DEFAULT_RESOURCE };
@@ -177,6 +352,9 @@ export function loadResource(): ResourceConfig {
       budgetCny: clampNumber(rec.budgetCny, 0, 10000, 5),
       extractEntities: rec.extractEntities !== false,
       checkConsistency: rec.checkConsistency !== false,
+      image: normalizeMedia(rec.image, 'image'),
+      audio: normalizeMedia(rec.audio, 'audio'),
+      video: normalizeMedia(rec.video, 'video'),
     };
     // 旧版 Pollinations 预设存的是绝对地址，浏览器直连会被 Turnstile 拦；迁到同源反代。
     if (next.presetId === 'pollinations' && /pollinations\.ai/.test(next.baseUrl)) {
@@ -198,6 +376,30 @@ export function saveResource(config: ResourceConfig): void {
   }
 }
 
+function sanitizeMedia(config: MediaSettings, kind: MediaKind): MediaSettings {
+  const preset = mediaPreset(kind, config.presetId);
+  return {
+    ...config,
+    presetId: preset.id,
+    name: config.name.trim() || preset.name,
+    baseUrl: config.baseUrl.trim(),
+    path: config.path.trim(),
+    queryPath: config.queryPath.trim(),
+    filePath: config.filePath.trim(),
+    model: config.model.trim(),
+    apiKey: config.apiKey.trim(),
+    size: config.size.trim(),
+    width: Math.round(clampNumber(config.width, 64, 8192, 1024)),
+    height: Math.round(clampNumber(config.height, 64, 8192, 1024)),
+    ratio: config.ratio.trim() || '16:9',
+    duration: clampNumber(config.duration, 1, 30, 5),
+    resolution: config.resolution.trim() || '720p',
+    voiceId: config.voiceId.trim(),
+    format: config.format.trim() || 'mp3',
+    perCall: clampNumber(config.perCall, 0, 10000, 0),
+  };
+}
+
 export function sanitizeResource(config: ResourceConfig): ResourceConfig {
   return {
     ...config,
@@ -215,10 +417,14 @@ export function sanitizeResource(config: ResourceConfig): ResourceConfig {
     budgetCny: clampNumber(config.budgetCny, 0, 10000, 5),
     extractEntities: config.extractEntities !== false,
     checkConsistency: config.checkConsistency !== false,
+    image: sanitizeMedia(config.image, 'image'),
+    audio: sanitizeMedia(config.audio, 'audio'),
+    video: sanitizeMedia(config.video, 'video'),
   };
 }
 
-export function resourceSignature(config: ResourceConfig): string {  return [
+export function resourceSignature(config: ResourceConfig): string {
+  return [
     config.kind,
     config.baseUrl,
     config.chatPath,
@@ -229,11 +435,12 @@ export function resourceSignature(config: ResourceConfig): string {  return [
     config.maxTokens,
     config.extractEntities,
     config.checkConsistency,
+    JSON.stringify({ image: config.image, audio: config.audio, video: config.video }),
   ].join('|');
 }
 
 export function toPriceRules(config: ResourceConfig): PriceRule[] {
-  return [
+  const rules: PriceRule[] = [
     {
       provider: config.provider,
       model: config.model,
@@ -247,6 +454,46 @@ export function toPriceRules(config: ResourceConfig): PriceRule[] {
       outputPerMTok: config.outputPerMTok,
     },
   ];
+  for (const kind of ['image', 'audio', 'video'] as const) {
+    const media = config[kind];
+    if (!media.enabled || media.perCall <= 0) continue;
+    rules.push({
+      provider: media.presetId,
+      model: media.model.trim() || '*',
+      inputPerMTok: 0,
+      outputPerMTok: 0,
+      perCall: media.perCall,
+    });
+    rules.push({
+      provider: media.presetId,
+      model: '*',
+      inputPerMTok: 0,
+      outputPerMTok: 0,
+      perCall: media.perCall,
+    });
+  }
+  return rules;
+}
+
+export function toMediaProviders(config: ResourceConfig): Partial<Record<MediaKind, MediaProviderConfig>> {
+  const providers: Partial<Record<MediaKind, MediaProviderConfig>> = {};
+  for (const kind of ['image', 'audio', 'video'] as const) {
+    const media = config[kind];
+    if (!media.enabled || !media.baseUrl.trim()) continue;
+    providers[kind] = {
+      id: media.presetId,
+      kind,
+      protocol: media.protocol,
+      baseUrl: media.baseUrl,
+      path: media.path,
+      model: media.model,
+      apiKey: media.apiKey,
+      viaProxy: media.viaProxy,
+      ...(media.queryPath ? { queryPath: media.queryPath } : {}),
+      ...(media.filePath ? { filePath: media.filePath } : {}),
+    };
+  }
+  return providers;
 }
 
 export function endpointLabel(config: ResourceConfig): string {
@@ -258,6 +505,18 @@ export function endpointLabel(config: ResourceConfig): string {
   } catch {
     return config.baseUrl || '未填写端点';
   }
+}
+
+export function mediaSummary(config: ResourceConfig): string {
+  const enabled = (['image', 'audio', 'video'] as const).filter((kind) => config[kind].enabled);
+  if (enabled.length === 0) return '多模态未启用';
+  return enabled
+    .map((kind) => `${kind === 'image' ? '图' : kind === 'audio' ? '音' : '视频'} ${config[kind].model || '默认'}`)
+    .join(' · ');
+}
+
+export function mediaCatalogFor(kind: MediaKind) {
+  return MEDIA_PRESETS[kind];
 }
 
 export function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

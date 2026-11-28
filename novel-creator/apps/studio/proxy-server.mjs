@@ -58,6 +58,37 @@ async function proxy(req, res, url) {
   }
 }
 
+/** 多模态同源反代：x-upstream 指向真实供应商 URL，支持二进制音频/视频 */
+async function mediaProxy(req, res) {
+  const target = req.headers['x-upstream'];
+  if (typeof target !== 'string' || !/^https?:\/\//.test(target)) {
+    send(res, 400, JSON.stringify({ error: { message: '缺少合法的 x-upstream' } }), 'application/json; charset=utf-8');
+    return;
+  }
+  const headers = {};
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (['host', 'origin', 'referer', 'cookie', 'x-upstream', 'content-length', 'connection'].includes(key)) continue;
+    if (typeof value === 'string') headers[key] = value;
+  }
+  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
+  try {
+    const upstream = await fetch(target, {
+      method: req.method,
+      headers,
+      ...(body ? { body } : {}),
+      signal: AbortSignal.timeout(300_000),
+    });
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(upstream.status, {
+      'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+      'cache-control': 'no-store',
+    });
+    res.end(buffer);
+  } catch (e) {
+    send(res, 502, JSON.stringify({ error: { message: String(e) } }), 'application/json; charset=utf-8');
+  }
+}
+
 async function serveStatic(req, res, url) {
   const rel = normalize(decodeURIComponent(url.pathname)).replace(/^[/\\]+/, '');
   if (rel.includes('..')) return send(res, 400, 'bad path');
@@ -82,6 +113,10 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   if (url.pathname.startsWith('/api/llm')) {
     await proxy(req, res, url);
+    return;
+  }
+  if (url.pathname.startsWith('/api/media')) {
+    await mediaProxy(req, res);
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {

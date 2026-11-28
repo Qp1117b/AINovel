@@ -18,6 +18,8 @@ import { EngineError } from '../core/errors.ts';
 import { EntityArchive, type EntityRecord } from '../core/entities.ts';
 import type { ConsistencyIssue } from '../nodes/llm/check-consistency.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
+import type { MediaAsset } from '../core/media.ts';
+import { isMediaAsset } from '../core/media.ts';
 import type { Workflow } from '../core/types.ts';
 import { extractEntitiesWorkflow } from '../templates/extract-entities.ts';
 import { checkConsistencyWorkflow } from '../templates/check-consistency.ts';
@@ -193,6 +195,7 @@ export class LongFormService {
         index,
         title: draft.title,
         content: draft.content,
+        ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
         createdAt: Date.now(),
         status: 'draft',
       };
@@ -377,6 +380,50 @@ export class LongFormService {
     return updated;
   }
 
+  /** 把配图/配音/视频挂到章节；同类型默认替换，避免重复堆积 */
+  async attachMedia(index: number, asset: MediaAsset, replace = true): Promise<ChapterRecord> {
+    await this.init();
+    const wrapper = this.pendingChapter;
+    const pending = wrapper?.chapter;
+    if (wrapper && pending && pending.index === index) {
+      const media = replace ? [...(pending.media ?? []).filter((item) => item.kind !== asset.kind), asset] : [...(pending.media ?? []), asset];
+      const updated: ChapterRecord = { ...pending, media, updatedAt: Date.now() };
+      await this.repo.putChapter(updated);
+      wrapper.chapter = updated;
+      return updated;
+    }
+
+    const chapter = this.chapters.find((item) => item.index === index);
+    if (!chapter) throw new EngineError('validation', `找不到第 ${index} 章，无法挂载媒体`);
+    const media = replace ? [...(chapter.media ?? []).filter((item) => item.kind !== asset.kind), asset] : [...(chapter.media ?? []), asset];
+    const updated: ChapterRecord = { ...chapter, media, updatedAt: Date.now() };
+    await this.repo.putChapter(updated);
+    const position = this.chapters.findIndex((item) => item.id === chapter.id);
+    if (position >= 0) this.chapters[position] = updated;
+    return updated;
+  }
+
+  /** 删除章节媒体附件 */
+  async removeMedia(index: number, mediaId: string): Promise<ChapterRecord> {
+    await this.init();
+    const wrapper = this.pendingChapter;
+    const pending = wrapper?.chapter;
+    const source = pending?.index === index ? pending : this.chapters.find((item) => item.index === index);
+    if (!source) throw new EngineError('validation', `找不到第 ${index} 章，无法删除媒体`);
+    const updated: ChapterRecord = {
+      ...source,
+      media: (source.media ?? []).filter((item) => item.id !== mediaId),
+      updatedAt: Date.now(),
+    };
+    await this.repo.putChapter(updated);
+    if (wrapper && pending?.index === index) wrapper.chapter = updated;
+    else {
+      const position = this.chapters.findIndex((item) => item.id === source.id);
+      if (position >= 0) this.chapters[position] = updated;
+    }
+    return updated;
+  }
+
   get hasPending(): boolean {
     return this.pendingChapter !== null;
   }
@@ -403,10 +450,14 @@ function extractChapter(summary: RunSummary, nodeId: string, fallbackIndex: numb
   if (!value || typeof value !== 'object') return null;
   const rec = value as Record<string, unknown>;
   if (typeof rec['content'] !== 'string' || rec['content'].trim() === '') return null;
+  const media = Array.isArray(rec['media'])
+    ? rec['media'].filter((item): item is MediaAsset => isMediaAsset(item))
+    : [];
   return {
     index: typeof rec['index'] === 'number' ? rec['index'] : fallbackIndex,
     title: typeof rec['title'] === 'string' && rec['title'] !== '' ? rec['title'] : fallbackTitle,
     content: rec['content'],
+    ...(media.length > 0 ? { media } : {}),
   };
 }
 

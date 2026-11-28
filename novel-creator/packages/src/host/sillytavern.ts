@@ -59,6 +59,7 @@ export class SillyTavernHost implements HostPort {
       text: true,
       image: false,
       audio: false,
+      video: false,
       userInput: typeof this.options.requestInput === 'function',
       worldbook: typeof this.options.getLorebookEntries === 'function',
       streaming: this.options.streaming === true,

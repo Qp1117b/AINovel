@@ -114,6 +114,7 @@ export class OpenAICompatHost implements HostPort {
       text: true,
       image: false,
       audio: false,
+      video: false,
       userInput: typeof this.options.requestInput === 'function',
       worldbook: false,
       streaming: false,

@@ -48,6 +48,7 @@ export class ElectronHost implements HostPort {
       text: true,
       image: false,
       audio: false,
+      video: false,
       userInput: true,
       worldbook: true,
       streaming: this.streaming,

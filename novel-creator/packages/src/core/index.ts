@@ -34,12 +34,16 @@ export {
 export type { ChapterEvent, ChapterState } from './chapter-state.ts';
 export type {
   ChapterDraft,
+  GenerateMediaRequest,
+  GenerateMediaResult,
   GenerateTextRequest,
   GenerateTextResult,
   HostCapabilities,
   HostPort,
   RequestInputRequest,
 } from './host-port.ts';
+export { isMediaAsset } from './media.ts';
+export type { MediaAsset, MediaKind, MediaRole, MediaUsageDraft } from './media.ts';
 export type {
   Connection,
   Issue,

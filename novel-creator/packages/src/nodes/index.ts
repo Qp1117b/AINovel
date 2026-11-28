@@ -11,6 +11,9 @@ import userInput from './io/user-input.ts';
 import checkConsistency from './llm/check-consistency.ts';
 import extractEntities from './llm/extract-entities.ts';
 import generate from './llm/generate.ts';
+import imageGenerate from './media/image.ts';
+import audioGenerate from './media/audio.ts';
+import videoGenerate from './media/video.ts';
 import constant from './util/constant.ts';
 import template from './util/template.ts';
 
@@ -23,6 +26,9 @@ export const implementations: NodeImplementation[] = [
   assemble,
   extractEntities,
   checkConsistency,
+  imageGenerate,
+  audioGenerate,
+  videoGenerate,
 ];
 
 export function createDefaultRegistry() {

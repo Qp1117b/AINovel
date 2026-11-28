@@ -5,6 +5,8 @@
 
 import type { Engine, RunSummary } from '../core/engine.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
+import type { MediaAsset } from '../core/media.ts';
+import { isMediaAsset } from '../core/media.ts';
 import type { Workflow } from '../core/types.ts';
 import type { ChapterRecord, ProjectRecord, Repo, RunRecord } from '../storage/repo.ts';
 
@@ -29,10 +31,14 @@ function asChapter(value: unknown, fallbackIndex: number, fallbackTitle: string)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const rec = value as Record<string, unknown>;
   if (typeof rec['content'] !== 'string' || rec['content'].trim() === '') return null;
+  const media = Array.isArray(rec['media'])
+    ? rec['media'].filter((item): item is MediaAsset => isMediaAsset(item))
+    : [];
   return {
     index: typeof rec['index'] === 'number' ? rec['index'] : fallbackIndex,
     title: typeof rec['title'] === 'string' && rec['title'] !== '' ? rec['title'] : fallbackTitle,
     content: rec['content'],
+    ...(media.length > 0 ? { media } : {}),
   };
 }
 
@@ -80,6 +86,7 @@ export class ChapterService {
         index,
         title,
         content: draft.content,
+        ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
         createdAt: Date.now(),
         status: 'approved',
       };

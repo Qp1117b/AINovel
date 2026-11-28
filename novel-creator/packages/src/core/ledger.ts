@@ -12,6 +12,8 @@ export interface PriceRule {
   /** 每百万输入 token 的价格（人民币） */
   inputPerMTok: number;
   outputPerMTok: number;
+  /** 媒体类按次计价（人民币/次）；文本规则留空 */
+  perCall?: number;
 }
 
 export interface BudgetConfig {
@@ -63,11 +65,13 @@ export class UsageLedger {
     this.outputTokens += draft.outputTokens;
 
     const price = this.priceFor(draft.provider, draft.model);
+    const units = draft.units ?? 0;
     let cost: number | null = null;
-    if (price) {
+    if (price && (units === 0 || price.perCall !== undefined)) {
       cost = round6(
         (draft.inputTokens / 1_000_000) * price.inputPerMTok +
-          (draft.outputTokens / 1_000_000) * price.outputPerMTok,
+          (draft.outputTokens / 1_000_000) * price.outputPerMTok +
+          units * (price.perCall ?? 0),
       );
       this.knownCost += cost;
     } else {

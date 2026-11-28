@@ -152,10 +152,13 @@ export function createNodeContext(init: NodeContextInit): NodeContextHandle {
         provider: usages[0]?.provider ?? 'unknown',
         model: usages[0]?.model ?? 'unknown',
       };
+      let units = 0;
       for (const u of usages) {
         total.inputTokens += u.inputTokens;
         total.outputTokens += u.outputTokens;
+        units += u.units ?? 0;
       }
+      if (units > 0) total.units = units;
       return total;
     },
   };

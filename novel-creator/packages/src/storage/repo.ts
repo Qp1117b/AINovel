@@ -7,6 +7,7 @@ import type { ChapterState } from '../core/chapter-state.ts';
 import type { ContextReport } from '../core/context-budget.ts';
 import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
+import type { MediaAsset } from '../core/media.ts';
 import type { RunStatus } from '../core/types.ts';
 
 export interface ProjectRecord {
@@ -53,6 +54,8 @@ export interface ChapterRecord {
   pendingReview?: DraftReview;
   /** 人工修订前的旧稿（最多保留 20 版） */
   revisions?: ChapterRevision[];
+  /** 章节媒体附件：配图 / 配音 / 视频 */
+  media?: MediaAsset[];
 }
 
 export interface RunRecord {

@@ -11,9 +11,10 @@ export type PortType =
   | 'array'
   | 'image'
   | 'audio'
+  | 'video'
   | 'any';
 
-export type NodeCategory = 'llm' | 'image' | 'audio' | 'control' | 'io' | 'utility';
+export type NodeCategory = 'llm' | 'image' | 'audio' | 'video' | 'control' | 'io' | 'utility';
 
 export type ParamType = 'string' | 'number' | 'boolean' | 'select' | 'json' | 'text';
 
@@ -59,6 +60,8 @@ export interface NodeInstance {
   type: string;
   params: Record<string, unknown>;
   position?: Position;
+  /** auto = 自动分层；manual = 用户拖动/新插入节点，保留 position */
+  layout?: 'auto' | 'manual';
 }
 
 /** 连接以 "nodeId:portId" 表示，端口 id 只能来自 NodeSpec */
@@ -85,6 +88,8 @@ export interface UsageDraft {
   outputTokens: number;
   provider: string;
   model: string;
+  /** 媒体类按“次”计费；文本调用留空 */
+  units?: number;
 }
 
 export interface UsageRecord extends UsageDraft {

@@ -1,5 +1,5 @@
 /**
- * 画布自动排版：按拓扑层级从左到右，层内纵向等距。
+ * 画布排版：auto 节点按拓扑层级从左到右，manual 节点保留自己的位置。
  * 只为“打开就能看懂”，不参与调度。
  */
 
@@ -38,11 +38,15 @@ export function layeredLayout(workflow: Workflow): Record<string, XY> {
 
   const lanes = new Map<number, number>();
   const positions: Record<string, XY> = {};
-  for (const id of ids) {
-    const d = depth.get(id) ?? 0;
+  for (const node of workflow.nodes) {
+    if (node.layout === 'manual' && node.position) {
+      positions[node.id] = { x: node.position.x, y: node.position.y };
+      continue;
+    }
+    const d = depth.get(node.id) ?? 0;
     const lane = lanes.get(d) ?? 0;
     lanes.set(d, lane + 1);
-    positions[id] = { x: d * 280, y: lane * 118 };
+    positions[node.id] = { x: d * 280, y: lane * 118 };
   }
   return positions;
 }

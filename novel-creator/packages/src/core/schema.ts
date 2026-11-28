@@ -15,6 +15,7 @@ const portTypeSchema = z.enum([
   'array',
   'image',
   'audio',
+  'video',
   'any',
 ]);
 
@@ -30,6 +31,7 @@ export const nodeInstanceSchema = z.object({
   type: z.string().min(1),
   params: z.record(z.string(), z.unknown()).default({}),
   position: z.object({ x: z.number(), y: z.number() }).optional(),
+  layout: z.enum(['auto', 'manual']).optional(),
 });
 
 export const connectionSchema = z.object({

@@ -4,10 +4,14 @@ import {
   Engine,
   isPublishedChapter,
   isReviewableChapter,
+  parseWorkflow,
   type ContextReport,
   type EngineEvent,
   type EntityRecord,
+  type GenerateMediaRequest,
   type HostPort,
+  type MediaAsset,
+  type MediaKind,
   type NodeSpec,
   type RunSummary,
   type Workflow,
@@ -15,6 +19,8 @@ import {
 import { createDefaultRegistry } from '@engine/nodes';
 import { MockHost } from '@engine/mock';
 import { OpenAICompatHost } from '@engine/openai';
+import { MediaHost } from '@engine/host-media';
+import { CompositeHost } from '@engine/host-composite';
 import { migrateV1Config } from '@engine/migrate';
 import { ChapterService } from '@engine/app';
 import { LongFormService } from '@engine/long-form';
@@ -28,6 +34,7 @@ import { LongFormPanel, type ConsistencyFinding } from './components/LongFormPan
 import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
 import { RunConsole, type LogLine } from './components/RunConsole';
 import { IndexedDbRepo } from './repo/indexeddb';
+import { layeredLayout } from './layout';
 import {
   endpointLabel,
   loadResource,
@@ -35,6 +42,8 @@ import {
   resourceSignature,
   sanitizeResource,
   saveResource,
+  mediaSummary,
+  toMediaProviders,
   toPriceRules,
   type PresetId,
   type ResourceConfig,
@@ -48,7 +57,18 @@ const CanvasView = lazy(async () => {
 
 const PROJECT_ID = 'novel-demo';
 const WORLDBOOK = '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。';
+const WORKFLOW_KEY = 'novel-studio.workflow.v1';
 const IDLE_PROBE: ProbeState = { status: 'idle', message: '尚未检测', models: [] };
+
+function loadSavedWorkflow(fallback: Workflow): Workflow {
+  try {
+    const raw = localStorage.getItem(WORKFLOW_KEY);
+    if (!raw) return fallback;
+    return parseWorkflow(JSON.parse(raw));
+  } catch {
+    return fallback;
+  }
+}
 
 type Mode = 'single' | 'long';
 
@@ -58,7 +78,7 @@ function clock(): string {
 
 export function App() {
   const [migration] = useState(() => migrateV1Config(configJson));
-  const [workflow, setWorkflow] = useState<Workflow>(migration.workflow);
+  const [workflow, setWorkflow] = useState<Workflow>(() => loadSavedWorkflow(migration.workflow));
   const [selectedId, setSelectedId] = useState<string | null>(migration.workflow.nodes[0]?.id ?? null);
   const [statuses, setStatuses] = useState<Record<string, NodeStatus>>({});
   const [costs, setCosts] = useState<Record<string, number | null>>({});
@@ -89,6 +109,8 @@ export function App() {
   const [longEditing, setLongEditing] = useState(false);
   const [longEditText, setLongEditText] = useState('');
   const [longSaving, setLongSaving] = useState(false);
+  const [longMediaBusy, setLongMediaBusy] = useState<MediaKind | null>(null);
+  const [longMediaError, setLongMediaError] = useState('');
 
   const [resource, setResource] = useState<ResourceConfig>(() => loadResource());
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
@@ -187,9 +209,18 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(WORKFLOW_KEY, JSON.stringify(workflow));
+    } catch {
+      // 存储满/隐私模式：仅当前会话有效
+    }
+  }, [workflow]);
+
   const createHost = (streaming: boolean): HostPort => {
+    let textHost: HostPort;
     if (resource.kind === 'mock') {
-      return new MockHost({
+      textHost = new MockHost({
         latencyMs: 90,
         streaming,
         respond: (request) => {
@@ -211,23 +242,25 @@ export function App() {
           return undefined;
         },
       });
+    } else {
+      textHost = new OpenAICompatHost({
+        id: resource.presetId,
+        baseUrl: resource.baseUrl,
+        model: resource.model || 'openai',
+        provider: resource.provider || 'openai-compatible',
+        temperature: resource.temperature,
+        maxTokens: resource.maxTokens,
+        ...(resource.apiKey ? { apiKey: resource.apiKey } : {}),
+        ...(resource.chatPath ? { chatPath: resource.chatPath } : {}),
+        ...(resource.modelsPath ? { modelsPath: resource.modelsPath } : {}),
+        requestInput: async () => longInstruction.trim() || '继续推进本章剧情。',
+        ...(resource.presetId === 'openrouter'
+          ? { headers: { 'HTTP-Referer': location.origin, 'X-Title': 'Novel Studio' } }
+          : {}),
+      });
     }
 
-    return new OpenAICompatHost({
-      id: resource.presetId,
-      baseUrl: resource.baseUrl,
-      model: resource.model || 'openai',
-      provider: resource.provider || 'openai-compatible',
-      temperature: resource.temperature,
-      maxTokens: resource.maxTokens,
-      ...(resource.apiKey ? { apiKey: resource.apiKey } : {}),
-      ...(resource.chatPath ? { chatPath: resource.chatPath } : {}),
-      ...(resource.modelsPath ? { modelsPath: resource.modelsPath } : {}),
-      requestInput: async () => longInstruction.trim() || '继续推进本章剧情。',
-      ...(resource.presetId === 'openrouter'
-        ? { headers: { 'HTTP-Referer': location.origin, 'X-Title': 'Novel Studio' } }
-        : {}),
-    });
+    return new CompositeHost(textHost, new MediaHost({ providers: toMediaProviders(resource) }));
   };
 
   const buildEngine = (host: HostPort): Engine =>
@@ -449,6 +482,72 @@ export function App() {
     }
   };
 
+  const generateLongMedia = async (kind: MediaKind): Promise<void> => {
+    if (!displayChapter || longMediaBusy) return;
+    const settings = resource[kind];
+    if (!settings.enabled) {
+      setLongMediaError(`${kind === 'image' ? '图像' : kind === 'audio' ? '音频' : '视频'}能力未启用，请在资源面板打开`);
+      return;
+    }
+    const chapter = displayChapter;
+    setLongMediaBusy(kind);
+    setLongMediaError('');
+    try {
+      const host = createHost(false);
+      if (typeof host.generateMedia !== 'function') throw new Error('当前宿主没有多模态能力');
+      const excerpt = chapter.content.replace(/\s+/g, ' ').slice(0, 560);
+      const base = `暗黑奇幻小说《无限死亡系统》第 ${chapter.index} 章「${chapter.title}」`;
+      const request: GenerateMediaRequest = {
+        kind,
+        prompt:
+          kind === 'audio'
+            ? chapter.content.slice(0, 5000)
+            : kind === 'video'
+              ? `${base}的电影感短视频。镜头：${excerpt}。冷雨、墓碑、蓝灰月光，缓慢推镜，写实二次元厚涂。`
+              : `${base}的章节插画。${excerpt}。电影感构图，冷雨、墓碑、蓝灰月光，写实二次元厚涂，画面不要文字。`,
+        onProgress: (message) => pushLog({ text: message, tone: 'plain' }),
+      };
+      if (kind === 'image') request.size = settings.size;
+      if (kind === 'audio') {
+        request.voiceId = settings.voiceId;
+        request.format = settings.format;
+      }
+      if (kind === 'video') {
+        request.duration = settings.duration;
+        request.ratio = settings.ratio;
+        request.resolution = settings.resolution;
+      }
+
+      pushLog({ text: `开始生成${kind === 'image' ? '章节插画' : kind === 'audio' ? '章节配音' : '章节视频'}…`, tone: 'plain' });
+      const result = await host.generateMedia(request);
+      const role = kind === 'image' ? 'illustration' : kind === 'audio' ? 'voiceover' : 'clip';
+      const asset: MediaAsset = { ...result.asset, role };
+      await ensureLongService().attachMedia(chapter.index, asset);
+      await refreshProject();
+      pushLog({
+        text: `媒体已挂到第 ${chapter.index} 章：${settings.name} · ${result.asset.model}${settings.perCall > 0 ? ` · 约 ¥${settings.perCall.toFixed(2)}` : ''}`,
+        tone: 'ok',
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setLongMediaError(message);
+      pushLog({ text: `媒体生成失败：${message}`, tone: 'err' });
+    } finally {
+      setLongMediaBusy(null);
+    }
+  };
+
+  const removeLongMedia = async (mediaId: string): Promise<void> => {
+    if (!displayChapter) return;
+    try {
+      await ensureLongService().removeMedia(displayChapter.index, mediaId);
+      await refreshProject();
+      pushLog({ text: `已删除媒体附件 ${mediaId}`, tone: 'warn' });
+    } catch (e) {
+      pushLog({ text: `删除媒体失败：${e instanceof Error ? e.message : String(e)}`, tone: 'err' });
+    }
+  };
+
   const openResource = (): void => {
     setResourceDraft(resource);
     setProbe(IDLE_PROBE);
@@ -461,7 +560,12 @@ export function App() {
   };
 
   const choosePreset = (id: PresetId): void => {
-    setResourceDraft({ ...presetById(id).config });
+    setResourceDraft((prev) => ({
+      ...presetById(id).config,
+      image: prev.image,
+      audio: prev.audio,
+      video: prev.video,
+    }));
     setProbe(IDLE_PROBE);
   };
 
@@ -530,6 +634,88 @@ export function App() {
     pushLog({ text: `参数已更新：${nodeId}（下一次运行生效）`, tone: 'plain' });
   };
 
+  const addNode = (type: string): string | undefined => {
+    const spec = registry.spec(type);
+    if (!spec) {
+      pushLog({ text: `未知节点类型：${type}`, tone: 'err' });
+      return undefined;
+    }
+    let seq = workflow.nodes.length + 1;
+    let id = `${type.replace(/[^a-zA-Z0-9]+/g, '_')}_${seq}`;
+    while (workflow.nodes.some((node) => node.id === id)) {
+      seq += 1;
+      id = `${type.replace(/[^a-zA-Z0-9]+/g, '_')}_${seq}`;
+    }
+    const params: Record<string, unknown> = {};
+    for (const param of spec.params) {
+      if (param.default !== undefined) params[param.id] = param.default;
+    }
+    const layout = layeredLayout(workflow);
+    const maxY = Math.max(0, ...Object.values(layout).map((point) => point.y));
+    setWorkflow((prev) => ({
+      ...prev,
+      nodes: [
+        ...prev.nodes,
+        {
+          id,
+          type,
+          params,
+          layout: 'manual',
+          position: { x: 0, y: maxY + 150 },
+        },
+      ],
+    }));
+    setSelectedId(id);
+    pushLog({ text: `已插入节点：${spec.name}（${id}），请连线并补参数`, tone: 'ok' });
+    return id;
+  };
+
+  const moveNode = (nodeId: string, position: { x: number; y: number }): void => {
+    setWorkflow((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((node) =>
+        node.id === nodeId ? { ...node, layout: 'manual', position: { x: position.x, y: position.y } } : node,
+      ),
+    }));
+  };
+
+  const connectNodes = (from: string, to: string): void => {
+    if (!from.includes(':') || !to.includes(':')) return;
+    setWorkflow((prev) => ({
+      ...prev,
+      connections: [...prev.connections.filter((c) => c.to !== to && !(c.from === from && c.to === to)), { from, to }],
+    }));
+    pushLog({ text: `已连线：${from} → ${to}`, tone: 'plain' });
+  };
+
+  const deleteConnection = (from: string, to: string): void => {
+    setWorkflow((prev) => ({
+      ...prev,
+      connections: prev.connections.filter((c) => !(c.from === from && c.to === to)),
+    }));
+  };
+
+  const deleteNode = (nodeId: string): void => {
+    setWorkflow((prev) => ({
+      ...prev,
+      nodes: prev.nodes.filter((node) => node.id !== nodeId),
+      connections: prev.connections.filter((c) => !c.from.startsWith(`${nodeId}:`) && !c.to.startsWith(`${nodeId}:`)),
+    }));
+    setSelectedId((current) => (current === nodeId ? null : current));
+    pushLog({ text: `已删除节点：${nodeId}`, tone: 'warn' });
+  };
+
+  const resetWorkflow = (): void => {
+    setWorkflow(migration.workflow);
+    setSelectedId(migration.workflow.nodes[0]?.id ?? null);
+    try {
+      localStorage.removeItem(WORKFLOW_KEY);
+    } catch {
+      // ignore
+    }
+    pushLog({ text: '画布已重置为 v1 迁移图', tone: 'warn' });
+  };
+
   return (
     <div className="nc-studio">
       <header className="topbar">
@@ -559,13 +745,17 @@ export function App() {
             长篇
           </button>
         </div>
-        <button className={`resource-chip ${resource.kind}`} onClick={openResource} title="资源与模型设置">
+        <button
+          className={`resource-chip ${resource.kind}`}
+          onClick={openResource}
+          title={`${resource.name} · ${resource.model || '未选模型'}（点击配置多模态资源）`}
+        >
           <span className="resource-dot" />
-          {resource.name} · {resource.model || '未选模型'}
+          {resource.name}
         </button>
         <div className="meta">
           {mode === 'single'
-            ? `${migration.workflow.name} · ${workflow.nodes.length} 节点 / ${workflow.connections.length} 连线`
+            ? `可编辑工作流 · ${workflow.nodes.length} 节点 / ${workflow.connections.length} 连线`
             : `长篇上下文链路 · 预算 ${longBudget} tokens · 档案 ${longArchive} 个实体`}
         </div>
         <span className={`badge ${migration.errors.length > 0 ? 'warn' : 'ok'}`}>
@@ -667,7 +857,15 @@ export function App() {
             statuses={statuses}
             costs={costs}
             selectedId={selectedId}
+            specs={registry.specs()}
+            specFor={(node) => registry.specFor(node)}
             onSelect={setSelectedId}
+            onAddNode={addNode}
+            onMoveNode={moveNode}
+            onConnect={connectNodes}
+            onDeleteConnection={deleteConnection}
+            onDeleteNode={deleteNode}
+            onResetWorkflow={resetWorkflow}
           />
         </Suspense>
       ) : (
@@ -712,6 +910,8 @@ export function App() {
             <span className="v">{resource.name} · {endpointLabel(resource)}</span>
             <span className="k">模型</span>
             <span className="v">{resource.model || '未选'}</span>
+            <span className="k">多模态</span>
+            <span className="v">{mediaSummary(resource)}</span>
             <span className="k">状态</span>
             <span className="v">{status}</span>
             <span className="k">成本</span>
@@ -754,6 +954,55 @@ export function App() {
             <div className="preview">{displayChapter.content}</div>
           ) : (
             <div className="empty">还没有章节。写完一章后这里显示全文。</div>
+          )}
+          {displayChapter && !longEditing && (
+            <div className="media-panel">
+              <div className="panel-head">
+                <h3 style={{ margin: 0 }}>章节媒体</h3>
+                <span className="media-count">{displayChapter.media?.length ?? 0} 个附件</span>
+              </div>
+              <div className="media-actions">
+                {(['image', 'audio', 'video'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    className={resource[kind].enabled ? 'media-action' : 'media-action off'}
+                    disabled={!resource[kind].enabled || longMediaBusy !== null}
+                    title={resource[kind].enabled ? resource[kind].name : '未启用：去资源面板打开'}
+                    onClick={() => void generateLongMedia(kind)}
+                  >
+                    <span>{kind === 'image' ? '配图' : kind === 'audio' ? '配音' : '视频'}</span>
+                    <small>{longMediaBusy === kind ? '生成中…' : resource[kind].enabled ? resource[kind].model : '未启用'}</small>
+                  </button>
+                ))}
+              </div>
+              {longMediaError && <div className="media-error">{longMediaError}</div>}
+              {(displayChapter.media?.length ?? 0) === 0 ? (
+                <div className="media-empty">还没有媒体。配图/配音/视频会挂到本章，随章节一起保存。</div>
+              ) : (
+                <div className="media-list">
+                  {displayChapter.media?.map((asset) => (
+                    <figure className="media-item" key={asset.id}>
+                      {asset.kind === 'image' ? (
+                        <img src={asset.url} alt={asset.prompt ?? '章节插图'} loading="lazy" />
+                      ) : asset.kind === 'audio' ? (
+                        <audio controls preload="metadata" src={asset.url} />
+                      ) : (
+                        <video controls preload="metadata" src={asset.url} />
+                      )}
+                      <figcaption>
+                        <span>{asset.kind === 'image' ? '插画' : asset.kind === 'audio' ? '配音' : '视频'}</span>
+                        <small>
+                          {asset.provider} · {asset.model}
+                        </small>
+                      </figcaption>
+                      <button className="media-remove" title="删除附件" onClick={() => void removeLongMedia(asset.id)}>
+                        ×
+                      </button>
+                    </figure>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </aside>
       )}
