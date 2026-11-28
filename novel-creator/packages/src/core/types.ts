@@ -1,0 +1,110 @@
+/**
+ * core/types —— 领域类型
+ * 刻意与 v2 的 types.ts 保持同一语汇，降低迁移成本。
+ */
+
+export type PortType =
+  | 'string'
+  | 'number'
+  | 'boolean'
+  | 'object'
+  | 'array'
+  | 'image'
+  | 'audio'
+  | 'any';
+
+export type NodeCategory = 'llm' | 'image' | 'audio' | 'control' | 'io' | 'utility';
+
+export type ParamType = 'string' | 'number' | 'boolean' | 'select' | 'json' | 'text';
+
+export interface Port {
+  id: string;
+  name: string;
+  type: PortType;
+  required?: boolean;
+}
+
+export interface ParamSpec {
+  id: string;
+  name: string;
+  type: ParamType;
+  default?: unknown;
+  options?: string[];
+  min?: number;
+  max?: number;
+}
+
+export interface NodeSpec {
+  type: string;
+  category: NodeCategory;
+  name: string;
+  description: string;
+  inputs: Port[];
+  outputs: Port[];
+  params: ParamSpec[];
+}
+
+export interface Position {
+  x: number;
+  y: number;
+}
+
+export interface NodeInstance {
+  id: string;
+  type: string;
+  params: Record<string, unknown>;
+  position?: Position;
+}
+
+/** 连接以 "nodeId:portId" 表示，端口 id 只能来自 NodeSpec */
+export interface Connection {
+  from: string;
+  to: string;
+}
+
+export interface Workflow {
+  id: string;
+  name: string;
+  version: '2.0';
+  nodes: NodeInstance[];
+  connections: Connection[];
+}
+
+export interface PortRef {
+  nodeId: string;
+  portId: string;
+}
+
+export interface UsageDraft {
+  inputTokens: number;
+  outputTokens: number;
+  provider: string;
+  model: string;
+}
+
+export interface UsageRecord extends UsageDraft {
+  /** 未定价模型为 null，而不是猜 0 */
+  cost: number | null;
+  ms: number;
+}
+
+export type RunStatus = 'completed' | 'failed' | 'cancelled';
+
+export interface NodeExecutionRecord {
+  nodeId: string;
+  nodeType: string;
+  status: 'completed' | 'reused' | 'failed' | 'skipped';
+  attempts: number;
+  startedAt: number;
+  endedAt: number;
+  inputHash: string;
+  usage: UsageRecord | null;
+  error: { kind: string; message: string } | null;
+}
+
+export interface Issue {
+  code: string;
+  message: string;
+  nodeId?: string;
+  portId?: string;
+}

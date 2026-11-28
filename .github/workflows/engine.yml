@@ -1,0 +1,41 @@
+name: engine
+
+on:
+  push:
+    paths:
+      - 'novel-creator/packages/**'
+      - '.github/workflows/engine.yml'
+  pull_request:
+    paths:
+      - 'novel-creator/packages/**'
+      - '.github/workflows/engine.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: novel-creator/packages
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: novel-creator/packages/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck (strict)
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: End-to-end demo (smoke)
+        run: npm run demo
