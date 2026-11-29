@@ -6982,7 +6982,7 @@ button.ghost {
   font-size: 12px;
   line-height: 1.5;
 }
-.wb-probe-row { display: flex; gap: 8px; align-items: center; }
+.wb-probe-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .wb-probe-row select, .wb-probe-row input {
   padding: 5px 8px;
   border-radius: 7px;

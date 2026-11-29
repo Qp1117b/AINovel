@@ -87,6 +87,7 @@ export function WorldbookPanel({ onClose, load, save, probeLore, loadSettings, s
   const [probeText, setProbeText] = useState('林风推开旧档案室的门，雾里传来铃铛。');
   const [probeMode, setProbeMode] = useState<LoreTrigger>('normal');
   const [probeCharacter, setProbeCharacter] = useState('');
+  const [probeTags, setProbeTags] = useState('');
   const [probeBudget, setProbeBudget] = useState(1200);
   const [probe, setProbe] = useState<LoreExplain | null>(null);
   const [probeError, setProbeError] = useState('');
@@ -156,7 +157,11 @@ export function WorldbookPanel({ onClose, load, save, probeLore, loadSettings, s
     setProbeError('');
     try {
       const name = probeCharacter.trim();
-      const character = name ? { name, tags: [] } : undefined;
+      const tags = probeTags
+        .split(/[,，\s]+/)
+        .map((tag) => tag.trim())
+        .filter(Boolean);
+      const character = name || tags.length > 0 ? { name, tags } : undefined;
       if (probeLore) {
         const runtime = await probeLore({
           text: probeText,
@@ -268,6 +273,12 @@ export function WorldbookPanel({ onClose, load, save, probeLore, loadSettings, s
                 placeholder="当前角色（可选，用于角色过滤）"
                 value={probeCharacter}
                 onChange={(event) => setProbeCharacter(event.target.value)}
+              />
+              <input
+                placeholder="角色标签（逗号分隔）"
+                value={probeTags}
+                onChange={(event) => setProbeTags(event.target.value)}
+                title="按标签匹配 characterFilter.tags，用来验收“只对某类角色生效”的条目"
               />
               <input
                 type="number"
