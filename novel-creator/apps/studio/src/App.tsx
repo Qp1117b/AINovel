@@ -548,6 +548,22 @@ export function App() {
     await service.removeStateEvent(index, id);
   };
 
+  /** 导入卡内世界书：按 id/内容去重合并，返回一句给面板看的摘要 */
+  const mergeCardLorebook = async (incoming: LoreEntry[]): Promise<string> => {
+    const service = ensureLongService();
+    const current = await service.lorebookEntries;
+    const seen = new Set(current.map((entry) => `${entry.id}|${entry.content.trim().slice(0, 40)}`));
+    const added = incoming.filter((entry) => {
+      const key = `${entry.id}|${entry.content.trim().slice(0, 40)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (added.length === 0) return `卡内世界书 ${incoming.length} 条，均已存在`;
+    await service.setLorebook([...current, ...added]);
+    return `卡内世界书 +${added.length} 条（共 ${current.length + added.length} 条）`;
+  };
+
   const runLong = async (controller: AbortController): Promise<void> => {
     const service = ensureLongService();
 
@@ -1603,6 +1619,8 @@ export function App() {
           onSaveBinding={saveFunctionBinding}
           onDeleteBinding={deleteFunctionBinding}
           onInsertFunctionWorkflow={insertCharacterWorkflow}
+          loadLorebook={async () => ensureLongService().lorebookEntries}
+          onImportLorebook={mergeCardLorebook}
         />
       )}
 

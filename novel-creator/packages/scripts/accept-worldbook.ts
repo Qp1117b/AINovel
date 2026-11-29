@@ -5,15 +5,18 @@
  * 走「导入 → 统计 → 导出 → 再导入」全链路，并写产物供人工核对。
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  buildCharacterBook,
+  characterBookFromCard,
   describeWorldbookImport,
   exportWorldbook,
   parseWorldbook,
   worldbookJson,
 } from '../src/core/worldbook-port.ts';
+import { readCharacterCardFromPng, writeCharacterCardToPng } from '../src/core/character-card-png.ts';
 
 const OUT = join(import.meta.dirname, '..', 'accept-out');
 mkdirSync(OUT, { recursive: true });
@@ -163,6 +166,33 @@ checks.push(
 checks.push(['导出 uid 为数字', typeof Object.values(exported.entries)[0]?.['uid'] === 'number', typeof Object.values(exported.entries)[0]?.['uid']]);
 
 writeFileSync(join(OUT, 'worldbook-export.json'), json, 'utf8');
+
+// 卡内世界书：把同一批条目塞进 PNG 卡，再读回来核对
+const book = buildCharacterBook(imported.entries, { name: '无限死亡系统', scanDepth: 6, tokenBudget: 900 });
+const cardPayload = {
+  spec: 'chara_card_v3',
+  spec_version: '3.0',
+  data: {
+    name: '苏婉婉',
+    description: '引路人。',
+    character_book: book,
+  },
+};
+try {
+  const pngPath = join(import.meta.dirname, '..', '..', 'docs', 'studio-character-library.png');
+  const png = new Uint8Array(readFileSync(pngPath));
+  const out = writeCharacterCardToPng(png, cardPayload);
+  const read = readCharacterCardFromPng(out);
+  const fromCard = characterBookFromCard(read.card);
+  checks.push(['PNG 卡写入 character_book', (fromCard?.entries.length ?? 0) === imported.entries.length, `${fromCard?.entries.length}/${imported.entries.length}`]);
+  checks.push(['卡内条目保留分组/权重', fromCard?.entries.find((e) => e.group === '地点')?.groupWeight === 100, String(fromCard?.entries.find((e) => e.group === '地点')?.groupWeight)]);
+  checks.push(['卡内条目保留概率/粘性', fromCard?.entries.find((e) => e.name === '钟声规则')?.probability === 0.6, String(fromCard?.entries.find((e) => e.name === '钟声规则')?.probability)]);
+  checks.push(['卡内卡 spec 未变性', read.spec === 'chara_card_v3', read.spec]);
+  writeFileSync(join(OUT, 'worldbook-card.png'), new Uint8Array(out));
+  console.log(`卡内皮试：${png.length} B → ${out.length} B · 条目 ${fromCard?.entries.length ?? 0} 条`);
+} catch (error) {
+  checks.push(['PNG 卡写入 character_book', false, error instanceof Error ? error.message : String(error)]);
+}
 writeFileSync(
   join(OUT, 'worldbook-report.json'),
   JSON.stringify({ import: imported, checks, exportBytes: Buffer.byteLength(json, 'utf8') }, null, 2),

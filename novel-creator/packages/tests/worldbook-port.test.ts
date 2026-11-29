@@ -172,3 +172,39 @@ test('世界书桥：导出结构是酒馆认得的形状（数字 uid、数值�
   assert.equal(row['preventRecursion'], true);
   assert.equal(row['delayUntilRecursion'], 1);
 });
+
+test('角色卡内嵌世界书：buildCharacterBook → 卡 → 读回，关键字段不丢', async () => {
+  const { buildCharacterBook, characterBookFromCard } = await import('../src/core/worldbook-port.ts');
+  const book = buildCharacterBook(SAMPLE, { name: '无限死亡系统', scanDepth: 6, tokenBudget: 900 });
+  assert.equal(book.name, '无限死亡系统');
+  assert.equal(book.scan_depth, 6);
+  assert.equal(book.token_budget, 900);
+  assert.equal(book.entries.length, 2);
+
+  const first = book.entries[0]!;
+  assert.deepEqual(first['keys'], SAMPLE[0]!.keys);
+  assert.deepEqual(first['secondary_keys'], SAMPLE[0]!.secondaryKeys);
+  assert.equal(first['insertion_order'], 120);
+  assert.equal(first['case_sensitive'], true);
+  assert.equal(first['position'], 'after_char');
+  assert.equal(first['enabled'], true);
+
+  const card = { spec: 'chara_card_v3', spec_version: '3.0', data: { name: '苏婉婉', character_book: book } };
+  const read = characterBookFromCard(card);
+  assert.ok(read);
+  assert.equal(read.name, '无限死亡系统');
+  assert.equal(read.entries.length, 2);
+  const back = read.entries[0]!;
+  assert.deepEqual(back.keys, SAMPLE[0]!.keys);
+  assert.deepEqual(back.secondaryKeys, SAMPLE[0]!.secondaryKeys);
+  assert.equal(back.order, 120);
+  assert.equal(back.caseSensitive, true);
+  assert.equal(back.group, '地点');
+  assert.equal(back.groupWeight, 60);
+  assert.equal(back.probability, 0.4);
+  assert.equal(back.effect?.sticky, 2);
+  assert.equal(back.budget, 90);
+
+  assert.equal(characterBookFromCard({ data: { name: '空卡' } }), null);
+  assert.equal(characterBookFromCard({ data: { character_book: { entries: [] } } }), null);
+});

@@ -299,8 +299,10 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
   if (content.trim() === '') return null;
 
   const strategyRecord = asRecord(record['strategy']);
-  const recursionRecord = asRecord(record['recursion']);
-  const effectRecord = asRecord(record['effect']);
+  const extensionsRecord = asRecord(record['extensions']);
+  const recursionRecord =
+    asRecord(record['recursion']) ?? asRecord(extensionsRecord?.['recursion']);
+  const effectRecord = asRecord(record['effect']) ?? asRecord(extensionsRecord?.['effect']);
   const positionRecord = asRecord(record['position']);
   const secondaryRecord = asRecord(strategyRecord?.['keys_secondary']);
 
@@ -308,7 +310,11 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
     strategyRecord?.['keys'] ?? record['keys'] ?? record['key'] ?? record['keywords'] ?? record['keyword'],
   );
   const secondaryKeys = asStringList(
-    secondaryRecord?.['keys'] ?? record['secondaryKeys'] ?? record['keysecondary'] ?? record['keySecondary'],
+    secondaryRecord?.['keys'] ??
+      record['secondaryKeys'] ??
+      record['keysecondary'] ??
+      record['keySecondary'] ??
+      record['secondary_keys'],
   );
 
   const strategy =
@@ -316,7 +322,8 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
     normalizeStrategy(record['strategy_type']) ??
     (asBool(record['constant']) === true ? 'constant' : undefined);
 
-  const logicRaw = secondaryRecord?.['logic'] ?? record['logic'] ?? record['selectiveLogic'];
+  const logicRaw =
+    secondaryRecord?.['logic'] ?? record['logic'] ?? record['selectiveLogic'] ?? extensionsRecord?.['logic'];
   const logicByInt = ['and_any', 'not_all', 'not_any', 'and_all'] as const;
   const logic =
     typeof logicRaw === 'number'
@@ -334,17 +341,25 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
       ? roleByInt[roleRaw]
       : (['system', 'assistant', 'user'] as const).find((item) => item === roleRaw);
 
-  const probabilityRaw = asNumber(record['probability']);
+  const probabilityRaw = asNumber(record['probability'] ?? extensionsRecord?.['probability']);
   const probability =
     probabilityRaw === undefined ? undefined : probabilityRaw > 1 ? Math.min(1, probabilityRaw / 100) : Math.max(0, probabilityRaw);
 
-  const scanDepth = asNumber(strategyRecord?.['scan_depth'] ?? record['scanDepth'] ?? record['scan_depth']);
-  const order = asNumber(positionRecord?.['order'] ?? record['order']);
+  const scanDepth = asNumber(
+    strategyRecord?.['scan_depth'] ?? record['scanDepth'] ?? record['scan_depth'] ?? extensionsRecord?.['scanDepth'],
+  );
+  const order = asNumber(
+    positionRecord?.['order'] ??
+      record['order'] ??
+      record['insertion_order'] ??
+      record['insertionOrder'] ??
+      record['priority'],
+  );
   const depth = asNumber(positionRecord?.['depth'] ?? record['depth']);
   const sticky = asNumber(effectRecord?.['sticky'] ?? record['sticky']);
   const cooldown = asNumber(effectRecord?.['cooldown'] ?? record['cooldown']);
   const delay = asNumber(effectRecord?.['delay'] ?? record['delay']);
-  const budget = asNumber(record['budget']);
+  const budget = asNumber(record['budget'] ?? extensionsRecord?.['budget']);
 
   const entry: LoreEntry = {
     id: String(record['uid'] ?? record['id'] ?? fallbackId),
@@ -388,18 +403,26 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
   if (delay !== undefined) effect.delay = delay;
   if (Object.keys(effect).length > 0) entry.effect = effect;
 
-  const group = asString(record['group']);
+  const group = asString(record['group'] ?? extensionsRecord?.['group']);
   if (group) entry.group = group;
   if (budget !== undefined) entry.budget = budget;
-  const ignoreBudget = asBool(record['ignoreBudget'] ?? record['ignore_budget']);
+  const ignoreBudget = asBool(
+    record['ignoreBudget'] ?? record['ignore_budget'] ?? extensionsRecord?.['ignoreBudget'],
+  );
   if (ignoreBudget !== undefined) entry.ignoreBudget = ignoreBudget;
 
-  const groupWeight = asNumber(record['groupWeight'] ?? record['group_weight']);
+  const groupWeight = asNumber(
+    record['groupWeight'] ?? record['group_weight'] ?? extensionsRecord?.['groupWeight'],
+  );
   if (groupWeight !== undefined) entry.groupWeight = groupWeight;
-  const groupOverride = asBool(record['groupOverride'] ?? record['group_override']);
+  const groupOverride = asBool(
+    record['groupOverride'] ?? record['group_override'] ?? extensionsRecord?.['groupOverride'],
+  );
   if (groupOverride !== undefined) entry.groupOverride = groupOverride;
   const useGroupScoring = asBool(record['useGroupScoring'] ?? record['use_group_scoring']);
-  const groupScoringRaw = asString(record['groupScoring'] ?? record['group_scoring']);
+  const groupScoringRaw = asString(
+    record['groupScoring'] ?? record['group_scoring'] ?? extensionsRecord?.['groupScoring'],
+  );
   const groupScoring = (['off', 'weight', 'score'] as const).find(
     (item) => item === (groupScoringRaw ?? (useGroupScoring === true ? 'score' : undefined)),
   );
@@ -410,7 +433,9 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
   const wholeWords = asBool(record['matchWholeWords'] ?? record['wholeWords'] ?? record['match_whole_words']);
   if (wholeWords !== undefined) entry.wholeWords = wholeWords;
 
-  const filterRecord = asRecord(record['characterFilter'] ?? record['character_filter']);
+  const filterRecord = asRecord(
+    record['characterFilter'] ?? record['character_filter'] ?? extensionsRecord?.['characterFilter'],
+  );
   if (filterRecord) {
     const filter: LoreCharacterFilter = {};
     const names = asStringList(filterRecord['names'] ?? filterRecord['name']);
@@ -422,7 +447,7 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
     if (Object.keys(filter).length > 0) entry.characterFilter = filter;
   }
 
-  const extensions = asRecord(record['extensions']);
+  const extensions = extensionsRecord;
   if (extensions) entry.extensions = extensions;
 
   // 内核自有字段导出时落在 extensions 里，导入时优先读顶层、再回退 extensions

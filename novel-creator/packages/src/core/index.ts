@@ -40,6 +40,8 @@ export { assembleContext } from './context-budget.ts';
 export type { AssembledContext, ContextReport, ContextSection, SectionReport } from './context-budget.ts';
 export {
   WORLDBOOK_PORT_SCHEMA,
+  buildCharacterBook,
+  characterBookFromCard,
   describeWorldbookImport,
   exportLoreEntry,
   exportWorldbook,
@@ -49,7 +51,7 @@ export {
   parseWorldbook,
   worldbookJson,
 } from './worldbook-port.ts';
-export type { WorldbookExportOptions, WorldbookFormat, WorldbookImportResult } from './worldbook-port.ts';
+export type { CharacterBook, WorldbookExportOptions, WorldbookFormat, WorldbookImportResult } from './worldbook-port.ts';
 export {
   LOREBOOK_SCHEMA,
   LORE_LOGIC_LABELS,

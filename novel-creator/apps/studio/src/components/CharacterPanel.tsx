@@ -5,6 +5,7 @@ import {
   FUNCTION_BINDING_PROTOCOLS,
   FUNCTION_BINDING_SCHEMA,
   buildCharacterApiBundle,
+  buildCharacterBook,
   buildCharacterCompatibilityReport,
   buildCharacterFunctionChainFragment,
   buildCharacterFunctionFragment,
@@ -12,6 +13,7 @@ import {
   buildZip,
   buildCharx,
   charxAssetUri,
+  characterBookFromCard,
   compileCharacterNote,
   compileCharacterTarget,
   createCharacterCard,
@@ -28,6 +30,7 @@ import {
   type CharacterFunctionBinding,
   type CharacterFunctionEffect,
   type CharacterWorkflowFragment,
+  type LoreEntry,
   type FunctionBindingProtocol,
 } from '@engine/core';
 
@@ -239,6 +242,10 @@ interface CharacterPanelProps {
   onSaveBinding?: (binding: CharacterFunctionBinding) => Promise<CharacterFunctionBinding>;
   onDeleteBinding?: (profileId: string, functionId: string) => Promise<boolean>;
   onInsertFunctionWorkflow?: (fragment: CharacterWorkflowFragment) => void;
+  /** 导出卡时附上项目世界书（写进 character_book） */
+  loadLorebook?: () => Promise<LoreEntry[]>;
+  /** 导入卡里带的 character_book，返回一句摘要 */
+  onImportLorebook?: (entries: LoreEntry[]) => Promise<string>;
 }
 
 export function CharacterPanel({
@@ -250,6 +257,8 @@ export function CharacterPanel({
   onSaveBinding,
   onDeleteBinding,
   onInsertFunctionWorkflow,
+  loadLorebook,
+  onImportLorebook,
 }: CharacterPanelProps) {
   const [note, setNote] = useState(SAMPLE_NOTE);
   const [cards, setCards] = useState<CharacterCard[]>([]);
@@ -506,13 +515,36 @@ export function CharacterPanel({
     }
   };
 
+  /** 导出卡时把项目世界书嵌进 character_book；没有世界书就原样返回 */
+  const attachLorebook = async (artifact: unknown): Promise<{ artifact: unknown; count: number }> => {
+    if (!loadLorebook) return { artifact, count: 0 };
+    const entries = await loadLorebook();
+    if (entries.length === 0) return { artifact, count: 0 };
+    const record = artifact as Record<string, unknown>;
+    const data = { ...((record['data'] as Record<string, unknown> | undefined) ?? {}) };
+    data['character_book'] = buildCharacterBook(entries);
+    return { artifact: { ...record, data }, count: entries.length };
+  };
+
+  /** 导入卡时把卡内 character_book 并进项目世界书 */
+  const mergeCardLorebook = async (card: unknown): Promise<string> => {
+    if (!onImportLorebook) return '';
+    const book = characterBookFromCard(card);
+    if (!book) return '';
+    try {
+      return await onImportLorebook(book.entries);
+    } catch (error) {
+      return `世界书导入失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+
   /** 选一张 PNG 立绘，把当前角色卡写进图里（ccv3 + 兼容 chara） */
   const exportPngCard = async (file: File): Promise<void> => {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const v3 = compileCharacterTarget(profile, 'sillytavern.v3').artifact;
-      const v2 = compileCharacterTarget(profile, 'sillytavern.v2').artifact;
-      const output = writeCharacterCardToPng(bytes, v3, { legacyCard: v2 });
+      const v3 = await attachLorebook(compileCharacterTarget(profile, 'sillytavern.v3').artifact);
+      const v2 = await attachLorebook(compileCharacterTarget(profile, 'sillytavern.v2').artifact);
+      const output = writeCharacterCardToPng(bytes, v3.artifact, { legacyCard: v2.artifact });
       const url = URL.createObjectURL(new Blob([new Uint8Array(output)], { type: 'image/png' }));
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -520,7 +552,9 @@ export function CharacterPanel({
       anchor.click();
       URL.revokeObjectURL(url);
       setLibraryError('');
-      setPngSummary(`已写入 ccv3 + chara：${describeCharacterCardPng(readCharacterCardFromPng(output))}`);
+      setPngSummary(
+        `已写入 ccv3 + chara：${describeCharacterCardPng(readCharacterCardFromPng(output))}${v3.count > 0 ? ` · 世界书 ${v3.count} 条` : ''}`,
+      );
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : String(error));
     }
@@ -543,7 +577,10 @@ export function CharacterPanel({
         setBaseline('');
       }
       setLibraryError('');
-      setPngSummary(`已读入 ${describeCharacterCardPng(read)} · 映射 ${imported.mapped.length} 字段${imported.unmapped.length > 0 ? ` · ${imported.unmapped.length} 条留在扩展` : ''}`);
+      const bookNote = await mergeCardLorebook(read.card);
+      setPngSummary(
+        `已读入 ${describeCharacterCardPng(read)} · 映射 ${imported.mapped.length} 字段${imported.unmapped.length > 0 ? ` · ${imported.unmapped.length} 条留在扩展` : ''}${bookNote ? ` · ${bookNote}` : ''}`,
+      );
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : String(error));
     }
@@ -556,6 +593,8 @@ export function CharacterPanel({
       const name = file.name && /\.png$/i.test(file.name) ? file.name : 'avatar.png';
       const base = compileCharacterTarget(profile, 'sillytavern.v3').artifact as Record<string, unknown>;
       const data = { ...(base['data'] as Record<string, unknown>) };
+      const bookEntries = loadLorebook ? await loadLorebook() : [];
+      if (bookEntries.length > 0) data['character_book'] = buildCharacterBook(bookEntries);
       const existing = Array.isArray(data['assets']) ? (data['assets'] as Array<Record<string, unknown>>) : [];
       const remote = existing.filter((asset) => typeof asset['uri'] === 'string' && !String(asset['uri']).startsWith('embeded://'));
       data['assets'] = [
@@ -570,7 +609,9 @@ export function CharacterPanel({
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       setLibraryError('');
-      setPngSummary(`CHARX 已打包：card.json + assets/${safeAssetName(name)}（1 张图，${(output.length / 1024).toFixed(1)} KB）`);
+      setPngSummary(
+        `CHARX 已打包：card.json + assets/${safeAssetName(name)}（1 张图，${(output.length / 1024).toFixed(1)} KB）${bookEntries.length > 0 ? ` · 世界书 ${bookEntries.length} 条` : ''}`,
+      );
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : String(error));
     }
@@ -593,8 +634,9 @@ export function CharacterPanel({
         setBaseline('');
       }
       setLibraryError('');
+      const bookNote = await mergeCardLorebook(pkg.card);
       setPngSummary(
-        `已读入 CHARX：${imported.name} · 资源 ${pkg.assets.length} 个${pkg.missing.length > 0 ? ` · 缺 ${pkg.missing.length} 个` : ''} · 映射 ${imported.mapped.length} 字段`,
+        `已读入 CHARX：${imported.name} · 资源 ${pkg.assets.length} 个${pkg.missing.length > 0 ? ` · 缺 ${pkg.missing.length} 个` : ''} · 映射 ${imported.mapped.length} 字段${bookNote ? ` · ${bookNote}` : ''}`,
       );
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : String(error));

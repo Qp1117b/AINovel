@@ -194,6 +194,86 @@ export function worldbookJson(entries: LoreEntry[], options: WorldbookExportOpti
   return JSON.stringify(exportWorldbook(entries, options), null, 2);
 }
 
+/** 角色卡里的 character_book：V2/V3 规范用数组 + insertion_order，与独立世界书结构不同 */
+export interface CharacterBook {
+  name: string;
+  description: string;
+  scan_depth: number;
+  token_budget: number;
+  recursive_scanning: boolean;
+  extensions: Record<string, unknown>;
+  entries: Array<Record<string, unknown>>;
+}
+
+/**
+ * 把内核条目写成角色卡内嵌的 character_book。
+ * 规范字段（keys/secondary_keys/content/enabled/insertion_order/case_sensitive/name/priority）
+ * 与酒馆一致；内核独有的分组、权重、概率、递归等塞进 entry.extensions，导入时仍在。
+ */
+export function buildCharacterBook(
+  entries: LoreEntry[],
+  options: { name?: string; description?: string; scanDepth?: number; tokenBudget?: number } = {},
+): CharacterBook {
+  return {
+    name: options.name ?? '项目世界书',
+    description: options.description ?? '',
+    scan_depth: options.scanDepth ?? 4,
+    token_budget: options.tokenBudget ?? 1200,
+    recursive_scanning: false,
+    extensions: {},
+    entries: entries.map((entry, index) => {
+      const extensions: Record<string, unknown> = { ...(entry.extensions ?? {}) };
+      if (entry.group) extensions['group'] = entry.group;
+      if (entry.groupWeight !== undefined) extensions['groupWeight'] = entry.groupWeight;
+      if (entry.groupScoring) extensions['groupScoring'] = entry.groupScoring;
+      if (entry.groupOverride !== undefined) extensions['groupOverride'] = entry.groupOverride;
+      if (entry.probability !== undefined) extensions['probability'] = entry.probability;
+      if (entry.scanDepth !== undefined) extensions['scanDepth'] = entry.scanDepth;
+      if (entry.logic) extensions['logic'] = entry.logic;
+      if (entry.recursion) extensions['recursion'] = entry.recursion;
+      if (entry.effect) extensions['effect'] = entry.effect;
+      if (entry.budget !== undefined) extensions['budget'] = entry.budget;
+      if (entry.ignoreBudget !== undefined) extensions['ignoreBudget'] = entry.ignoreBudget;
+      if (entry.characterFilter) extensions['characterFilter'] = entry.characterFilter;
+
+      const row: Record<string, unknown> = {
+        id: /^\d+$/.test(entry.id) ? Number(entry.id) : index,
+        name: entry.name,
+        comment: entry.name,
+        keys: entry.keys ?? [],
+        secondary_keys: entry.secondaryKeys ?? [],
+        content: entry.content,
+        enabled: entry.enabled !== false,
+        insertion_order: entry.order ?? 100,
+        priority: entry.order ?? 100,
+        case_sensitive: entry.caseSensitive ?? null,
+        selective: entry.strategy !== 'constant',
+        constant: entry.strategy === 'constant',
+        position: entry.position?.type === 'before_character_definition' ? 'before_char' : 'after_char',
+        extensions,
+      };
+      if (entry.position?.type === 'at_depth') {
+        row['depth'] = entry.position.depth ?? 4;
+        row['role'] = entry.position.role ?? null;
+      }
+      return row;
+    }),
+  };
+}
+
+/** 从一张外部卡（V1/V2/V3、PNG 已读出的 JSON）里取出 character_book 条目 */
+export function characterBookFromCard(card: unknown): { entries: LoreEntry[]; name: string } | null {
+  const record = asRecord(card);
+  if (!record) return null;
+  const data = asRecord(record['data']) ?? record;
+  const book = asRecord(data['character_book']);
+  if (!book) return null;
+  const parsed = parseWorldbook(book);
+  if (parsed.entries.length === 0) return null;
+  const name = typeof book['name'] === 'string' ? book['name'] : '角色卡世界书';
+  return { entries: parsed.entries, name };
+}
+
 /** 一条人类可读的导入摘要 */
 export function describeWorldbookImport(result: WorldbookImportResult): string {
   const formats: Record<WorldbookFormat, string> = {
