@@ -154,7 +154,7 @@ export function emptyLoreState(): LoreState {
   return { stickyUntil: {}, cooldownUntil: {}, delayFrom: {} };
 }
 
-export type LoreActivationReason = 'constant' | 'key' | 'recursion' | 'sticky' | 'vector';
+export type LoreActivationReason = 'constant' | 'key' | 'recursion' | 'sticky' | 'vector' | 'fallback';
 
 export interface LoreHit {
   id: string;
@@ -228,6 +228,8 @@ export interface LoreOptions {
   mode?: LoreTrigger;
   /** 向量条目在没有 embedding 时的兜底：本地 BM25 词面检索，默认开 */
   vectorFallback?: boolean;
+  /** 关键词全空的 selective 条目也走 BM25 兜底，默认关（避免“没写关键词却意外命中”） */
+  keywordFallback?: boolean;
   /** 兜底命中阈值（0..1），默认 0.2 */
   vectorThreshold?: number;
 }
@@ -810,17 +812,21 @@ export function evaluateLorebook(
     return true;
   };
 
-  // 向量条目没有 embedding 时用 BM25 兜底：只对 vectorized 条目算一次
+  // 向量条目没有 embedding 时用 BM25 兜底；keywordFallback 打开时，关键词全空的 selective 也一起算
   const vectorScores = new Map<string, number>();
-  const vectorEntries = pool.filter((entry) => entry.strategy === 'vectorized');
-  if (options.vectorFallback !== false && vectorEntries.length > 0) {
+  const fallbackCandidates = pool.filter(
+    (entry) =>
+      entry.strategy === 'vectorized' ||
+      (options.keywordFallback === true && entry.strategy !== 'constant' && (entry.keys?.length ?? 0) === 0),
+  );
+  if (fallbackCandidates.length > 0) {
     const query = scan.messages.join('\n');
     const scores = bm25Scores(
-      vectorEntries.map((entry) => `${entry.name}\n${entry.keys?.join(' ') ?? ''}\n${entry.content}`),
+      fallbackCandidates.map((entry) => `${entry.name}\n${entry.keys?.join(' ') ?? ''}\n${entry.content}`),
       query,
     );
     const max = Math.max(...scores, 0);
-    vectorEntries.forEach((entry, index) => {
+    fallbackCandidates.forEach((entry, index) => {
       const raw = scores[index] ?? 0;
       vectorScores.set(entry.id, max > 0 ? raw / max : 0);
     });
@@ -859,6 +865,12 @@ export function evaluateLorebook(
           continue;
         }
         reason = 'vector';
+        matched = [`bm25:${score.toFixed(2)}`];
+      } else if ((entry.keys?.length ?? 0) === 0) {
+        // 没写关键词的 selective：只在 keywordFallback 打开时按词面相关度兜底
+        const score = vectorScores.get(entry.id) ?? 0;
+        if (options.keywordFallback !== true || score < vectorThreshold) continue;
+        reason = 'fallback';
         matched = [`bm25:${score.toFixed(2)}`];
       } else {
         if (level > 0 && entry.recursion?.preventIncoming === true) continue;
@@ -916,7 +928,7 @@ export function evaluateLorebook(
         order: entry.order ?? 0,
       });
 
-      if (reason === 'key' || reason === 'recursion') {
+      if (reason === 'key' || reason === 'recursion' || reason === 'vector' || reason === 'fallback') {
         const stickyRounds = Math.max(0, entry.effect?.sticky ?? 0);
         const cooldownRounds = Math.max(0, entry.effect?.cooldown ?? 0);
         state.stickyUntil[entry.id] = turn + stickyRounds;
@@ -1039,7 +1051,14 @@ export function explainLorebook(
   return { schema: LORE_EXPLAIN_SCHEMA, rows, report: result.report, text: result.text };
 }
 
-export function describeLorebook(result: LoreResult): string {  const counts: Record<LoreActivationReason, number> = { constant: 0, key: 0, recursion: 0, sticky: 0, vector: 0 };
+export function describeLorebook(result: LoreResult): string {  const counts: Record<LoreActivationReason, number> = {
+    constant: 0,
+    key: 0,
+    recursion: 0,
+    sticky: 0,
+    vector: 0,
+    fallback: 0,
+  };
   for (const hit of result.hits) counts[hit.reason] += 1;
   const parts = [
     `常量 ${counts.constant}`,
@@ -1047,6 +1066,7 @@ export function describeLorebook(result: LoreResult): string {  const counts: Re
     `递归 ${counts.recursion}`,
     `粘性 ${counts.sticky}`,
     `向量兜底 ${counts.vector}`,
+    `关键词兜底 ${counts.fallback}`,
   ];
   return `世界书 ${result.report.activated}/${result.report.candidates} 命中（${parts.join(' · ')}）· ${result.report.tokens}/${result.report.budget} tokens`;
 }

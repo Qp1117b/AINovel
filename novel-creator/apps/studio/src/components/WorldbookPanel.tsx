@@ -14,6 +14,14 @@ interface Props {
   onClose: () => void;
   load: () => Promise<LoreEntry[]>;
   save: (entries: LoreEntry[]) => Promise<LoreEntry[]>;
+  /** 有则用运行时状态预览（含粘性/冷却/延迟），否则用空状态本地推演 */
+  probeLore?: (input: {
+    text: string;
+    mode: LoreTrigger;
+    character?: { name: string; tags: string[] };
+    budgetTokens: number;
+    keywordFallback: boolean;
+  }) => Promise<{ explain: LoreExplain; turn: number; sticky: number; cooldown: number }>;
 }
 
 const STRATEGY_LABELS: Record<string, string> = {
@@ -52,6 +60,7 @@ const REASON_LABELS: Record<string, string> = {
   recursion: '递归命中',
   sticky: '粘性延续',
   vector: '向量兜底',
+  fallback: '关键词兜底',
   disabled: '已停用',
   cooldown: '冷却中',
   pending: '延迟等待',
@@ -65,7 +74,7 @@ const REASON_LABELS: Record<string, string> = {
   'no-match': '关键词未命中',
 };
 
-export function WorldbookPanel({ onClose, load, save }: Props) {
+export function WorldbookPanel({ onClose, load, save, probeLore }: Props) {
   const [entries, setEntries] = useState<LoreEntry[]>([]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -78,6 +87,8 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
   const [probeBudget, setProbeBudget] = useState(1200);
   const [probe, setProbe] = useState<LoreExplain | null>(null);
   const [probeError, setProbeError] = useState('');
+  const [probeRuntime, setProbeRuntime] = useState<{ turn: number; sticky: number; cooldown: number } | null>(null);
+  const [probeKeywordFallback, setProbeKeywordFallback] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -123,20 +134,35 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
     }
   };
 
-  const runProbe = (): void => {
+  const runProbe = async (): Promise<void> => {
     setProbeError('');
     try {
       const name = probeCharacter.trim();
+      const character = name ? { name, tags: [] } : undefined;
+      if (probeLore) {
+        const runtime = await probeLore({
+          text: probeText,
+          mode: probeMode,
+          ...(character ? { character } : {}),
+          budgetTokens: probeBudget,
+          keywordFallback: probeKeywordFallback,
+        });
+        setProbe(runtime.explain);
+        setProbeRuntime({ turn: runtime.turn, sticky: runtime.sticky, cooldown: runtime.cooldown });
+        return;
+      }
       const result = explainLorebook(
         entries,
         { messages: [probeText], turn: 1 },
         {
           mode: probeMode,
           budgetTokens: probeBudget,
-          ...(name ? { character: { name, tags: [] } } : {}),
+          ...(probeKeywordFallback ? { keywordFallback: true } : {}),
+          ...(character ? { character } : {}),
         },
       );
       setProbe(result);
+      setProbeRuntime(null);
     } catch (e) {
       setProbeError(e instanceof Error ? e.message : String(e));
     }
@@ -233,6 +259,14 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
                 onChange={(event) => setProbeBudget(Number(event.target.value) || 1200)}
                 title="本次预算 tokens"
               />
+              <label className="wb-probe-check" title="关键词全空的条目也按词面相关度兜底">
+                <input
+                  type="checkbox"
+                  checked={probeKeywordFallback}
+                  onChange={(event) => setProbeKeywordFallback(event.target.checked)}
+                />
+                关键词兜底
+              </label>
               <button className="ghost" onClick={runProbe} disabled={entries.length === 0}>
                 预览
               </button>
@@ -243,6 +277,9 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
                 <div className="wb-probe-summary">
                   命中 {probe.report.activated}/{probe.report.candidates} · {probe.report.tokens}/{probe.report.budget} tokens
                   {probe.report.dropped.length > 0 ? ` · 超预算丢弃 ${probe.report.dropped.length}` : ''}
+                  {probeRuntime
+                    ? ` · 第 ${probeRuntime.turn} 章 · 粘性 ${probeRuntime.sticky} / 冷却 ${probeRuntime.cooldown}`
+                    : ' · 空状态推演（未接运行时）'}
                 </div>
                 {probe.rows.map((row) => (
                   <div className={`wb-probe-item ${row.status}`} key={row.id}>

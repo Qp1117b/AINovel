@@ -29,7 +29,9 @@ import {
   describeLorebook,
   emptyLoreState,
   evaluateLorebook,
+  explainLorebook,
   type LoreEntry,
+  type LoreExplain,
   type LoreResult,
   type LoreTrigger,
   type LoreState,
@@ -355,6 +357,50 @@ export class LongFormService {
   /** 当前世界书条目（导入、面板、导出共用） */
   get lorebookEntries(): LoreEntry[] {
     return this.options.lorebook ?? [];
+  }
+
+  /** 运行时世界书状态快照（粘性/冷却/延迟），面板预览要跟真实链路对齐 */
+  get loreStateSnapshot(): LoreState {
+    return {
+      stickyUntil: { ...this.loreState.stickyUntil },
+      cooldownUntil: { ...this.loreState.cooldownUntil },
+      delayFrom: { ...this.loreState.delayFrom },
+    };
+  }
+
+  /** 下一章的回合号（= 已发布章数 + 1），用于预览 */
+  get nextTurn(): number {
+    return this.chapters.length + 1;
+  }
+
+  /**
+   * 命中预览：用**当前运行时状态**跑一次 explain，而不是空状态。
+   * 这样“预览里命中/跳过”和下一章真正注入的结果一致（粘性、冷却、延迟都算进去）。
+   */
+  async probeLore(
+    text: string,
+    options: {
+      mode?: LoreTrigger;
+      character?: { name: string; tags: string[] };
+      budgetTokens?: number;
+      keywordFallback?: boolean;
+    } = {},
+  ): Promise<{ explain: LoreExplain; turn: number; sticky: number; cooldown: number }> {
+    await this.init();
+    const turn = this.nextTurn;
+    const explain = explainLorebook(
+      this.options.lorebook ?? [],
+      { messages: [text], turn, state: this.loreState },
+      {
+        budgetTokens: options.budgetTokens ?? this.options.lorebookBudget ?? 1200,
+        mode: options.mode ?? 'normal',
+        ...(options.keywordFallback === true ? { keywordFallback: true } : {}),
+        ...(options.character ? { character: options.character } : {}),
+      },
+    );
+    const sticky = Object.values(this.loreState.stickyUntil).filter((until) => until >= turn).length;
+    const cooldown = Object.values(this.loreState.cooldownUntil).filter((until) => until > turn).length;
+    return { explain, turn, sticky, cooldown };
   }
 
   /** 替换世界书并落到项目记录；返回实际保存的条目 */

@@ -9,7 +9,7 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 323 个用例，node:test
+npm test             # 325 个用例，node:test
 npm run accept:long  # Mock 连写 10 章：预算不越界、实体不漂移、30 条运行记录合账
 npm run accept:memory # 世界书命中 + 分层记忆折叠
 npm run accept:epub  # 排版规格 + EPUB 3（含离线内嵌、封面、结构自检）
@@ -17,7 +17,7 @@ npm run accept:card  # 角色卡 PNG 容器：ccv3/chara 写读回、逐块 CRC�
 npm run accept:charx # CHARX 包：card.json + assets/、embeded 校验、deflate 读取
 npm run accept:state # 状态事件自动抽取：两章增量、幂等、记忆快照
 npm run accept:worldbook # 世界书双向桥：ST World Info 导入→字段核对→导出→再导入→PNG 卡内嵌再读回
-npm run accept:retrieval # 向量兜底（BM25）+ 触发时机：5 条条目 / 5 个查询
+npm run accept:retrieval # 向量兜底（BM25）+ 触发时机 + 关键词兜底：6 条条目 / 5 个查询
 npm run accept:real  # 真实模型冒烟（默认 Pollinations 免费端点，只跑主链 1 次调用）
 npm run demo         # 跑通一整章：4 节点、成本 ¥0.000056
 npm run demo:long    # 连写 3 章：预算账 + BM25 命中

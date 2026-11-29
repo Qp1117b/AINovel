@@ -107,6 +107,40 @@ test('没开 autoStateEvents 时回报 null，日志不被改写', async () => {
   assert.equal(service.memorySnapshot().entries.length, 0);
 });
 
+test('探针接真实运行时：turn 取下章编号，粘性/冷却按 loreState 统计', async () => {
+  const repo = new MemoryRepo();
+  const host = new MockHost({ respond: () => TEXT });
+  const engine = new Engine({ registry: createDefaultRegistry(), host, prices: PRICES });
+  const archive = new EntityArchive();
+  archive.upsert({ name: '林风', type: '主角', facts: ['左臂有旧伤'] });
+  const service = new LongFormService(repo, engine, {
+    workflow: longStory,
+    projectId: 'p-probe',
+    projectTitle: '墓碑试炼',
+    budgetTokens: 1200,
+    archive,
+    lorebook: [
+      { id: 'p1', name: '钟声', content: '钟声每夜响三次。', keys: ['钟声'], effect: { sticky: 3 } },
+      { id: 'p2', name: '无关键词', content: '墓碑谷常年大雾，铃铛是路标。' },
+    ],
+  });
+
+  const empty = await service.probeLore('他走进墓碑谷。', { mode: 'normal', budgetTokens: 800 });
+  assert.equal(empty.turn, 1, '还没写章节时探针指向第 1 章');
+  assert.equal(empty.sticky, 0);
+  assert.deepEqual(empty.explain.rows.map((row) => row.id).sort(), ['p1', 'p2']);
+  assert.equal(empty.explain.rows.find((row) => row.id === 'p2')?.status, 'no-match');
+
+  const fallback = await service.probeLore('他走进墓碑谷。', { keywordFallback: true });
+  assert.equal(fallback.explain.rows.find((row) => row.id === 'p2')?.reason, 'fallback');
+
+  await service.nextChapter({ instruction: '林风听见钟声。' });
+  const second = await service.probeLore('钟声又响了。', { mode: 'continue' });
+  assert.equal(second.turn, 2);
+  assert.ok(second.sticky >= 1, `粘性 ${second.sticky}`);
+  assert.equal(second.explain.rows.find((row) => row.id === 'p1')?.status, 'hit');
+});
+
 test('长篇链路：触发时机透传到世界书扫描（新章不注入续写专用条目）', async () => {
   const repo = new MemoryRepo();
   const host = new MockHost({ respond: () => TEXT });

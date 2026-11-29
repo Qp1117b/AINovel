@@ -6992,6 +6992,8 @@ button.ghost {
   font-size: 11px;
 }
 .wb-probe-row input[type='number'] { width: 84px; }
+.wb-probe-check { display: inline-flex; gap: 5px; align-items: center; font-size: 11px; color: #9fb2c9; white-space: nowrap; }
+.wb-probe-check input { width: 13px; height: 13px; accent-color: #6ea0ff; }
 .wb-probe-row input:not([type='number']) { flex: 1; min-width: 0; }
 .wb-probe-result { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow: auto; }
 .wb-probe-summary { font-size: 11px; color: #94a8c0; }

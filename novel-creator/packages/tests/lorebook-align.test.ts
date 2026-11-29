@@ -128,6 +128,36 @@ test('向量条目：BM25 兜底按词面相关度激活，关掉兜底则跳过
   assert.deepEqual(off.hits, []);
 });
 
+test('关键词兜底：没写关键词的条目默认不命中，开开关后按词面相关度激活', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'prose', content: '墓碑谷的钟声每夜响三次，铃铛挂在老槐树上。' }),
+    entry({ id: 'city', content: '霓虹灯下的城市夜店，音乐震耳。' }),
+  ];
+
+  const off = evaluateLorebook(entries, { messages: ['他走进墓碑谷，听见钟声。'], turn: 1 });
+  assert.deepEqual(off.hits, []);
+
+  const on = evaluateLorebook(
+    entries,
+    { messages: ['他走进墓碑谷，听见钟声。'], turn: 1 },
+    { keywordFallback: true },
+  );
+  assert.deepEqual(on.hits.map((h) => h.id), ['prose']);
+  assert.equal(on.hits[0]?.reason, 'fallback');
+  assert.match(on.hits[0]?.matched[0] ?? '', /^bm25:/);
+  assert.match(describeLorebook(on), /关键词兜底 1/);
+
+  const explain = explainLorebook(
+    entries,
+    { messages: ['他走进墓碑谷，听见钟声。'], turn: 1 },
+    { keywordFallback: true },
+  );
+  const row = explain.rows.find((item) => item.id === 'prose');
+  assert.equal(row?.status, 'hit');
+  assert.equal(row?.reason, 'fallback');
+  assert.equal(explain.rows.find((item) => item.id === 'city')?.status, 'no-match');
+});
+
 test('命中预览：全量条目都有状态，未命中记 no-match，命中带分值', () => {
   const entries: LoreEntry[] = [
     entry({ id: 'canon', content: '世界只有一座岛。', strategy: 'constant' }),

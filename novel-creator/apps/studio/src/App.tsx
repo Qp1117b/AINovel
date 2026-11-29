@@ -1639,6 +1639,14 @@ export function App() {
           onClose={() => setWorldbookOpen(false)}
           load={async () => ensureLongService().lorebookEntries}
           save={(entries) => ensureLongService().setLorebook(entries)}
+          probeLore={async (input) =>
+            ensureLongService().probeLore(input.text, {
+              mode: input.mode,
+              ...(input.character ? { character: input.character } : {}),
+              budgetTokens: input.budgetTokens,
+              keywordFallback: input.keywordFallback,
+            })
+          }
         />
       )}
 
