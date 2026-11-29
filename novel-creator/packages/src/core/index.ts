@@ -154,6 +154,14 @@ export type {
 } from './format-settings.ts';
 export { auditChapterFormats, auditStatusLabel } from './format-audit.ts';
 export type { AuditCheckStatus, AuditStatus, FormatAudit, FormatAuditCheck } from './format-audit.ts';
+export { QUALITY_GRADE_LABELS, analyzeFormatQuality, qualitySummary } from './format-quality.ts';
+export type {
+  FormatQuality,
+  QualityDimension,
+  QualityFinding,
+  QualityGrade,
+  QualitySeverity,
+} from './format-quality.ts';
 export { analyzeProse, containsPlaceholder } from './prose-quality.ts';
 export type { ProseMetrics } from './prose-quality.ts';
 export { evaluateFormatGate, formatRepairPlan } from './format-gate.ts';

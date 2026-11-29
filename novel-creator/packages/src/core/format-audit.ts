@@ -8,6 +8,7 @@ import {
   type QualityLevel,
 } from './format-settings.ts';
 import { analyzeProse, containsPlaceholder } from './prose-quality.ts';
+import { analyzeFormatQuality } from './format-quality.ts';
 import { CHAPTER_FORMATS, mainlineScenes, validateStory, type ChapterFormat, type StoryGraph, type StoryScene } from './story.ts';
 
 export type AuditCheckStatus = 'pass' | 'warn' | 'fail';
@@ -162,6 +163,13 @@ export function auditChapterFormats(
     video: formatQualityTarget('video', profiles.video.quality),
     game: formatQualityTarget('game', profiles.game.quality),
   };
+  const quality = analyzeFormatQuality(graph, chapterMedia, profiles);
+  const qualityCheck = (format: ChapterFormat): FormatAuditCheck => {
+    const report = quality[format];
+    const status: AuditCheckStatus = report.score >= 70 ? 'pass' : report.score >= 50 ? 'warn' : 'fail';
+    const top = report.findings.find((item) => item.severity === 'error') ?? report.findings[0];
+    return check('quality', '内容质量', status, `${report.score} 分 ${report.grade}${top ? ` · ${top.message}` : ''}`, 1);
+  };
 
   const textChecks: FormatAuditCheck[] = [
     check('scenes', '章节骨骼', scenes.length > 0 ? 'pass' : 'fail', `${scenes.length} 个场景`, 2),
@@ -195,6 +203,7 @@ export function auditChapterFormats(
       `${percent(prose.duplicateSentenceRatio)} 完全重复`,
       1,
     ),
+    qualityCheck('text'),
   ];
 
   const illustrationScenes = scenes.filter((scene) =>
@@ -245,6 +254,7 @@ export function auditChapterFormats(
       `${percent(prose.duplicateSentenceRatio)} 完全重复`,
       1,
     ),
+    qualityCheck('illustrated'),
   ];
 
   const conditionalEdges = graph.edges.filter((edge) => Boolean(edge.condition)).length;
@@ -261,6 +271,7 @@ export function auditChapterFormats(
       `${choices.length} 选择 / ${scenes.length} 场景`,
       1,
     ),
+    qualityCheck('interactive'),
   ];
 
   const backgroundScenes = cover(scenes, chapterMedia, (assets) =>
@@ -313,6 +324,7 @@ export function auditChapterFormats(
       `${percent(prose.dialogueRatio)} 引号对白`,
       1,
     ),
+    qualityCheck('galgame'),
   ];
 
   const visualShots = scenes.filter((scene) =>
@@ -354,6 +366,7 @@ export function auditChapterFormats(
       `${charsPerSecond.toFixed(1)} 字/秒 · 单镜 ${secondsPerShot}s`,
       1,
     ),
+    qualityCheck('video'),
   ];
 
   const gameMediaScenes = cover(scenes, chapterMedia, (assets) => assets.length > 0);
@@ -386,6 +399,7 @@ export function auditChapterFormats(
       `${Math.round(gameDensity)} 字/场景`,
       1,
     ),
+    qualityCheck('game'),
   ];
 
   return {
