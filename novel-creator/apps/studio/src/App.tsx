@@ -495,6 +495,7 @@ export function App() {
       formatProfiles: formatDefaults,
       extractEntities: resource.extractEntities,
       checkConsistency: resource.checkConsistency,
+      autoStateEvents: true,
     });
     longServiceRef.current = { service, budget: longBudget, signature };
     return service;
@@ -538,6 +539,12 @@ export function App() {
     if (result.lorebook) {
       pushLog({
         text: `${result.lorebook.summary}${result.lorebook.names.length > 0 ? `：${result.lorebook.names.join(' / ')}` : ''}`,
+        tone: 'plain',
+      });
+    }
+    if (result.stateEvents) {
+      pushLog({
+        text: `状态事件 +${result.stateEvents.added}${result.stateEvents.summary ? `：${result.stateEvents.summary}` : ''}`,
         tone: 'plain',
       });
     }

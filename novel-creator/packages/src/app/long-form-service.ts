@@ -34,6 +34,7 @@ import {
   type LoreState,
 } from '../core/lorebook.ts';
 import { foldStateEvents, localDigest, renderDigests, renderSnapshot, type ChapterDigest, type MemorySnapshot, type StateEvent } from '../core/memory.ts';
+import { extractStateEvents as extractStateEventsFromText, type StateExtraction } from '../core/state-extract.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
 import { CHAPTER_FORMATS, defaultStory, normalizeFormats, validateStory, type ChapterFormat, type StoryGraph } from '../core/story.ts';
@@ -75,6 +76,8 @@ export interface LongFormOptions {
   archive?: EntityArchive;
   /** 章节落库后自动抽取实体并合并进档案（默认关闭，避免额外花费） */
   extractEntities?: boolean;
+  /** 章节落库后自动抽取状态事件并写入章节日志（默认关闭；纯规则，不花钱） */
+  autoStateEvents?: boolean;
   /** 章节落库后做一致性审校（默认关闭） */
   checkConsistency?: boolean;
   /** 新章节的六形态初始规格；项目级默认，缺省用内置标准档 */
@@ -117,6 +120,8 @@ export interface NextChapterResult {
   pendingEntities: EntityRecord[];
   /** 本章世界书命中情况；没配 lorebook 时为 null */
   lorebook: { activated: number; candidates: number; tokens: number; budget: number; names: string[]; summary: string } | null;
+  /** 本章自动抽取的状态事件；没开 autoStateEvents 时为 null */
+  stateEvents: { added: number; summary: string } | null;
 }
 
 export interface ApprovalResult {
@@ -214,8 +219,34 @@ export class LongFormService {
     return updated;
   }
 
-  /** 记忆段 = 实体稳定事实 + 当前状态快照 */
-  private buildMemory(uptoChapter: number): string {
+  /**
+   * 从某章正文抽状态事件。dryRun=false 时直接写入该章日志（幂等，重复 id 跳过）。
+   * 规则抽取不调用模型，所以可以随时在审校前后重跑。
+   */
+  async extractChapterStateEvents(
+    index: number,
+    options: { maxEvents?: number; dryRun?: boolean } = {},
+  ): Promise<{ chapter: ChapterRecord | null; extraction: StateExtraction; added: number } | null> {
+    await this.init();
+    const chapter = this.findChapter(index);
+    if (!chapter) return null;
+    const extraction = extractStateEventsFromText(chapter.content, {
+      chapter: chapter.index,
+      ...(options.maxEvents ? { maxEvents: options.maxEvents } : {}),
+      knownKeys: this.archive
+        .all()
+        .map((item) => item.name)
+        .slice(0, 24),
+    });
+    const before = chapter.stateEvents?.length ?? 0;
+    if (!options.dryRun && extraction.events.length > 0) {
+      await this.recordStateEvents(index, extraction.events);
+    }
+    const after = this.findChapter(index)?.stateEvents?.length ?? before;
+    return { chapter: this.findChapter(index) ?? null, extraction, added: after - before };
+  }
+
+  /** 记忆段 = 实体稳定事实 + 当前状态快照 */  private buildMemory(uptoChapter: number): string {
     const state = renderSnapshot(this.memorySnapshot(uptoChapter - 1));
     return [this.archive.render(), state].filter((part) => part.trim() !== '').join('\n\n');
   }
@@ -414,6 +445,27 @@ export class LongFormService {
         await this.repo.saveEntities(this.options.projectId, this.archive.all());
       }
     }
+    let stateEvents: NextChapterResult['stateEvents'] = null;
+    if (chapter && this.options.autoStateEvents === true) {
+      try {
+        const extraction = extractStateEventsFromText(chapter.content, {
+          chapter: chapter.index,
+          knownKeys: this.archive
+            .all()
+            .map((item) => item.name)
+            .slice(0, 24),
+        });
+        if (!preview && extraction.events.length > 0) {
+          await this.recordStateEvents(chapter.index, extraction.events);
+        }
+        stateEvents = {
+          added: extraction.events.length,
+          summary: extraction.events.map((event) => `${event.key}=${event.value}`).join('、'),
+        };
+      } catch (e) {
+        stateEvents = { added: 0, summary: `状态抽取失败：${e instanceof Error ? e.message : String(e)}` };
+      }
+    }
     if (chapter && preview) {
       chapter.status = transitionChapter('draft', 'submit');
       chapter.pendingEntities = extracted;
@@ -452,6 +504,7 @@ export class LongFormService {
             summary: describeLorebook(lore),
           }
         : null,
+      stateEvents,
     };
   }
 

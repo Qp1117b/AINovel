@@ -96,6 +96,15 @@ export type {
   SnapshotRenderOptions,
   StateEvent,
 } from './memory.ts';
+export {
+  DEFAULT_MAX_EVENTS,
+  STATE_EXTRACTION_SCHEMA,
+  extractStateEvents,
+  mergeStateEvents,
+  parseStateEventsJson,
+  stateExtractPrompt,
+} from './state-extract.ts';
+export type { ExtractStateOptions, StateExtraction } from './state-extract.ts';
 export { estimateTokens, truncateToTokens } from './tokens.ts';
 export { Bm25Index, snippetAround, tokenize } from './bm25.ts';
 export type { Bm25Doc, Bm25Hit } from './bm25.ts';
