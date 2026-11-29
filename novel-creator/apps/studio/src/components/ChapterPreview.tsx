@@ -1917,16 +1917,6 @@ export function ChapterPreview({
                         </small>
                       </div>
                     )}
-                    <div className="cp-video-render">
-                      <b>RENDER</b>
-                      <span>{describeVideoRender(videoRenderSpec)}</span>
-                      <small>
-                        {videoRenderSpec.aspect} · GOP {videoRenderSpec.gop} ·{' '}
-                        {videoRenderSpec.estimatedBytes
-                          ? `${(videoRenderSpec.estimatedBytes / 1024 / 1024).toFixed(1)} MB`
-                          : '体积待估'}
-                      </small>
-                    </div>
                     {burnSubtitles && (
                       <div className="cp-video-subtitle" style={{ fontSize: `${subtitleSize}px` }}>
                         {videoSubtitle
@@ -1979,37 +1969,58 @@ export function ChapterPreview({
                       />
                     </div>
                   </div>
-                  <div className="cp-shots">
-                    {shots.map((shot) => (
-                      <button
-                        key={shot.id}
-                        className={`cp-shot${videoCursor.shot?.id === shot.id ? ' active' : ''}`}
-                        onClick={() => seekShot(shot.index)}
-                      >
-                        <span>{String(shot.index + 1).padStart(2, '0')}</span>
-                        <b>{shot.title}</b>
-                        <small>
-                          {shot.duration}s · {SHOT_TRANSITION_LABELS[shot.transition]}
-                        </small>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="cp-shot-board">
-                    <div className="cp-shot-board-head">
-                      <div>
-                        <span>镜头调度</span>
-                        <b>{shots.length} 镜</b>
-                        <small>{Object.keys(shotDirections).length} 个手工覆盖 · 未覆盖沿用自动时长/中景固定/硬切</small>
-                      </div>
-                      <button
-                        className="ghost"
-                        disabled={Object.keys(shotDirections).length === 0}
-                        onClick={resetShotDirections}
-                      >
-                        恢复自动
-                      </button>
+                  <div className="cp-video-tech">
+                    <div>
+                      <span>画幅</span>
+                      <b>{videoRenderSpec.aspect}</b>
+                      <small>{videoRenderSpec.width}×{videoRenderSpec.height}</small>
                     </div>
-                    <div className="cp-shot-table">
+                    <div>
+                      <span>编码</span>
+                      <b>{videoRenderSpec.codecLabel}</b>
+                      <small>{videoRenderSpec.profile}@{videoRenderSpec.level}</small>
+                    </div>
+                    <div>
+                      <span>码率</span>
+                      <b>{videoRenderSpec.bitrateMbps.toFixed(1)} Mbps</b>
+                      <small>上限 {(videoRenderSpec.maxBitrate / 1e6).toFixed(0)}</small>
+                    </div>
+                    <div>
+                      <span>音频</span>
+                      <b>AAC {videoRenderSpec.audio.sampleRate / 1000} kHz</b>
+                      <small>{Math.round(videoRenderSpec.audio.bitrate / 1000)} kbps · 立体声</small>
+                    </div>
+                    <div>
+                      <span>预估体积</span>
+                      <b>
+                        {videoRenderSpec.estimatedBytes
+                          ? `${(videoRenderSpec.estimatedBytes / 1024 / 1024).toFixed(1)} MB`
+                          : '待估'}
+                      </b>
+                      <small>{videoRenderSpec.color.hdr ? 'Rec.2020 PQ' : 'Rec.709'} · GOP {videoRenderSpec.gop}</small>
+                    </div>
+                  </div>
+                  <details className="cp-shot-board">
+                    <summary className="cp-shot-board-head">
+                      <span>镜头调度</span>
+                      <b>{shots.length} 镜</b>
+                      <small>
+                        {Object.keys(shotDirections).length} 个手工覆盖 · 未覆盖沿用自动时长/中景固定/硬切
+                      </small>
+                      <i aria-hidden>调整</i>
+                    </summary>
+                    <div className="cp-shot-board-body">
+                      <div className="cp-shot-board-tools">
+                        <span>逐镜改时长、景别、运镜与转场，改动即时写入预演与导出。</span>
+                        <button
+                          className="ghost"
+                          disabled={Object.keys(shotDirections).length === 0}
+                          onClick={resetShotDirections}
+                        >
+                          恢复自动
+                        </button>
+                      </div>
+                      <div className="cp-shot-table">
                       {shots.map((shot) => (
                         <div
                           key={shot.id}
@@ -2079,8 +2090,9 @@ export function ChapterPreview({
                           </button>
                         </div>
                       ))}
+                      </div>
                     </div>
-                  </div>
+                  </details>
                   <div className="cp-video-note">
                     <span>
                       {profiles.video.width}×{profiles.video.height} · {videoFps}fps · 默认单镜 {videoSeconds}s ·{' '}
