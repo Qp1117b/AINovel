@@ -1,2 +1,8 @@
 /脚本/本地后端代理/node_modules
 /脚本/本地后端代理/server-me.js
+# 重构版工作树（仅 master 使用，tavern-legacy 分支不纳入）
+novel-creator/apps/
+novel-creator/packages/
+novel-creator/dist/
+novel-creator/src/node_modules/
+
