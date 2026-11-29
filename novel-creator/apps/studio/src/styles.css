@@ -6202,6 +6202,14 @@ button.ghost {
   font-family: system-ui, sans-serif;
   font-size: 9.5px;
 }
+.character-library-hint {
+  padding: 7px 20px;
+  border-bottom: 1px solid #23323a;
+  background: #0f161a;
+  color: #9fc3d0;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+}
 .character-close {
   padding: 6px 12px;
   border-radius: 7px;

@@ -11,9 +11,14 @@ import {
   buildCharacterFunctionGroupFragment,
   buildZip,
   compileCharacterNote,
+  compileCharacterTarget,
   createCharacterCard,
+  describeCharacterCardPng,
+  noteFromCharacterCard,
   parseCharacterCard,
+  readCharacterCardFromPng,
   serializeCharacterCard,
+  writeCharacterCardToPng,
   type CharacterCard,
   type CharacterCompatibilityReport,
   type CharacterFunctionBinding,
@@ -248,7 +253,10 @@ export function CharacterPanel({
   const [baseline, setBaseline] = useState('');
   const [saving, setSaving] = useState(false);
   const [libraryError, setLibraryError] = useState('');
+  const [pngSummary, setPngSummary] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const pngExportInput = useRef<HTMLInputElement>(null);
+  const pngImportInput = useRef<HTMLInputElement>(null);
   const [bindingTarget, setBindingTarget] = useState<string | null>(null);
   const [bindingEnabled, setBindingEnabled] = useState(true);
   const [bindingEndpoint, setBindingEndpoint] = useState('');
@@ -478,7 +486,8 @@ export function CharacterPanel({
     }
   };
 
-  const importCard = async (file: File): Promise<void> => {    try {
+  const importCard = async (file: File): Promise<void> => {
+    try {
       const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
       const card = parseCharacterCard(parsed['card'] ?? parsed);
       if (dirty && !window.confirm('导入会覆盖当前纪要，继续？')) return;
@@ -486,6 +495,49 @@ export function CharacterPanel({
       setNote(card.note);
       setBaseline('');
       setLibraryError('');
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  /** 选一张 PNG 立绘，把当前角色卡写进图里（ccv3 + 兼容 chara） */
+  const exportPngCard = async (file: File): Promise<void> => {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const v3 = compileCharacterTarget(profile, 'sillytavern.v3').artifact;
+      const v2 = compileCharacterTarget(profile, 'sillytavern.v2').artifact;
+      const output = writeCharacterCardToPng(bytes, v3, { legacyCard: v2 });
+      const url = URL.createObjectURL(new Blob([new Uint8Array(output)], { type: 'image/png' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${profile.id.replace(/^character\./, '')}.card.png`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setLibraryError('');
+      setPngSummary(`已写入 ccv3 + chara：${describeCharacterCardPng(readCharacterCardFromPng(output))}`);
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const importPngCard = async (file: File): Promise<void> => {
+    try {
+      const read = readCharacterCardFromPng(new Uint8Array(await file.arrayBuffer()));
+      const imported = noteFromCharacterCard(read.card);
+      const nextNote = imported.note;
+      if (dirty && !window.confirm('导入会覆盖当前纪要，继续？')) return;
+      if (saveCard) {
+        const saved = await saveCard(nextNote);
+        setCards((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+        setActiveId(saved.id);
+        setNote(saved.note);
+        setBaseline(saved.note);
+      } else {
+        setNote(nextNote);
+        setBaseline('');
+      }
+      setLibraryError('');
+      setPngSummary(`已读入 ${describeCharacterCardPng(read)} · 映射 ${imported.mapped.length} 字段${imported.unmapped.length > 0 ? ` · ${imported.unmapped.length} 条留在扩展` : ''}`);
     } catch (error) {
       setLibraryError(error instanceof Error ? error.message : String(error));
     }
@@ -581,6 +633,20 @@ export function CharacterPanel({
         <button className="ghost" onClick={exportCard}>导出契约</button>
         <button
           className="ghost"
+          title="选一张 PNG 立绘，把当前角色卡写进图里"
+          onClick={() => pngExportInput.current?.click()}
+        >
+          导出 PNG 卡
+        </button>
+        <button
+          className="ghost"
+          title="读入带 chara / ccv3 文本块的角色卡 PNG"
+          onClick={() => pngImportInput.current?.click()}
+        >
+          导入 PNG 卡
+        </button>
+        <button
+          className="ghost"
           disabled={profile.functions.length === 0}
           title={profile.functions.length === 0 ? '先在纪要里声明可调用功能' : '导出 OpenAPI / MCP / 接口清单 ZIP'}
           onClick={exportInterfaceBundle}
@@ -604,8 +670,31 @@ export function CharacterPanel({
             event.target.value = '';
           }}
         />
+        <input
+          ref={pngExportInput}
+          type="file"
+          accept="image/png,.png"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void exportPngCard(file);
+            event.target.value = '';
+          }}
+        />
+        <input
+          ref={pngImportInput}
+          type="file"
+          accept="image/png,.png"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importPngCard(file);
+            event.target.value = '';
+          }}
+        />
       </div>
       {libraryError && <div className="character-library-error">{libraryError}</div>}
+      {pngSummary && <div className="character-library-hint">{pngSummary}</div>}
 
       <div className="character-body">
         <div className="character-note-pane">

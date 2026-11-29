@@ -294,6 +294,28 @@ export {
 } from './character-card.ts';
 export type { CharacterCard, CreateCharacterCardOptions } from './character-card.ts';
 export {
+  CHARACTER_CARD_PNG_SCHEMA,
+  describeCharacterCardPng,
+  isPng,
+  looksLikeCardKeyword,
+  readCharacterCardFromPng,
+  readPngChunks,
+  readPngTextChunks,
+  writeCharacterCardToPng,
+} from './character-card-png.ts';
+export type {
+  CharacterCardPngRead,
+  PngChunk,
+  PngTextChunk,
+  WriteCharacterCardPngOptions,
+} from './character-card-png.ts';
+export {
+  CHARACTER_CARD_IMPORT_SCHEMA,
+  noteFromCharacterCard,
+  unwrapCardData,
+} from './character-card-import.ts';
+export type { CharacterCardImport } from './character-card-import.ts';
+export {
   buildGalgameStagePlan,
   parseGalgameBeats,
   parseGalgameLines,
