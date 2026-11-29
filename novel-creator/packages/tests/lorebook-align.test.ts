@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { evaluateLorebook, lorebookSkips } from '../src/core/lorebook.ts';
+import { describeLorebook, evaluateLorebook, lorebookSkips } from '../src/core/lorebook.ts';
 import type { LoreEntry } from '../src/core/lorebook.ts';
 
 function entry(patch: Partial<LoreEntry> & { id: string; content: string }): LoreEntry {
@@ -79,4 +79,51 @@ test('角色过滤：标签命中同样生效，未给当前角色时按“不�
 
   const unknown = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 });
   assert.deepEqual(unknown.hits.map((hit) => hit.id), []);
+});
+
+test('触发时机：triggers 只在不匹配时拦下，normal 表示不限', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'cont', content: '续写时才注入', keys: ['墓碑谷'], triggers: ['continue'] }),
+    entry({ id: 'any', content: '任何时机都注入', keys: ['墓碑谷'], triggers: ['normal'] }),
+    entry({ id: 'none', content: '没写触发时机，等同不限', keys: ['墓碑谷'] }),
+  ];
+
+  const normal = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 });
+  assert.deepEqual(normal.hits.map((hit) => hit.id).sort(), ['any', 'none']);
+  assert.ok(normal.report.skipped.some((skip) => skip.id === 'cont' && skip.reason === 'trigger'));
+
+  const cont = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 }, { mode: 'continue' });
+  assert.deepEqual(cont.hits.map((hit) => hit.id).sort(), ['any', 'cont', 'none']);
+
+  const rewrite = evaluateLorebook(
+    [entry({ id: 'regen', content: '重写时注入', keys: ['墓碑谷'], triggers: ['regenerate'] })],
+    { messages: ['墓碑谷'], turn: 1 },
+    { mode: 'rewrite' },
+  );
+  assert.deepEqual(rewrite.hits.map((hit) => hit.id), ['regen']);
+  assert.ok(lorebookSkips(normal).some((line) => /触发时机/.test(line)));
+});
+
+test('向量条目：BM25 兜底按词面相关度激活，关掉兜底则跳过', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'valley', content: '墓碑谷常年大雾，铃铛是路标。', strategy: 'vectorized' }),
+    entry({ id: 'city', content: '霓虹灯下的城市夜店，音乐震耳。', strategy: 'vectorized' }),
+  ];
+
+  const hit = evaluateLorebook(entries, { messages: ['他走进墓碑谷，雾很重。'], turn: 1 });
+  assert.deepEqual(hit.hits.map((h) => h.id), ['valley']);
+  assert.equal(hit.hits[0]?.reason, 'vector');
+  assert.match(hit.hits[0]?.matched[0] ?? '', /^bm25:/);
+  assert.match(describeLorebook(hit), /向量兜底 1/);
+
+  const unrelated = evaluateLorebook(entries, { messages: ['今天吃什么？'], turn: 1 });
+  assert.deepEqual(unrelated.hits, []);
+  assert.equal(unrelated.report.skipped.filter((s) => s.reason === 'vectorized').length, 2);
+
+  const off = evaluateLorebook(
+    entries,
+    { messages: ['他走进墓碑谷，雾很重。'], turn: 1 },
+    { vectorFallback: false },
+  );
+  assert.deepEqual(off.hits, []);
 });

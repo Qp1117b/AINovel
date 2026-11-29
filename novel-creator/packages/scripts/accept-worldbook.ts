@@ -87,6 +87,7 @@ const ST_WORLDBOOK = {
       sticky: 2,
       cooldown: 3,
       delay: 1,
+      triggers: ['continue'],
       extensions: { scriptNote: 'STscript 备注，内核不执行但要保留' },
     },
     '3': {
@@ -141,6 +142,7 @@ checks.push(['深度插槽 @depth 2', bell?.position?.type === 'at_depth' && bel
 checks.push(['概率 60% → 0.6', bell?.probability === 0.6, String(bell?.probability)]);
 checks.push(['粘性/冷却/延迟', bell?.effect?.sticky === 2 && bell.effect.cooldown === 3 && bell.effect.delay === 1, JSON.stringify(bell?.effect)]);
 checks.push(['系统角色 role=0', bell?.position?.role === 'system', String(bell?.position?.role)]);
+checks.push(['触发时机保留', bell?.triggers?.[0] === 'continue', JSON.stringify(bell?.triggers)]);
 checks.push(['未知扩展保留', bell?.extensions?.['scriptNote'] !== undefined, JSON.stringify(bell?.extensions)]);
 const lin = byName.get('林风状态');
 checks.push(['大小写/整词开关', lin?.caseSensitive === true && lin.wholeWords === true, `${lin?.caseSensitive}/${lin?.wholeWords}`]);

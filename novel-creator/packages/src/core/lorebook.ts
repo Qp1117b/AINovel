@@ -19,6 +19,12 @@ import { estimateTokens, truncateToTokens } from './tokens.ts';
 export const LOREBOOK_SCHEMA = 'novel-creator/lorebook@1';
 
 export type LoreStrategy = 'constant' | 'selective' | 'vectorized';
+/**
+ * 触发时机（对齐酒馆 1.12+ 的 triggers）：normal 每轮都扫，continue 续写时扫，
+ * rewrite 重写/重生成时扫；impersonate / swipe / quiet 在故事流水线里暂无对应场景，
+ * 只做字段保真，不参与激活。
+ */
+export type LoreTrigger = 'normal' | 'continue' | 'rewrite' | 'impersonate' | 'swipe' | 'regenerate' | 'quiet';
 export type LoreLogic = 'and_any' | 'and_all' | 'not_all' | 'not_any';
 export type LoreRole = 'system' | 'assistant' | 'user';
 export type LorePositionType =
@@ -125,6 +131,8 @@ export interface LoreEntry {
   wholeWords?: boolean;
   /** 按角色/标签过滤 */
   characterFilter?: LoreCharacterFilter;
+  /** 生效的触发时机；空 = 所有时机。normal 表示不限 */
+  triggers?: LoreTrigger[];
   /** 单条 token 上限，超出截断 */
   budget?: number;
   /** 不吃全局预算（关键设定用） */
@@ -146,7 +154,7 @@ export function emptyLoreState(): LoreState {
   return { stickyUntil: {}, cooldownUntil: {}, delayFrom: {} };
 }
 
-export type LoreActivationReason = 'constant' | 'key' | 'recursion' | 'sticky';
+export type LoreActivationReason = 'constant' | 'key' | 'recursion' | 'sticky' | 'vector';
 
 export interface LoreHit {
   id: string;
@@ -169,6 +177,7 @@ export type LoreSkipReason =
   | 'vectorized'
   | 'recursion-gate'
   | 'character'
+  | 'trigger'
   | 'group'
   | 'budget';
 
@@ -215,6 +224,12 @@ export interface LoreOptions {
   seed?: number;
   /** 当前角色卡：给了才做 characterFilter 判断 */
   character?: { name: string; tags: string[] };
+  /** 本次扫描对应哪个触发时机，默认 normal */
+  mode?: LoreTrigger;
+  /** 向量条目在没有 embedding 时的兜底：本地 BM25 词面检索，默认开 */
+  vectorFallback?: boolean;
+  /** 兜底命中阈值（0..1），默认 0.2 */
+  vectorThreshold?: number;
 }
 
 /* ---------------------------------------------------------------- 归一化 */
@@ -450,6 +465,26 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
   const extensions = extensionsRecord;
   if (extensions) entry.extensions = extensions;
 
+  const triggersRaw = record['triggers'] ?? extensionsRecord?.['triggers'];
+  const triggerMap = asRecord(triggersRaw);
+  const triggerValues: unknown[] = Array.isArray(triggersRaw)
+    ? triggersRaw
+    : typeof triggersRaw === 'string'
+      ? triggersRaw.split(/[,，\s]+/)
+      : triggerMap
+        ? Object.entries(triggerMap)
+            .filter(([, enabled]) => enabled === true)
+            .map(([key]) => key)
+        : [];
+  const triggers = triggerValues.filter(
+    (item): item is LoreTrigger =>
+      typeof item === 'string' &&
+      (['normal', 'continue', 'rewrite', 'impersonate', 'swipe', 'regenerate', 'quiet'] as const).includes(
+        item as LoreTrigger,
+      ),
+  );
+  if (triggers.length > 0) entry.triggers = [...new Set(triggers)];
+
   // 内核自有字段导出时落在 extensions 里，导入时优先读顶层、再回退 extensions
   const budgetFromExt = extensions ? asNumber(extensions['budget']) : undefined;
   if (entry.budget === undefined && budgetFromExt !== undefined) entry.budget = budgetFromExt;
@@ -646,6 +681,54 @@ function roll(seed: number, id: string, turn: number): number {
   return hash32(`${seed}|${id}|${turn}`) / 4_294_967_296;
 }
 
+/* ------------------------------------------------- 向量条目的本地兜底（BM25） */
+
+/** 中文按二字滑窗、英文按词切；够用且不引入依赖 */
+function tokenize(text: string): string[] {
+  const lower = text.toLowerCase();
+  const latin = lower.match(/[a-z0-9_]{2,}/g) ?? [];
+  const cjk = lower.match(/[\u4e00-\u9fff]+/g) ?? [];
+  const grams: string[] = [];
+  for (const chunk of cjk) {
+    if (chunk.length === 1) grams.push(chunk);
+    for (let index = 0; index < chunk.length - 1; index += 1) grams.push(chunk.slice(index, index + 2));
+  }
+  return [...latin, ...grams];
+}
+
+/**
+ * 没有 embedding 通道时的降级：对 vectorized 条目用 BM25 词面相似度兜底。
+ * 返回 0..1 的归一化分（命中查询词的比例 × IDF 权重），阈值默认 0.2。
+ */
+function bm25Scores(docs: string[], query: string): number[] {
+  const queryTokens = [...new Set(tokenize(query))];
+  if (queryTokens.length === 0) return docs.map(() => 0);
+
+  const docTokens = docs.map((doc) => tokenize(doc));
+  const avgLength = docTokens.reduce((sum, tokens) => sum + tokens.length, 0) / Math.max(1, docTokens.length);
+  const docFreq = new Map<string, number>();
+  for (const token of queryTokens) {
+    let count = 0;
+    for (const tokens of docTokens) if (tokens.includes(token)) count += 1;
+    docFreq.set(token, count);
+  }
+
+  const k1 = 1.2;
+  const b = 0.75;
+  const total = docs.length;
+  return docTokens.map((tokens) => {
+    let score = 0;
+    for (const token of queryTokens) {
+      const tf = tokens.filter((item) => item === token).length;
+      if (tf === 0) continue;
+      const df = docFreq.get(token) ?? 0;
+      const idf = Math.log(1 + (total - df + 0.5) / (df + 0.5));
+      score += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * tokens.length) / Math.max(1, avgLength))));
+    }
+    return score;
+  });
+}
+
 const POSITION_RANK: Record<LorePositionType, number> = {
   before_character_definition: 0,
   after_character_definition: 1,
@@ -717,6 +800,33 @@ export function evaluateLorebook(
     return filter.exclude === true ? matched : !matched;
   };
 
+  const mode = options.mode ?? 'normal';
+  const triggerBlocked = (entry: LoreEntry): boolean => {
+    const triggers = entry.triggers;
+    if (!triggers || triggers.length === 0) return false;
+    if (triggers.includes('normal')) return false;
+    if (triggers.includes(mode)) return false;
+    if (mode === 'rewrite' && triggers.includes('regenerate')) return false;
+    return true;
+  };
+
+  // 向量条目没有 embedding 时用 BM25 兜底：只对 vectorized 条目算一次
+  const vectorScores = new Map<string, number>();
+  const vectorEntries = pool.filter((entry) => entry.strategy === 'vectorized');
+  if (options.vectorFallback !== false && vectorEntries.length > 0) {
+    const query = scan.messages.join('\n');
+    const scores = bm25Scores(
+      vectorEntries.map((entry) => `${entry.name}\n${entry.keys?.join(' ') ?? ''}\n${entry.content}`),
+      query,
+    );
+    const max = Math.max(...scores, 0);
+    vectorEntries.forEach((entry, index) => {
+      const raw = scores[index] ?? 0;
+      vectorScores.set(entry.id, max > 0 ? raw / max : 0);
+    });
+  }
+  const vectorThreshold = options.vectorThreshold ?? 0.2;
+
   let levelText = '';
   for (let level = 0; level < levels; level += 1) {
     const nextLevelText: string[] = [];
@@ -737,11 +847,19 @@ export function evaluateLorebook(
       } else if (cooldownUntil > turn) {
         skipped.push({ id: entry.id, name: entry.name, reason: 'cooldown' });
         continue;
+      } else if (triggerBlocked(entry)) {
+        skipped.push({ id: entry.id, name: entry.name, reason: 'trigger' });
+        continue;
       } else if (isConstant) {
         reason = 'constant';
       } else if (entry.strategy === 'vectorized') {
-        skipped.push({ id: entry.id, name: entry.name, reason: 'vectorized' });
-        continue;
+        const score = vectorScores.get(entry.id) ?? 0;
+        if (options.vectorFallback === false || score < vectorThreshold) {
+          skipped.push({ id: entry.id, name: entry.name, reason: 'vectorized' });
+          continue;
+        }
+        reason = 'vector';
+        matched = [`bm25:${score.toFixed(2)}`];
       } else {
         if (level > 0 && entry.recursion?.preventIncoming === true) continue;
         if (blockedByCharacter(entry)) {
@@ -860,9 +978,15 @@ export function renderLorebook(hits: LoreHit[]): string {
 }
 
 export function describeLorebook(result: LoreResult): string {
-  const counts: Record<LoreActivationReason, number> = { constant: 0, key: 0, recursion: 0, sticky: 0 };
+  const counts: Record<LoreActivationReason, number> = { constant: 0, key: 0, recursion: 0, sticky: 0, vector: 0 };
   for (const hit of result.hits) counts[hit.reason] += 1;
-  const parts = [`常量 ${counts.constant}`, `关键词 ${counts.key}`, `递归 ${counts.recursion}`, `粘性 ${counts.sticky}`];
+  const parts = [
+    `常量 ${counts.constant}`,
+    `关键词 ${counts.key}`,
+    `递归 ${counts.recursion}`,
+    `粘性 ${counts.sticky}`,
+    `向量兜底 ${counts.vector}`,
+  ];
   return `世界书 ${result.report.activated}/${result.report.candidates} 命中（${parts.join(' · ')}）· ${result.report.tokens}/${result.report.budget} tokens`;
 }
 
@@ -873,9 +997,10 @@ export function lorebookSkips(result: LoreResult): string[] {
     cooldown: '冷却中',
     pending: '延迟等待',
     probability: '概率未中',
-    vectorized: '向量条目暂不支持',
+    vectorized: '向量条目未达阈值',
     'recursion-gate': '需递归触发',
     character: '角色过滤未命中',
+    trigger: '触发时机不符',
     group: '同组未选中',
     budget: '超预算',
   };

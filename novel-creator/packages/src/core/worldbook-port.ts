@@ -175,6 +175,8 @@ export function exportWorldbook(
       extensions,
     };
 
+    if (entry.triggers && entry.triggers.length > 0) row['triggers'] = entry.triggers;
+
     if (options.includeCharacterFilter !== false && entry.characterFilter) {
       row['characterFilter'] = {
         isExclude: entry.characterFilter.exclude === true,
@@ -235,6 +237,7 @@ export function buildCharacterBook(
       if (entry.budget !== undefined) extensions['budget'] = entry.budget;
       if (entry.ignoreBudget !== undefined) extensions['ignoreBudget'] = entry.ignoreBudget;
       if (entry.characterFilter) extensions['characterFilter'] = entry.characterFilter;
+      if (entry.triggers && entry.triggers.length > 0) extensions['triggers'] = entry.triggers;
 
       const row: Record<string, unknown> = {
         id: /^\d+$/.test(entry.id) ? Number(entry.id) : index,

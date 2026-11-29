@@ -31,6 +31,7 @@ import {
   evaluateLorebook,
   type LoreEntry,
   type LoreResult,
+  type LoreTrigger,
   type LoreState,
 } from '../core/lorebook.ts';
 import { foldStateEvents, localDigest, renderDigests, renderSnapshot, type ChapterDigest, type MemorySnapshot, type StateEvent } from '../core/memory.ts';
@@ -95,6 +96,8 @@ export interface NextChapterOptions {
   preview?: boolean;
   /** 忽略内容缓存，强制重新生成 */
   bypassCache?: boolean;
+  /** 本次生成对应的触发时机，默认 normal（新章）；续写传 continue，重写传 rewrite */
+  mode?: LoreTrigger;
 }
 
 export interface NextChapterResult {
@@ -305,13 +308,18 @@ export class LongFormService {
   }
 
   /** 世界书求值：扫描窗口 = 上一章尾部 + 本章指令 */
-  private evaluateLore(recent: string, instruction: string, turn: number): LoreResult | null {
+  private evaluateLore(
+    recent: string,
+    instruction: string,
+    turn: number,
+    mode: LoreTrigger = 'normal',
+  ): LoreResult | null {
     const entries = this.options.lorebook ?? [];
     if (entries.length === 0) return null;
     const result = evaluateLorebook(
       entries,
       { messages: [recent, instruction], turn, state: this.loreState },
-      { budgetTokens: this.options.lorebookBudget ?? 1200 },
+      { budgetTokens: this.options.lorebookBudget ?? 1200, mode },
     );
     this.loreState = result.state;
     this.lastLore = result;
@@ -368,7 +376,7 @@ export class LongFormService {
     const previous = [...this.chapters].sort((a, b) => b.index - a.index)[0];
     const recent = previous ? previous.content.slice(-recentChars) : '';
 
-    const lore = this.evaluateLore(recent, options.instruction, index);
+    const lore = this.evaluateLore(recent, options.instruction, index, options.mode ?? 'normal');
     const memory = this.buildMemory(index);
 
     const hits = this.index.search(options.instruction, this.options.topK ?? 3);

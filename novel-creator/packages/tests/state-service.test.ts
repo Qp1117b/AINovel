@@ -106,3 +106,29 @@ test('没开 autoStateEvents 时回报 null，日志不被改写', async () => {
   assert.equal(result.stateEvents, null);
   assert.equal(service.memorySnapshot().entries.length, 0);
 });
+
+test('长篇链路：触发时机透传到世界书扫描（新章不注入续写专用条目）', async () => {
+  const repo = new MemoryRepo();
+  const host = new MockHost({ respond: () => TEXT });
+  const engine = new Engine({ registry: createDefaultRegistry(), host, prices: PRICES });
+  const archive = new EntityArchive();
+  archive.upsert({ name: '林风', type: '主角', facts: ['左臂有旧伤'] });
+  const service = new LongFormService(repo, engine, {
+    workflow: longStory,
+    projectId: 'p-trigger',
+    projectTitle: '墓碑试炼',
+    budgetTokens: 1200,
+    archive,
+    lorebook: [
+      { id: 't1', name: '续写专用', content: '续写时才注入的设定。', keys: ['林风'], triggers: ['continue'] },
+      { id: 't2', name: '常规设定', content: '每章都在的设定。', keys: ['林风'] },
+    ],
+  });
+
+  const first = await service.nextChapter({ instruction: '林风走进墓碑谷。' });
+  assert.ok(!(first.lorebook?.names ?? []).includes('续写专用'), String(first.lorebook?.names));
+  assert.ok((first.lorebook?.names ?? []).includes('常规设定'));
+
+  const second = await service.nextChapter({ instruction: '林风继续往雾里走。', mode: 'continue' });
+  assert.ok((second.lorebook?.names ?? []).includes('续写专用'), String(second.lorebook?.names));
+});

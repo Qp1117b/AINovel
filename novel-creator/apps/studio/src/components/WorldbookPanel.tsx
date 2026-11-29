@@ -176,6 +176,11 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
                   <span className="wb-badge">{STRATEGY_LABELS[entry.strategy ?? 'selective'] ?? entry.strategy}</span>
                   <span className="wb-badge subtle">{positionLabel(entry)}</span>
                   {entry.group && <span className="wb-badge subtle">组 {entry.group}</span>}
+                  {entry.triggers && entry.triggers.length > 0 && (
+                    <span className="wb-badge subtle" title="触发时机">
+                      {entry.triggers.join(' / ')}
+                    </span>
+                  )}
                   {entry.probability !== undefined && entry.probability < 1 && (
                     <span className="wb-badge subtle">{Math.round(entry.probability * 100)}%</span>
                   )}
