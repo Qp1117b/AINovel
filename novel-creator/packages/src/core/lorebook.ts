@@ -977,8 +977,69 @@ export function renderLorebook(hits: LoreHit[]): string {
     .join('\n\n');
 }
 
-export function describeLorebook(result: LoreResult): string {
-  const counts: Record<LoreActivationReason, number> = { constant: 0, key: 0, recursion: 0, sticky: 0, vector: 0 };
+export const LORE_EXPLAIN_SCHEMA = 'novel-creator/lorebook-explain@1';
+
+export type LoreExplainStatus = 'hit' | 'skip' | 'no-match';
+
+export interface LoreExplainRow {
+  id: string;
+  name: string;
+  status: LoreExplainStatus;
+  /** hit 时是激活原因；skip 时是跳过原因；no-match 表示关键词没命中 */
+  reason: LoreActivationReason | LoreSkipReason | 'no-match';
+  matched: string[];
+  tokens: number;
+  level: number;
+}
+
+export interface LoreExplain {
+  schema: string;
+  rows: LoreExplainRow[];
+  report: LoreReport;
+  text: string;
+}
+
+/**
+ * 调试用：把「每条设定为什么进 / 为什么没进」摊平。
+ * evaluateLorebook 只记“被跳过”的原因，没命中关键词的条目根本不出现在报告里；
+ * 面板要展示全量条目，所以这里补一个 no-match 状态。
+ */
+export function explainLorebook(
+  entries: LoreEntry[],
+  scan: LoreScanInput,
+  options: LoreOptions = {},
+): LoreExplain {
+  const result = evaluateLorebook(entries, scan, options);
+  const hitById = new Map(result.hits.map((hit) => [hit.id, hit]));
+  const skipById = new Map<string, LoreSkip>();
+  for (const skip of result.report.skipped) {
+    if (!skipById.has(skip.id)) skipById.set(skip.id, skip);
+  }
+
+  const rows: LoreExplainRow[] = entries.map((entry) => {
+    const hit = hitById.get(entry.id);
+    if (hit) {
+      return {
+        id: entry.id,
+        name: entry.name,
+        status: 'hit',
+        reason: hit.reason,
+        matched: hit.matched,
+        tokens: hit.tokens,
+        level: hit.level,
+      };
+    }
+    const skip = skipById.get(entry.id);
+    if (skip) {
+      return { id: entry.id, name: entry.name, status: 'skip', reason: skip.reason, matched: [], tokens: 0, level: 0 };
+    }
+    return { id: entry.id, name: entry.name, status: 'no-match', reason: 'no-match', matched: [], tokens: 0, level: 0 };
+  });
+
+  return { schema: LORE_EXPLAIN_SCHEMA, rows, report: result.report, text: result.text };
+}
+
+export function describeLorebook(result: LoreResult): string {  const counts: Record<LoreActivationReason, number> = { constant: 0, key: 0, recursion: 0, sticky: 0, vector: 0 };
   for (const hit of result.hits) counts[hit.reason] += 1;
   const parts = [
     `常量 ${counts.constant}`,

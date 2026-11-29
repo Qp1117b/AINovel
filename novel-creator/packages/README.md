@@ -9,7 +9,7 @@ v3 引擎的地基：**纯 TypeScript 内核 + 宿主抽象 + v1 配置迁移 + 
 cd novel-creator/packages
 npm install          # 只有 zod + typescript + @types/node
 npm run typecheck    # strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes，0 error
-npm test             # 322 个用例，node:test
+npm test             # 323 个用例，node:test
 npm run accept:long  # Mock 连写 10 章：预算不越界、实体不漂移、30 条运行记录合账
 npm run accept:memory # 世界书命中 + 分层记忆折叠
 npm run accept:epub  # 排版规格 + EPUB 3（含离线内嵌、封面、结构自检）

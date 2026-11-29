@@ -7,8 +7,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { LoreEntry } from '@engine/core';
-import { describeWorldbookImport, parseWorldbook, worldbookJson } from '@engine/core';
+import type { LoreEntry, LoreExplain, LoreTrigger } from '@engine/core';
+import { describeWorldbookImport, explainLorebook, parseWorldbook, worldbookJson } from '@engine/core';
 
 interface Props {
   onClose: () => void;
@@ -46,12 +46,38 @@ function download(name: string, text: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+const REASON_LABELS: Record<string, string> = {
+  constant: '常量',
+  key: '关键词命中',
+  recursion: '递归命中',
+  sticky: '粘性延续',
+  vector: '向量兜底',
+  disabled: '已停用',
+  cooldown: '冷却中',
+  pending: '延迟等待',
+  probability: '概率未中',
+  vectorized: '向量未达阈值',
+  'recursion-gate': '需递归触发',
+  character: '角色过滤',
+  trigger: '触发时机不符',
+  group: '同组未选中',
+  budget: '超预算',
+  'no-match': '关键词未命中',
+};
+
 export function WorldbookPanel({ onClose, load, save }: Props) {
   const [entries, setEntries] = useState<LoreEntry[]>([]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
+  const [probeOpen, setProbeOpen] = useState(false);
+  const [probeText, setProbeText] = useState('林风推开旧档案室的门，雾里传来铃铛。');
+  const [probeMode, setProbeMode] = useState<LoreTrigger>('normal');
+  const [probeCharacter, setProbeCharacter] = useState('');
+  const [probeBudget, setProbeBudget] = useState(1200);
+  const [probe, setProbe] = useState<LoreExplain | null>(null);
+  const [probeError, setProbeError] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -97,6 +123,25 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
     }
   };
 
+  const runProbe = (): void => {
+    setProbeError('');
+    try {
+      const name = probeCharacter.trim();
+      const result = explainLorebook(
+        entries,
+        { messages: [probeText], turn: 1 },
+        {
+          mode: probeMode,
+          budgetTokens: probeBudget,
+          ...(name ? { character: { name, tags: [] } } : {}),
+        },
+      );
+      setProbe(result);
+    } catch (e) {
+      setProbeError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const filtered = entries.filter((entry) => {
     const keyword = query.trim().toLowerCase();
     if (keyword === '') return true;
@@ -129,6 +174,9 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
             <button className="ghost" disabled={busy} onClick={() => fileRef.current?.click()}>
               导入 JSON
             </button>
+            <button className={`ghost ${probeOpen ? 'on' : ''}`} onClick={() => setProbeOpen((open) => !open)}>
+              命中预览
+            </button>
             <button
               className="ghost"
               disabled={busy || entries.length === 0}
@@ -157,6 +205,60 @@ export function WorldbookPanel({ onClose, load, save }: Props) {
 
         {error && <div className="state-error">{error}</div>}
         {note && <div className="state-note">{note}</div>}
+
+        {probeOpen && (
+          <div className="wb-probe">
+            <textarea
+              className="wb-probe-text"
+              value={probeText}
+              onChange={(event) => setProbeText(event.target.value)}
+              placeholder="粘贴一段正文或章节指令，看看哪些设定会进来"
+            />
+            <div className="wb-probe-row">
+              <select value={probeMode} onChange={(event) => setProbeMode(event.target.value as LoreTrigger)}>
+                <option value="normal">normal（新章）</option>
+                <option value="continue">continue（续写）</option>
+                <option value="rewrite">rewrite（重写）</option>
+              </select>
+              <input
+                placeholder="当前角色（可选，用于角色过滤）"
+                value={probeCharacter}
+                onChange={(event) => setProbeCharacter(event.target.value)}
+              />
+              <input
+                type="number"
+                min={100}
+                step={100}
+                value={probeBudget}
+                onChange={(event) => setProbeBudget(Number(event.target.value) || 1200)}
+                title="本次预算 tokens"
+              />
+              <button className="ghost" onClick={runProbe} disabled={entries.length === 0}>
+                预览
+              </button>
+            </div>
+            {probeError && <div className="state-error">{probeError}</div>}
+            {probe && (
+              <div className="wb-probe-result">
+                <div className="wb-probe-summary">
+                  命中 {probe.report.activated}/{probe.report.candidates} · {probe.report.tokens}/{probe.report.budget} tokens
+                  {probe.report.dropped.length > 0 ? ` · 超预算丢弃 ${probe.report.dropped.length}` : ''}
+                </div>
+                {probe.rows.map((row) => (
+                  <div className={`wb-probe-item ${row.status}`} key={row.id}>
+                    <span className={`wb-status ${row.status}`}>
+                      {row.status === 'hit' ? '命中' : row.status === 'skip' ? '跳过' : '未命中'}
+                    </span>
+                    <b>{row.name}</b>
+                    <span className="wb-reason">{REASON_LABELS[row.reason] ?? row.reason}</span>
+                    {row.matched.length > 0 && <span className="wb-matched">{row.matched.join(' · ')}</span>}
+                    <span className="wb-tokens">{row.tokens > 0 ? `${row.tokens} tk` : '—'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="wb-list">
           {filtered.length === 0 && <div className="state-empty">没有匹配的条目。</div>}

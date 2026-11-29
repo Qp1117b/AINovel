@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { describeLorebook, evaluateLorebook, lorebookSkips } from '../src/core/lorebook.ts';
+import { LORE_EXPLAIN_SCHEMA, describeLorebook, evaluateLorebook, explainLorebook, lorebookSkips } from '../src/core/lorebook.ts';
 import type { LoreEntry } from '../src/core/lorebook.ts';
 
 function entry(patch: Partial<LoreEntry> & { id: string; content: string }): LoreEntry {
@@ -126,4 +126,28 @@ test('向量条目：BM25 兜底按词面相关度激活，关掉兜底则跳过
     { vectorFallback: false },
   );
   assert.deepEqual(off.hits, []);
+});
+
+test('命中预览：全量条目都有状态，未命中记 no-match，命中带分值', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'canon', content: '世界只有一座岛。', strategy: 'constant' }),
+    entry({ id: 'hit', content: '墓碑谷常年大雾。', keys: ['墓碑谷'] }),
+    entry({ id: 'miss', content: '天狼星不在这里。', keys: ['天狼星'] }),
+    entry({ id: 'off', content: '停用条目。', keys: ['墓碑谷'], enabled: false }),
+    entry({ id: 'vec', content: '墓碑谷的旧档案室在地下二层。', strategy: 'vectorized' }),
+  ];
+  const explain = explainLorebook(entries, { messages: ['他走进墓碑谷，雾很重。'], turn: 1 });
+  assert.equal(explain.schema, LORE_EXPLAIN_SCHEMA);
+  assert.equal(explain.rows.length, 5);
+  const byId = new Map(explain.rows.map((row) => [row.id, row]));
+  assert.equal(byId.get('canon')?.status, 'hit');
+  assert.equal(byId.get('canon')?.reason, 'constant');
+  assert.equal(byId.get('hit')?.reason, 'key');
+  assert.deepEqual(byId.get('hit')?.matched, ['墓碑谷']);
+  assert.equal(byId.get('miss')?.status, 'no-match');
+  assert.equal(byId.get('off')?.status, 'no-match');
+  assert.equal(byId.get('vec')?.status, 'hit');
+  assert.equal(byId.get('vec')?.reason, 'vector');
+  assert.match(byId.get('vec')?.matched[0] ?? '', /^bm25:/);
+  assert.equal(explain.report.activated, 3);
 });

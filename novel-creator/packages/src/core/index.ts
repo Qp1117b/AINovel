@@ -54,12 +54,14 @@ export {
 export type { CharacterBook, WorldbookExportOptions, WorldbookFormat, WorldbookImportResult } from './worldbook-port.ts';
 export {
   LOREBOOK_SCHEMA,
+  LORE_EXPLAIN_SCHEMA,
   LORE_LOGIC_LABELS,
   LORE_POSITION_LABELS,
   LORE_POSITION_ORDER,
   describeLorebook,
   emptyLoreState,
   evaluateLorebook,
+  explainLorebook,
   lorebookSkips,
   normalizeLoreEntries,
   normalizeLoreEntry,
@@ -68,6 +70,12 @@ export {
 export type {
   LoreActivationReason,
   LoreEffect,
+  LoreExplain,
+  LoreExplainRow,
+  LoreExplainStatus,
+  LoreCharacterFilter,
+  LoreGroupScoring,
+  LoreTrigger,
   LoreEntry,
   LoreHit,
   LoreLogic,
