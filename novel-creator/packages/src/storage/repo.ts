@@ -9,7 +9,7 @@ import type { CharacterFunctionBinding } from '../core/function-binding.ts';
 import type { ContextReport } from '../core/context-budget.ts';
 import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
-import type { LoreEntry } from '../core/lorebook.ts';
+import type { LoreEntry, LoreSettings } from '../core/lorebook.ts';
 import type { MediaAsset } from '../core/media.ts';
 import type { StateEvent } from '../core/memory.ts';
 import type { FormatProfiles } from '../core/format-settings.ts';
@@ -27,6 +27,8 @@ export interface ProjectRecord {
   functionBindings?: CharacterFunctionBinding[];
   /** 项目世界书（与酒馆 World Info 双向兼容） */
   lorebook?: LoreEntry[];
+  /** 项目级世界书默认值（关键词兜底、向量阈值等） */
+  loreSettings?: LoreSettings;
 }
 
 export interface StoredConsistencyIssue {

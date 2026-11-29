@@ -141,6 +141,48 @@ test('探针接真实运行时：turn 取下章编号，粘性/冷却按 loreSta
   assert.equal(second.explain.rows.find((row) => row.id === 'p1')?.status, 'hit');
 });
 
+test('项目级关键词兜底：设置落库后，探针与下一章注入一起生效', async () => {
+  const repo = new MemoryRepo();
+  const host = new MockHost({ respond: () => TEXT });
+  const engine = new Engine({ registry: createDefaultRegistry(), host, prices: PRICES });
+  const archive = new EntityArchive();
+  const service = new LongFormService(repo, engine, {
+    workflow: longStory,
+    projectId: 'p-lore-settings',
+    projectTitle: '墓碑试炼',
+    budgetTokens: 1200,
+    archive,
+    lorebook: [{ id: 'nokey', name: '谷中钟声', content: '墓碑谷的钟声每夜响三次，铃铛挂在老槐树上。' }],
+  });
+
+  await service.nextChapter({ instruction: '林风走进墓碑谷。' });
+  assert.deepEqual(service.lorebookSettings, {});
+
+  const saved = await service.setLorebookSettings({ keywordFallback: true });
+  assert.equal(saved.keywordFallback, true);
+  assert.equal((await repo.getProject('p-lore-settings'))?.loreSettings?.keywordFallback, true);
+
+  const probe = await service.probeLore('他走进墓碑谷，听见钟声。', { mode: 'continue' });
+  assert.equal(probe.explain.rows[0]?.reason, 'fallback');
+
+  const chapter = await service.nextChapter({ instruction: '他继续往雾里走，钟声又响了。', mode: 'continue' });
+  assert.ok((chapter.lorebook?.names ?? []).includes('谷中钟声'), String(chapter.lorebook?.names));
+
+  // 重启后仍读得到项目设置
+  const revived = new LongFormService(repo, engine, {
+    workflow: longStory,
+    projectId: 'p-lore-settings',
+    projectTitle: '墓碑试炼',
+    budgetTokens: 1200,
+    archive,
+    lorebook: [{ id: 'nokey', name: '谷中钟声', content: '墓碑谷的钟声每夜响三次，铃铛挂在老槐树上。' }],
+  });
+  await revived.init();
+  assert.equal(revived.lorebookSettings.keywordFallback, true);
+  const reopened = await revived.probeLore('钟声响起。');
+  assert.equal(reopened.explain.rows[0]?.reason, 'fallback');
+});
+
 test('长篇链路：触发时机透传到世界书扫描（新章不注入续写专用条目）', async () => {
   const repo = new MemoryRepo();
   const host = new MockHost({ respond: () => TEXT });

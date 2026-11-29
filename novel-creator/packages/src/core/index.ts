@@ -87,6 +87,7 @@ export type {
   LoreResult,
   LoreRole,
   LoreScanInput,
+  LoreSettings,
   LoreSkip,
   LoreSkipReason,
   LoreState,

@@ -33,6 +33,7 @@ import {
   type LoreEntry,
   type LoreExplain,
   type LoreResult,
+  type LoreSettings,
   type LoreTrigger,
   type LoreState,
 } from '../core/lorebook.ts';
@@ -100,6 +101,8 @@ export interface NextChapterOptions {
   bypassCache?: boolean;
   /** 本次生成对应的触发时机，默认 normal（新章）；续写传 continue，重写传 rewrite */
   mode?: LoreTrigger;
+  /** 覆盖项目级关键词兜底设置（不传则用项目设置） */
+  keywordFallback?: boolean;
 }
 
 export interface NextChapterResult {
@@ -158,6 +161,7 @@ export class LongFormService {
   private pendingChapter: { chapter: ChapterRecord; entities: EntityRecord[] } | null = null;
   /** 世界书跨回合效果（粘性/冷却/延迟）；只存内存，重启后退化为无状态 */
   private loreState: LoreState = emptyLoreState();
+  private loreSettings: LoreSettings = {};
   private lastLore: LoreResult | null = null;
 
   constructor(repo: Repo, engine: Engine, options: LongFormOptions) {
@@ -315,13 +319,22 @@ export class LongFormService {
     instruction: string,
     turn: number,
     mode: LoreTrigger = 'normal',
+    keywordFallback?: boolean,
   ): LoreResult | null {
     const entries = this.options.lorebook ?? [];
     if (entries.length === 0) return null;
     const result = evaluateLorebook(
       entries,
       { messages: [recent, instruction], turn, state: this.loreState },
-      { budgetTokens: this.options.lorebookBudget ?? 1200, mode },
+      {
+        budgetTokens: this.options.lorebookBudget ?? 1200,
+        mode,
+        ...(this.loreSettings.vectorFallback === false ? { vectorFallback: false } : {}),
+        ...(this.loreSettings.vectorThreshold !== undefined
+          ? { vectorThreshold: this.loreSettings.vectorThreshold }
+          : {}),
+        ...((keywordFallback ?? this.loreSettings.keywordFallback) === true ? { keywordFallback: true } : {}),
+      },
     );
     this.loreState = result.state;
     this.lastLore = result;
@@ -351,12 +364,31 @@ export class LongFormService {
     // 项目里存过世界书就以项目为准（导入/停用要跨刷新保留）
     const project = await this.repo.getProject(this.options.projectId);
     if (project?.lorebook && project.lorebook.length > 0) this.options.lorebook = project.lorebook;
+    if (project?.loreSettings) this.loreSettings = { ...project.loreSettings };
     this.loaded = true;
   }
 
   /** 当前世界书条目（导入、面板、导出共用） */
   get lorebookEntries(): LoreEntry[] {
     return this.options.lorebook ?? [];
+  }
+
+  /** 项目级世界书默认值 */
+  get lorebookSettings(): LoreSettings {
+    return { ...this.loreSettings };
+  }
+
+  /** 合并并落库项目级世界书默认值 */
+  async setLorebookSettings(patch: LoreSettings): Promise<LoreSettings> {
+    await this.init();
+    const merged: LoreSettings = { ...this.loreSettings, ...patch };
+    for (const key of Object.keys(merged) as Array<keyof LoreSettings>) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    this.loreSettings = merged;
+    const project = await this.repo.getProject(this.options.projectId);
+    if (project) await this.repo.putProject({ ...project, loreSettings: merged });
+    return { ...merged };
   }
 
   /** 运行时世界书状态快照（粘性/冷却/延迟），面板预览要跟真实链路对齐 */
@@ -394,7 +426,13 @@ export class LongFormService {
       {
         budgetTokens: options.budgetTokens ?? this.options.lorebookBudget ?? 1200,
         mode: options.mode ?? 'normal',
-        ...(options.keywordFallback === true ? { keywordFallback: true } : {}),
+        ...(this.loreSettings.vectorFallback === false ? { vectorFallback: false } : {}),
+        ...(this.loreSettings.vectorThreshold !== undefined
+          ? { vectorThreshold: this.loreSettings.vectorThreshold }
+          : {}),
+        ...((options.keywordFallback ?? this.loreSettings.keywordFallback) === true
+          ? { keywordFallback: true }
+          : {}),
         ...(options.character ? { character: options.character } : {}),
       },
     );
@@ -422,7 +460,13 @@ export class LongFormService {
     const previous = [...this.chapters].sort((a, b) => b.index - a.index)[0];
     const recent = previous ? previous.content.slice(-recentChars) : '';
 
-    const lore = this.evaluateLore(recent, options.instruction, index, options.mode ?? 'normal');
+    const lore = this.evaluateLore(
+      recent,
+      options.instruction,
+      index,
+      options.mode ?? 'normal',
+      options.keywordFallback,
+    );
     const memory = this.buildMemory(index);
 
     const hits = this.index.search(options.instruction, this.options.topK ?? 3);

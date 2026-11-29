@@ -100,6 +100,16 @@ export interface LoreCharacterFilter {
 
 export type LoreGroupScoring = 'off' | 'weight' | 'score';
 
+/** 项目级世界书默认值：面板改一次，预览与真实注入一起生效 */
+export interface LoreSettings {
+  /** 关键词全空的 selective 也走 BM25 兜底，默认关 */
+  keywordFallback?: boolean;
+  /** 向量条目在没有 embedding 时的 BM25 兜底，默认开 */
+  vectorFallback?: boolean;
+  /** BM25 归一化分阈值，默认 0.2 */
+  vectorThreshold?: number;
+}
+
 export interface LoreEntry {
   id: string;
   name: string;

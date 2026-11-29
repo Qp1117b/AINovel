@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-import type { LoreEntry, LoreExplain, LoreTrigger } from '@engine/core';
+import type { LoreEntry, LoreExplain, LoreSettings, LoreTrigger } from '@engine/core';
 import { describeWorldbookImport, explainLorebook, parseWorldbook, worldbookJson } from '@engine/core';
 
 interface Props {
@@ -22,6 +22,9 @@ interface Props {
     budgetTokens: number;
     keywordFallback: boolean;
   }) => Promise<{ explain: LoreExplain; turn: number; sticky: number; cooldown: number }>;
+  /** 项目级世界书默认值：面板改一次，预览与真实注入一起生效 */
+  loadSettings?: () => Promise<LoreSettings>;
+  saveSettings?: (patch: LoreSettings) => Promise<LoreSettings>;
 }
 
 const STRATEGY_LABELS: Record<string, string> = {
@@ -74,7 +77,7 @@ const REASON_LABELS: Record<string, string> = {
   'no-match': '关键词未命中',
 };
 
-export function WorldbookPanel({ onClose, load, save, probeLore }: Props) {
+export function WorldbookPanel({ onClose, load, save, probeLore, loadSettings, saveSettings }: Props) {
   const [entries, setEntries] = useState<LoreEntry[]>([]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -95,8 +98,23 @@ export function WorldbookPanel({ onClose, load, save, probeLore }: Props) {
     void load()
       .then((list) => setEntries(list))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+    void loadSettings?.()
+      .then((settings) => setProbeKeywordFallback(settings.keywordFallback === true))
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const toggleKeywordFallback = async (next: boolean): Promise<void> => {
+    setProbeKeywordFallback(next);
+    if (!saveSettings) return;
+    try {
+      const saved = await saveSettings({ keywordFallback: next });
+      setNote(next ? '已开启关键词兜底：预览与后续章节一起生效' : '已关闭关键词兜底');
+      setProbeKeywordFallback(saved.keywordFallback === true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const persist = async (next: LoreEntry[], message: string): Promise<void> => {
     setBusy(true);
@@ -259,13 +277,13 @@ export function WorldbookPanel({ onClose, load, save, probeLore }: Props) {
                 onChange={(event) => setProbeBudget(Number(event.target.value) || 1200)}
                 title="本次预算 tokens"
               />
-              <label className="wb-probe-check" title="关键词全空的条目也按词面相关度兜底">
+              <label className="wb-probe-check" title="项目级开关：没写关键词的条目也按词面相关度兜底，预览与后续章节一起生效">
                 <input
                   type="checkbox"
                   checked={probeKeywordFallback}
-                  onChange={(event) => setProbeKeywordFallback(event.target.checked)}
+                  onChange={(event) => void toggleKeywordFallback(event.target.checked)}
                 />
-                关键词兜底
+                关键词兜底（项目默认）
               </label>
               <button className="ghost" onClick={runProbe} disabled={entries.length === 0}>
                 预览

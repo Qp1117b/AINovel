@@ -1647,6 +1647,12 @@ export function App() {
               keywordFallback: input.keywordFallback,
             })
           }
+          loadSettings={async () => {
+            const service = ensureLongService();
+            await service.init();
+            return service.lorebookSettings;
+          }}
+          saveSettings={(patch) => ensureLongService().setLorebookSettings(patch)}
         />
       )}
 
