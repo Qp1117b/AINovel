@@ -248,6 +248,18 @@ export const FORMAT_PROFILE_SPECS: Record<ChapterFormat, FormatProfileSpec> = {
           { key: 'subtitleMaxChars', label: '单条字幕上限', type: 'range', default: 36, min: 20, max: 60, step: 2, unit: '字' },
           { key: 'burnSubtitles', label: '烧录字幕', type: 'toggle', default: true },
           { key: 'letterbox', label: '电影黑边', type: 'toggle', default: false },
+          {
+            key: 'codec',
+            label: '编码器',
+            type: 'select',
+            default: 'auto',
+            options: [
+              { value: 'auto', label: '跟随画质（超清走 HEVC）' },
+              { value: 'h264', label: 'H.264 兼容优先' },
+              { value: 'hevc', label: 'HEVC 体积优先' },
+            ],
+          },
+          { key: 'hdr10', label: 'HDR10 输出', type: 'toggle', default: false },
         ],
       },
     ],
@@ -569,6 +581,8 @@ export function applyQualityPreset(
     values['subtitleSize'] =
       quality === 'draft' ? 16 : quality === 'standard' ? 18 : quality === 'high' ? 20 : 22;
     values['burnSubtitles'] = quality !== 'draft';
+    values['codec'] = 'auto';
+    values['hdr10'] = quality === 'ultra';
   } else if (format === 'game') {
     values['verticalSliceMinutes'] =
       quality === 'draft' ? 10 : quality === 'standard' ? 15 : quality === 'high' ? 20 : 30;

@@ -345,6 +345,18 @@ export {
   wrapSubtitleLines,
 } from './video-subtitles.ts';
 export type { VideoSubtitleCue } from './video-subtitles.ts';
+export {
+  VIDEO_RENDER_SCHEMA,
+  describeVideoRender,
+  resolveVideoRenderSpec,
+  videoRenderFfmpegArgs,
+} from './video-render.ts';
+export type {
+  VideoCodec,
+  VideoCodecChoice,
+  VideoRenderInput,
+  VideoRenderSpec,
+} from './video-render.ts';
 export { StoryPlayer, applyEffects, evaluateCondition } from './story-player.ts';
 export type { StoryChoice, StoryHistoryEntry, StoryPlayerState, StoryValue } from './story-player.ts';
 export {

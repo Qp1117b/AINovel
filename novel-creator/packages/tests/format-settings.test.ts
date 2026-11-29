@@ -96,6 +96,9 @@ test('format profiles：画质档位给出一套可解释的初始属性', () =>
   assert.equal(video.values['subtitleSize'], 22);
   assert.equal(video.values['subtitleMaxChars'], 36);
   assert.equal(video.values['burnSubtitles'], true);
+  assert.equal(video.values['codec'], 'auto');
+  assert.equal(video.values['hdr10'], true);
+  assert.equal(defaultFormatProfile('video').values['hdr10'], false);
   assert.equal(video.gate.minScore, 92);
 
   const text = applyQualityPreset('text', defaultFormatProfile('text'), 'draft');

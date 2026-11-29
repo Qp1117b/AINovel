@@ -204,8 +204,7 @@ test('video export：SRT 时间轴、CSV 分镜与渲染清单使用规格', () 
   assert.match(srt, /00:00:00,000 --> 00:00:0[0-9],[0-9]{3}/);
   assert.match(srt, /子时将近/);
   assert.ok(manifest.subtitles.length > manifest.shots.length);
-  assert.equal(manifest.settings.subtitleMaxChars, 36);
-  assert.ok(csv.startsWith('\ufeff序号'));
+  assert.equal(manifest.settings.subtitleMaxChars, 36);  assert.ok(csv.startsWith('\ufeff序号'));
   assert.equal(manifest.settings.fps, '60');
   assert.equal(manifest.settings.secondsPerShot, 12);
   assert.equal(manifest.settings.letterbox, true);
@@ -238,6 +237,9 @@ test('video export：逐镜调度覆盖时长、景别与运镜，并同步 CSV/
   assert.equal(manifest.shots[0].transition, 'dissolve');
   assert.equal(manifest.shots[0].transitionLabel, '叠化');
   assert.equal(manifest.shots[1].transition, 'fade');
+  assert.match(manifest.settings.render.summary, /H\.264|HEVC/);
+  assert.ok(manifest.settings.render.bitrate > 0);
+  assert.ok(manifest.settings.render.ffmpeg.includes('-c:v'));
   const audio = JSON.parse(
     bundle.files.find((file) => file.name.endsWith('audio-plan.json'))!.content,
   );

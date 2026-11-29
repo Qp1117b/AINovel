@@ -36,6 +36,12 @@ import {
 } from './video-directing.ts';
 import { buildVideoAudioPlan } from './video-audio.ts';
 import { buildVideoSubtitleCues } from './video-subtitles.ts';
+import {
+  describeVideoRender,
+  resolveVideoRenderSpec,
+  videoRenderFfmpegArgs,
+  type VideoCodecChoice,
+} from './video-render.ts';
 
 export interface ExportFile {
   name: string;
@@ -994,9 +1000,24 @@ function buildVideoExport(
   });
   const subtitleMaxChars = profileNumber(profiles.video, 'subtitleMaxChars', 36);
   const srtCues = buildVideoSubtitleCues(directedShots, { maxChars: subtitleMaxChars });
+  const burnSubtitles = profileBool(profiles.video, 'burnSubtitles', true);
+  const letterbox = profileBool(profiles.video, 'letterbox', false);
+  const subtitleSize = profileNumber(profiles.video, 'subtitleSize', 18);
   const srt = srtCues
     .map((cue) => `${cue.index + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.lines.join('\n')}\n`)
     .join('\n');
+  const renderSpec = resolveVideoRenderSpec({
+    width: profiles.video.width,
+    height: profiles.video.height,
+    fps: Number(profileText(profiles.video, 'fps', '30')) || 30,
+    quality: profiles.video.quality,
+    codec: (profileText(profiles.video, 'codec', 'auto') as VideoCodecChoice) ?? 'auto',
+    hdr: profileBool(profiles.video, 'hdr10', false),
+    durationSeconds: cursor,
+    letterbox,
+    burnSubtitles,
+    subtitleSize,
+  });
   const csv = [
     '\ufeff序号,场景ID,标题,开始(秒),结束(秒),时长(秒),景别,运镜,转场,画面,片段,字幕',
     ...cues.map(({ shot, start, end }) =>
@@ -1029,11 +1050,16 @@ function buildVideoExport(
       detail: profiles.video.detail,
       fps: profileText(profiles.video, 'fps', '30'),
       secondsPerShot,
-      subtitleSize: profileNumber(profiles.video, 'subtitleSize', 18),
+      subtitleSize,
       subtitleMaxChars,
       subtitleCues: srtCues.length,
-      burnSubtitles: profileBool(profiles.video, 'burnSubtitles', true),
-      letterbox: profileBool(profiles.video, 'letterbox', false),
+      burnSubtitles,
+      letterbox,
+      render: {
+        ...renderSpec,
+        summary: describeVideoRender(renderSpec),
+        ffmpeg: videoRenderFfmpegArgs(renderSpec),
+      },
       shotDirections: Object.keys(directed).length,
       transitions: directedShots.filter((shot, index) => index > 0 && shot.transition !== 'cut').length,
       audio: audioPlan.tracks,
@@ -1086,9 +1112,20 @@ function buildVideoExport(
       },
       { name: `${slug}-render.json`, mime: 'application/json', content: JSON.stringify(manifest, null, 2) },
       {
+        name: `${slug}-render.filters.txt`,
+        mime: 'text/plain;charset=utf-8',
+        content: [
+          '# 视频渲染参数（由形态参数推导，可直接拼进 FFmpeg）',
+          `# ${describeVideoRender(renderSpec)}`,
+          `# 预计体积 ${renderSpec.estimatedBytes ? `${(renderSpec.estimatedBytes / 1024 / 1024).toFixed(1)} MB` : '未知'} · GOP ${renderSpec.gop} 帧 · faststart`,
+          videoRenderFfmpegArgs(renderSpec).join(' '),
+          '',
+        ].join('\n'),
+      },
+      {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
-        content: `# ${title} · 视频导出\n\n- \`${slug}.srt\`：按旁白分句生成的字幕轨，单条 ≤36 字、最多两行，每行 ≤18 字。\n- \`${slug}-storyboard.csv\`：剪映/达芬奇/Excel 可读的分镜表，含景别、运镜与转场。\n- \`${slug}-audio-plan.json\`：逐镜旁白、原声、BGM 与音效引用；缺原声的镜头已列入 warnings。\n- \`${slug}-render.json\`：${profiles.video.width}×${profiles.video.height} · ${profileText(profiles.video, 'fps', '30')}fps · 单镜 ${secondsPerShot}s 的渲染清单，含转场、音频轨统计与逐条字幕时间。\n- 当前交付的是预演、渲染清单与音频轨计划；真实片段合成、TTS 旁白和转场叠加仍由剪映/FFmpeg 完成。\n`,
+        content: `# ${title} · 视频导出\n\n- \`${slug}.srt\`：按旁白分句生成的字幕轨，单条 ≤${subtitleMaxChars} 字、最多两行，每行 ≤18 字。\n- \`${slug}-storyboard.csv\`：剪映/达芬奇/Excel 可读的分镜表，含景别、运镜与转场。\n- \`${slug}-audio-plan.json\`：逐镜旁白、原声、BGM 与音效引用；缺原声的镜头已列入 warnings。\n- \`${slug}-render.json\`：${profiles.video.width}×${profiles.video.height} · ${profileText(profiles.video, 'fps', '30')}fps · 单镜 ${secondsPerShot}s 的渲染清单，含转场、音频轨统计、逐条字幕时间与渲染规格。\n- \`${slug}-render.filters.txt\`：${describeVideoRender(renderSpec)}，含码率上限、GOP、色彩标记与 AAC 音频参数。\n- 当前交付的是预演、渲染清单与音频轨计划；真实片段合成、TTS 旁白和转场叠加仍由剪映/FFmpeg 完成。\n`,
       },
     ],
     notes: ['视频导出是“分镜 + 字幕 + 音频轨 + 渲染清单”，不是已渲染成片。'],

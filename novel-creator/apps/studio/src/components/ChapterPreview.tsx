@@ -22,6 +22,8 @@ import {
   buildVideoAudioPlan,
   buildVideoSubtitleCues,
   videoSubtitleAt,
+  resolveVideoRenderSpec,
+  describeVideoRender,
   buildZip,
   describeProfile,
   evaluateFormatGate,
@@ -450,6 +452,22 @@ export function ChapterPreview({
   const videoSubtitles = useMemo(
     () => buildVideoSubtitleCues(shots, { maxChars: subtitleMaxChars }),
     [shots, subtitleMaxChars],
+  );
+  const videoRenderSpec = useMemo(
+    () =>
+      resolveVideoRenderSpec({
+        width: profiles.video.width,
+        height: profiles.video.height,
+        fps: Number(videoFps) || 30,
+        quality: profiles.video.quality,
+        codec: (profileText(profiles.video, 'codec', 'auto') as 'auto' | 'h264' | 'hevc') ?? 'auto',
+        hdr: profileBool(profiles.video, 'hdr10', false),
+        durationSeconds: totalVideo,
+        letterbox,
+        burnSubtitles,
+        subtitleSize,
+      }),
+    [profiles.video, videoFps, totalVideo, letterbox, burnSubtitles, subtitleSize],
   );
   const videoSubtitle = videoSubtitleAt(videoSubtitles, videoTick);
 
@@ -1899,6 +1917,16 @@ export function ChapterPreview({
                         </small>
                       </div>
                     )}
+                    <div className="cp-video-render">
+                      <b>RENDER</b>
+                      <span>{describeVideoRender(videoRenderSpec)}</span>
+                      <small>
+                        {videoRenderSpec.aspect} · GOP {videoRenderSpec.gop} ·{' '}
+                        {videoRenderSpec.estimatedBytes
+                          ? `${(videoRenderSpec.estimatedBytes / 1024 / 1024).toFixed(1)} MB`
+                          : '体积待估'}
+                      </small>
+                    </div>
                     {burnSubtitles && (
                       <div className="cp-video-subtitle" style={{ fontSize: `${subtitleSize}px` }}>
                         {videoSubtitle

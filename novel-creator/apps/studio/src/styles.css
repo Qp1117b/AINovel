@@ -5017,6 +5017,34 @@ button.ghost {
 .cp-video-subtitle span {
   display: block;
 }
+.cp-video-render {
+  position: absolute;
+  right: 40px;
+  top: 34px;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 3px 8px;
+  border: 1px solid rgba(124, 211, 223, 0.22);
+  border-radius: 999px;
+  background: rgba(6, 11, 17, 0.62);
+  backdrop-filter: blur(6px);
+}
+.cp-video-render b {
+  color: #7cd3df;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 8px;
+  letter-spacing: 1.2px;
+}
+.cp-video-render span {
+  color: #cfe0ea;
+  font-size: 9px;
+}
+.cp-video-render small {
+  color: #7f8fa1;
+  font-size: 8px;
+}
 .cp-video-controls {
   display: flex;
   align-items: center;
