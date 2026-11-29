@@ -116,7 +116,9 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 ```
 
 - **运行变量**：`engine.run(workflow, { vars })`，节点用 `ctx.var()` 读；变量计入断点指纹，指令变了不会复用旧上下文。
-- **预算装配**：`context.assemble` 按优先级 0/10/20/30/40 装 instruction / pinned / memory / recent / retrieved；必保段装不下就截断，非必保段直接丢弃，并逐段报告 token 与 used/budget。
+- **预算装配**：`context.assemble` 按优先级 0/10/15/16/20/24/30/40 装 instruction / pinned / lorebook / canon / memory / digest / recent / retrieved；必保段装不下就截断，非必保段直接丢弃，并逐段报告 token 与 used/budget。
+- **设定注入**：`core/lorebook.ts` 用 `LoreEntry[]` 代替整段世界书——常量、关键词、次级逻辑、递归、粘性/冷却/延迟、确定性概率、全局与单条预算；跨回合效果由调用方持有的 `LoreState` 承担，函数无副作用。酒馆世界书/角色卡 `character_book` 可用 `normalizeLoreEntries()` 直接导入。
+- **分层记忆**：`core/memory.ts` 把 `ChapterRecord.stateEvents` 追加式日志折叠成状态快照（人物/关系/状态/物品/地点/伏笔），支持折叠到任意章回放、`previous` 不一致时记冲突；`ChapterRecord.digest` 存一句摘要，最近 N 章组成 `digest` 段。
 - **检索**：`Bm25Index` 零依赖，中文按字二元组切词；`EntityArchive` 只存稳定事实，增量合并去重。
 - **实体闭环**：`extractEntities: true` 时章节落库后自动跑 `llm.extract_entities`，坏 JSON 降级为空数组，不拖垮章节；档案写入仓储（JSON / IndexedDB 均可）。
 - **一致性审校**：`checkConsistency: true` 时对照档案审校本章，返回 issues 与 blocking；只报告，不撤回已落库章节。
@@ -149,15 +151,15 @@ PASS：10 章、实体稳定 2 个、运行记录 30 条（每章主链+抽取+�
 
 ```
 packages/
-├─ src/core/         # graph / context / scheduler / checkpoint / ledger / engine
+├─ src/core/         # graph / context / scheduler / checkpoint / ledger / engine / lorebook / memory
 ├─ src/host/         # MockHost · SillyTavernHost · ElectronHost · tokens
 ├─ src/nodes/        # io.* · util.* · llm.generate · llm.extract_entities · llm.check_consistency · context.assemble
 ├─ src/templates/    # simple-story · long-story · extract-entities · check-consistency
 ├─ src/migrate/      # v1-config → Workflow
 ├─ src/storage/      # Repo · MemoryRepo · JsonFileRepo
 ├─ src/app/          # ChapterService（单章）· LongFormService（长篇）
-├─ tests/            # 65 个场景用例
-└─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts
+├─ tests/            # 253 个场景用例
+└─ scripts/          # demo.ts · demo-long.ts · demo-migrate.ts · accept-long.ts · accept-memory.ts
 ```
 
 ## 三条不可违反的边界

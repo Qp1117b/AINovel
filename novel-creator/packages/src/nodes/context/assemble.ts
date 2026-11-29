@@ -22,8 +22,8 @@ const spec: NodeSpec = {
   params: [
     { id: 'budgetTokens', name: '上下文预算', type: 'number', default: 8000, min: 200, max: 60000 },
   ],
-  implVersion: '1',
-  varDeps: ['instruction', 'pinned', 'memory', 'recent', 'retrieved'],
+  implVersion: '2',
+  varDeps: ['instruction', 'pinned', 'lorebook', 'canon', 'memory', 'digest', 'recent', 'retrieved'],
   cache: { scope: 'project', version: '1' },
 };
 
@@ -39,7 +39,10 @@ const implementation: NodeImplementation = {
     const sources: { id: string; priority: number; required: boolean; content: string | undefined }[] = [
       { id: 'instruction', priority: 0, required: true, content: instruction },
       { id: 'pinned', priority: 10, required: true, content: ctx.var<string>('pinned') },
+      { id: 'lorebook', priority: 15, required: false, content: ctx.var<string>('lorebook') },
+      { id: 'canon', priority: 16, required: false, content: ctx.var<string>('canon') },
       { id: 'memory', priority: 20, required: false, content: ctx.var<string>('memory') },
+      { id: 'digest', priority: 24, required: false, content: ctx.var<string>('digest') },
       { id: 'recent', priority: 30, required: false, content: ctx.var<string>('recent') },
       { id: 'retrieved', priority: 40, required: false, content: ctx.var<string>('retrieved') },
     ];

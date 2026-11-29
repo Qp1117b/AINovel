@@ -10,6 +10,7 @@
     "demo": "node scripts/demo.ts",
     "demo:long": "node scripts/demo-long.ts",
     "accept:long": "node scripts/accept-long.ts",
+    "accept:memory": "node scripts/accept-memory.ts",
     "accept:real": "node scripts/accept-real.ts",
     "demo:migrate": "node scripts/demo-migrate.ts",
     "check": "npm run typecheck && npm run test"

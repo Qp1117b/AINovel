@@ -29,6 +29,7 @@ import {
   type FormatProfiles,
   type GenerateMediaRequest,
   type HostPort,
+  type LoreEntry,
   type MediaAsset,
   type MediaKind,
   type NodeSpec,
@@ -86,6 +87,67 @@ const CanvasView = lazy(async () => {
 
 const PROJECT_ID = 'novel-demo';
 const WORLDBOOK = '墓碑试炼：每夜子时墓碑会移动；地下传来的敲击若被回应，试炼开始。';
+/**
+ * 结构化设定：只在关键词命中时注入，省预算也少干扰。
+ * 演示库对应《无限死亡系统》的墓碑试炼线。
+ */
+const LOREBOOK: LoreEntry[] = [
+  {
+    id: 'tomb-valley',
+    name: '墓碑谷',
+    keys: ['墓碑', '墓碑谷', '坟'],
+    content: '墓碑谷在岛北，终年大雾；雾起时方向会错乱，指南针指回原地。',
+    effect: { sticky: 1 },
+    order: 1,
+  },
+  {
+    id: 'trial-rule',
+    name: '墓碑试炼规则',
+    keys: ['试炼', '子时'],
+    content: '子时墓碑移动一次；只有回应地下的敲击才会开始试炼，回应三次即失败。',
+    strategy: 'constant',
+    order: 2,
+  },
+  {
+    id: 'su-wanwan',
+    name: '苏婉婉',
+    keys: ['苏婉婉', '婉婉'],
+    secondaryKeys: ['墓碑', '试炼'],
+    logic: 'and_any',
+    content: '苏婉婉，152cm，半透明灵魂体；记得林风，但记不得自己怎么死的。',
+    order: 3,
+  },
+  {
+    id: 'jade',
+    name: '玉佩',
+    keys: ['玉佩', '玉'],
+    content: '玉佩内侧刻着「归」字，遇到雾会发烫；是苏婉婉唯一留下的实物。',
+    order: 4,
+  },
+  {
+    id: 'death-system',
+    name: '无限死亡系统',
+    keys: ['系统', '复活', '死亡'],
+    content: '死亡后回到最近一次「锚点」；每死一次，锚点向前推一章，记忆保留但有损耗。',
+    order: 5,
+  },
+  {
+    id: 'bell',
+    name: '钟声',
+    keys: ['钟声', '钟'],
+    content: '钟声每晚三次，第三次之后岛上的时间会倒退一刻钟。',
+    effect: { cooldown: 2 },
+    order: 6,
+  },
+  {
+    id: 'archive-room',
+    name: '旧档案室',
+    keys: ['档案', '门'],
+    recursion: { delayUntil: 1 },
+    content: '墓碑下的门通向旧档案室，里面的登记簿写着所有死过一次的人。',
+    order: 7,
+  },
+];
 const WORKFLOW_KEY = 'novel-studio.workflow.v1';
 const FORMAT_DEFAULTS_KEY = 'novel-studio.format-defaults.v1';
 const TEMPLATES_KEY = 'novel-studio.workflow-templates.v1';
@@ -158,6 +220,7 @@ export function App() {
   const [longInstruction, setLongInstruction] = useState('苏婉婉在墓碑前追问林风左臂旧伤的来历。');
   const [longBudget, setLongBudget] = useState(900);
   const [longReport, setLongReport] = useState<ContextReport | null>(null);
+  const [longLorebook, setLongLorebook] = useState<string>('');
   const [longFindings, setLongFindings] = useState<ConsistencyFinding[]>([]);
   const [longBlocking, setLongBlocking] = useState(false);
   const [longArchive, setLongArchive] = useState(0);
@@ -427,6 +490,7 @@ export function App() {
       projectId: PROJECT_ID,
       projectTitle: '无限死亡系统',
       worldbook: WORLDBOOK,
+      lorebook: LOREBOOK,
       budgetTokens: longBudget,
       formatProfiles: formatDefaults,
       extractEntities: resource.extractEntities,
@@ -446,6 +510,7 @@ export function App() {
     });
     setSummary(result.summary);
     setLongReport(result.contextReport);
+    setLongLorebook(result.lorebook?.summary ?? '');
     setLongFindings(result.consistencyFindings);
     setLongBlocking(result.blocking);
     setLongArchive(result.archiveSize);
@@ -467,6 +532,12 @@ export function App() {
     if (result.contextReport) {
       pushLog({
         text: `上下文 ${result.contextReport.used}/${result.contextReport.budget}，丢弃 ${result.contextReport.dropped.join(',') || '无'}`,
+        tone: 'plain',
+      });
+    }
+    if (result.lorebook) {
+      pushLog({
+        text: `${result.lorebook.summary}${result.lorebook.names.length > 0 ? `：${result.lorebook.names.join(' / ')}` : ''}`,
         tone: 'plain',
       });
     }
@@ -1261,6 +1332,7 @@ export function App() {
           budget={longBudget}
           onBudget={setLongBudget}
           worldbook={WORLDBOOK}
+          lorebook={longLorebook}
           report={longReport}
           findings={longFindings}
           blocking={longBlocking}

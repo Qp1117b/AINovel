@@ -10,6 +10,7 @@ import type { ContextReport } from '../core/context-budget.ts';
 import type { EntityRecord } from '../core/entities.ts';
 import type { LedgerSnapshot } from '../core/ledger.ts';
 import type { MediaAsset } from '../core/media.ts';
+import type { StateEvent } from '../core/memory.ts';
 import type { FormatProfiles } from '../core/format-settings.ts';
 import type { ChapterFormat, StoryGraph } from '../core/story.ts';
 import type { RunStatus } from '../core/types.ts';
@@ -98,6 +99,10 @@ export interface ChapterRecord {
   story?: StoryGraph;
   /** 六种形态各自的画质、精细度、渲染尺寸与专属参数 */
   formatProfiles?: FormatProfiles;
+  /** 本章一句摘要，进前情段；缺省时由正文开头兜底 */
+  digest?: string;
+  /** 本章产生的状态事件（追加式日志，跨章折叠成当前状态） */
+  stateEvents?: StateEvent[];
 }
 
 export interface RunRecord {

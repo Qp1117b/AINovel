@@ -25,6 +25,15 @@ import type { ConsistencyIssue } from '../nodes/llm/check-consistency.ts';
 import type { ChapterDraft } from '../core/host-port.ts';
 import { auditChapterFormats } from '../core/format-audit.ts';
 import { defaultFormatProfiles, normalizeFormatProfiles, type FormatProfiles } from '../core/format-settings.ts';
+import {
+  describeLorebook,
+  emptyLoreState,
+  evaluateLorebook,
+  type LoreEntry,
+  type LoreResult,
+  type LoreState,
+} from '../core/lorebook.ts';
+import { foldStateEvents, localDigest, renderDigests, renderSnapshot, type ChapterDigest, type MemorySnapshot, type StateEvent } from '../core/memory.ts';
 import type { MediaAsset } from '../core/media.ts';
 import { isMediaAsset } from '../core/media.ts';
 import { CHAPTER_FORMATS, defaultStory, normalizeFormats, validateStory, type ChapterFormat, type StoryGraph } from '../core/story.ts';
@@ -51,6 +60,14 @@ export interface LongFormOptions {
   projectTitle: string;
   /** 世界书/设定，作为 pinned 段（必保） */
   worldbook?: string;
+  /** 结构化设定条目：按关键词/递归/预算筛选后再注入，比整段 pinned 更省更准 */
+  lorebook?: LoreEntry[];
+  /** 世界书预算（token），默认 1200 */
+  lorebookBudget?: number;
+  /** 章节摘要兜底长度，默认 120 */
+  digestChars?: number;
+  /** 前情摘要取最近几章，默认 4 */
+  recentDigests?: number;
   budgetTokens?: number;
   topK?: number;
   /** 上一章尾部截取字符数 */
@@ -98,6 +115,8 @@ export interface NextChapterResult {
   pending: boolean;
   /** 草稿抽取到、但尚未并入档案的实体 */
   pendingEntities: EntityRecord[];
+  /** 本章世界书命中情况；没配 lorebook 时为 null */
+  lorebook: { activated: number; candidates: number; tokens: number; budget: number; names: string[]; summary: string } | null;
 }
 
 export interface ApprovalResult {
@@ -127,6 +146,9 @@ export class LongFormService {
   private chapters: ChapterRecord[] = [];
   private loaded = false;
   private pendingChapter: { chapter: ChapterRecord; entities: EntityRecord[] } | null = null;
+  /** 世界书跨回合效果（粘性/冷却/延迟）；只存内存，重启后退化为无状态 */
+  private loreState: LoreState = emptyLoreState();
+  private lastLore: LoreResult | null = null;
 
   constructor(repo: Repo, engine: Engine, options: LongFormOptions) {
     this.repo = repo;
@@ -144,6 +166,84 @@ export class LongFormService {
 
   remember(record: EntityRecord): void {
     this.archive.upsert(record);
+  }
+
+  /** 最近一次世界书求值的一行摘要，供 UI/日志直接显示 */
+  get lorebookReport(): string {
+    return this.lastLore ? describeLorebook(this.lastLore) : '';
+  }
+
+  /**
+   * 把事件日志折叠成状态快照（默认折到最新）。
+   * 传 chapter 可以复现“当时的状态”，供回滚与审校对照。
+   */
+  memorySnapshot(uptoChapter: number = Number.POSITIVE_INFINITY): MemorySnapshot {
+    const events: StateEvent[] = [];
+    for (const chapter of this.chapters) {
+      if (chapter.stateEvents) events.push(...chapter.stateEvents);
+    }
+    return foldStateEvents(events, { uptoChapter });
+  }
+
+  /** 追加状态事件到某章；重复 id 直接跳过，日志只增不改 */
+  async recordStateEvents(index: number, events: StateEvent[]): Promise<ChapterRecord | null> {
+    await this.init();
+    const chapter =
+      this.chapters.find((item) => item.index === index) ??
+      (this.pendingChapter?.chapter.index === index ? this.pendingChapter.chapter : undefined);
+    if (!chapter) return null;
+
+    const merged = [...(chapter.stateEvents ?? [])];
+    const seen = new Set(
+      merged.map((event, position) => event.id ?? `${event.chapter}:${event.kind}:${event.key}:${position}`),
+    );
+    for (const event of events) {
+      const id = event.id ?? `${event.chapter}:${event.kind}:${event.key}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      merged.push({ ...event, id });
+    }
+
+    const updated: ChapterRecord = { ...chapter, stateEvents: merged, updatedAt: Date.now() };
+    await this.repo.putChapter(updated);
+    const position = this.chapters.findIndex((item) => item.id === updated.id);
+    if (position >= 0) this.chapters[position] = updated;
+    if (this.pendingChapter?.chapter.id === updated.id) {
+      this.pendingChapter = { ...this.pendingChapter, chapter: updated };
+    }
+    return updated;
+  }
+
+  /** 记忆段 = 实体稳定事实 + 当前状态快照 */
+  private buildMemory(uptoChapter: number): string {
+    const state = renderSnapshot(this.memorySnapshot(uptoChapter - 1));
+    return [this.archive.render(), state].filter((part) => part.trim() !== '').join('\n\n');
+  }
+
+  /** 前情段 = 最近若干章摘要（没有 LLM 摘要时用正文开头兜底） */
+  private renderDigest(uptoChapter: number): string {
+    const digests: ChapterDigest[] = this.chapters
+      .filter((chapter) => chapter.index < uptoChapter)
+      .map((chapter) => ({
+        index: chapter.index,
+        title: chapter.title,
+        summary: chapter.digest ?? localDigest(chapter.content, this.options.digestChars ?? 120),
+      }));
+    return renderDigests(digests, { recent: this.options.recentDigests ?? 4 });
+  }
+
+  /** 世界书求值：扫描窗口 = 上一章尾部 + 本章指令 */
+  private evaluateLore(recent: string, instruction: string, turn: number): LoreResult | null {
+    const entries = this.options.lorebook ?? [];
+    if (entries.length === 0) return null;
+    const result = evaluateLorebook(
+      entries,
+      { messages: [recent, instruction], turn, state: this.loreState },
+      { budgetTokens: this.options.lorebookBudget ?? 1200 },
+    );
+    this.loreState = result.state;
+    this.lastLore = result;
+    return result;
   }
 
   async init(): Promise<void> {
@@ -179,6 +279,9 @@ export class LongFormService {
     const previous = [...this.chapters].sort((a, b) => b.index - a.index)[0];
     const recent = previous ? previous.content.slice(-recentChars) : '';
 
+    const lore = this.evaluateLore(recent, options.instruction, index);
+    const memory = this.buildMemory(index);
+
     const hits = this.index.search(options.instruction, this.options.topK ?? 3);
     const retrieved = hits
       .map((hit) => `【${hit.id}】${snippetAround(hit.text, options.instruction)}`)
@@ -210,7 +313,9 @@ export class LongFormService {
       vars: {
         instruction: options.instruction,
         pinned: this.options.worldbook ?? '',
-        memory: this.archive.render(),
+        lorebook: lore?.text ?? '',
+        memory,
+        digest: this.renderDigest(index),
         recent,
         retrieved,
       },
@@ -234,6 +339,7 @@ export class LongFormService {
         title: draft.title,
         content: draft.content,
         ...(draft.media && draft.media.length > 0 ? { media: draft.media } : {}),
+        digest: localDigest(draft.content, this.options.digestChars ?? 120),
         formats: ['text'],
         story: defaultStory(draft.content, draft.title),
         formatProfiles: normalizeFormatProfiles(this.options.formatProfiles ?? defaultFormatProfiles()),
@@ -336,6 +442,16 @@ export class LongFormService {
       totalCost,
       pending: preview && chapter !== null,
       pendingEntities: preview ? extracted : [],
+      lorebook: lore
+        ? {
+            activated: lore.report.activated,
+            candidates: lore.report.candidates,
+            tokens: lore.report.tokens,
+            budget: lore.report.budget,
+            names: lore.hits.map((hit) => hit.name),
+            summary: describeLorebook(lore),
+          }
+        : null,
     };
   }
 

@@ -38,6 +38,64 @@ export { validateJsonSchema } from './json-schema.ts';
 export type { EngineEvent, EventSink } from './events.ts';
 export { assembleContext } from './context-budget.ts';
 export type { AssembledContext, ContextReport, ContextSection, SectionReport } from './context-budget.ts';
+export {
+  LOREBOOK_SCHEMA,
+  LORE_LOGIC_LABELS,
+  LORE_POSITION_LABELS,
+  LORE_POSITION_ORDER,
+  describeLorebook,
+  emptyLoreState,
+  evaluateLorebook,
+  lorebookSkips,
+  normalizeLoreEntries,
+  normalizeLoreEntry,
+  renderLorebook,
+} from './lorebook.ts';
+export type {
+  LoreActivationReason,
+  LoreEffect,
+  LoreEntry,
+  LoreHit,
+  LoreLogic,
+  LoreOptions,
+  LorePosition,
+  LorePositionType,
+  LoreRecursion,
+  LoreReport,
+  LoreResult,
+  LoreRole,
+  LoreScanInput,
+  LoreSkip,
+  LoreSkipReason,
+  LoreState,
+  LoreStrategy,
+} from './lorebook.ts';
+export {
+  MEMORY_KIND_LABELS,
+  MEMORY_SCHEMA,
+  buildMemoryBlock,
+  foldStateEvents,
+  localDigest,
+  memorySections,
+  renderDigests,
+  renderSnapshot,
+} from './memory.ts';
+export type {
+  ChapterDigest,
+  DigestRenderOptions,
+  FoldOptions,
+  MemoryBlockOptions,
+  MemoryConflict,
+  MemoryEntry,
+  MemoryInput,
+  MemoryKind,
+  MemorySection,
+  MemorySnapshot,
+  MemorySource,
+  MemoryThread,
+  SnapshotRenderOptions,
+  StateEvent,
+} from './memory.ts';
 export { estimateTokens, truncateToTokens } from './tokens.ts';
 export { Bm25Index, snippetAround, tokenize } from './bm25.ts';
 export type { Bm25Doc, Bm25Hit } from './bm25.ts';

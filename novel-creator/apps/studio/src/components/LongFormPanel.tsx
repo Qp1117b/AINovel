@@ -13,6 +13,8 @@ interface Props {
   budget: number;
   onBudget: (value: number) => void;
   worldbook: string;
+  /** 上一章世界书命中摘要，例如「世界书 2/6 命中 · 640/1200 tokens」 */
+  lorebook?: string;
   report: ContextReport | null;
   findings: ConsistencyFinding[];
   blocking: boolean;
@@ -34,6 +36,7 @@ export function LongFormPanel({
   budget,
   onBudget,
   worldbook,
+  lorebook,
   report,
   findings,
   blocking,
@@ -114,7 +117,8 @@ export function LongFormPanel({
                 onChange={(e) => onBudget(Number(e.target.value))}
               />
             </label>
-            <span className="worldbook-chip">世界书 {worldbook.length} 字 · 必保</span>
+            <span className="worldbook-chip">正史 {worldbook.length} 字 · 必保</span>
+            {lorebook ? <span className="worldbook-chip lore">{lorebook}</span> : null}
           </div>
         </section>
 
