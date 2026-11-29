@@ -10,6 +10,8 @@ import {
   buildCharacterFunctionFragment,
   buildCharacterFunctionGroupFragment,
   buildZip,
+  buildCharx,
+  charxAssetUri,
   compileCharacterNote,
   compileCharacterTarget,
   createCharacterCard,
@@ -17,6 +19,8 @@ import {
   noteFromCharacterCard,
   parseCharacterCard,
   readCharacterCardFromPng,
+  readCharx,
+  safeAssetName,
   serializeCharacterCard,
   writeCharacterCardToPng,
   type CharacterCard,
@@ -256,6 +260,8 @@ export function CharacterPanel({
   const [pngSummary, setPngSummary] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const pngExportInput = useRef<HTMLInputElement>(null);
+  const charxExportInput = useRef<HTMLInputElement>(null);
+  const charxImportInput = useRef<HTMLInputElement>(null);
   const pngImportInput = useRef<HTMLInputElement>(null);
   const [bindingTarget, setBindingTarget] = useState<string | null>(null);
   const [bindingEnabled, setBindingEnabled] = useState(true);
@@ -543,6 +549,58 @@ export function CharacterPanel({
     }
   };
 
+  /** 选一张 PNG 立绘，打成 CHARX：card.json + assets/，资源用 embeded:// 引用 */
+  const exportCharx = async (file: File): Promise<void> => {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const name = file.name && /\.png$/i.test(file.name) ? file.name : 'avatar.png';
+      const base = compileCharacterTarget(profile, 'sillytavern.v3').artifact as Record<string, unknown>;
+      const data = { ...(base['data'] as Record<string, unknown>) };
+      const existing = Array.isArray(data['assets']) ? (data['assets'] as Array<Record<string, unknown>>) : [];
+      const remote = existing.filter((asset) => typeof asset['uri'] === 'string' && !String(asset['uri']).startsWith('embeded://'));
+      data['assets'] = [
+        { type: 'image', uri: charxAssetUri(name), name: 'avatar', ext: 'png' },
+        ...remote,
+      ];
+      const output = buildCharx({ ...base, data }, [{ name, mime: 'image/png', bytes }]);
+      const url = URL.createObjectURL(new Blob([new Uint8Array(output)], { type: 'application/zip' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${profile.id.replace(/^character\./, '')}.charx`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setLibraryError('');
+      setPngSummary(`CHARX 已打包：card.json + assets/${safeAssetName(name)}（1 张图，${(output.length / 1024).toFixed(1)} KB）`);
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const importCharx = async (file: File): Promise<void> => {
+    try {
+      const pkg = await readCharx(new Uint8Array(await file.arrayBuffer()));
+      const imported = noteFromCharacterCard(pkg.card);
+      const nextNote = imported.note;
+      if (dirty && !window.confirm('导入会覆盖当前纪要，继续？')) return;
+      if (saveCard) {
+        const saved = await saveCard(nextNote);
+        setCards((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+        setActiveId(saved.id);
+        setNote(saved.note);
+        setBaseline(saved.note);
+      } else {
+        setNote(nextNote);
+        setBaseline('');
+      }
+      setLibraryError('');
+      setPngSummary(
+        `已读入 CHARX：${imported.name} · 资源 ${pkg.assets.length} 个${pkg.missing.length > 0 ? ` · 缺 ${pkg.missing.length} 个` : ''} · 映射 ${imported.mapped.length} 字段`,
+      );
+    } catch (error) {
+      setLibraryError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const insertFunctionWorkflow = (): void => {
     const target = profile.functions.find((item) => item.id === bindingTarget);
     const binding = target ? bindingFor(target.id) : undefined;
@@ -647,6 +705,20 @@ export function CharacterPanel({
         </button>
         <button
           className="ghost"
+          title="选一张 PNG 立绘，打成 CHARX：card.json + assets/，资源用 embeded:// 引用"
+          onClick={() => charxExportInput.current?.click()}
+        >
+          导出 CHARX
+        </button>
+        <button
+          className="ghost"
+          title="读入 CHARX / .charx 压缩包（card.json 在根）"
+          onClick={() => charxImportInput.current?.click()}
+        >
+          导入 CHARX
+        </button>
+        <button
+          className="ghost"
           disabled={profile.functions.length === 0}
           title={profile.functions.length === 0 ? '先在纪要里声明可调用功能' : '导出 OpenAPI / MCP / 接口清单 ZIP'}
           onClick={exportInterfaceBundle}
@@ -689,6 +761,28 @@ export function CharacterPanel({
           onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importPngCard(file);
+            event.target.value = '';
+          }}
+        />
+        <input
+          ref={charxExportInput}
+          type="file"
+          accept="image/png,.png"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void exportCharx(file);
+            event.target.value = '';
+          }}
+        />
+        <input
+          ref={charxImportInput}
+          type="file"
+          accept=".charx,application/zip,application/x-zip-compressed"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importCharx(file);
             event.target.value = '';
           }}
         />

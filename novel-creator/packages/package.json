@@ -13,6 +13,7 @@
     "accept:memory": "node scripts/accept-memory.ts",
     "accept:epub": "node scripts/accept-epub.ts",
     "accept:card": "node scripts/accept-card.ts",
+    "accept:charx": "node scripts/accept-charx.ts",
     "accept:real": "node scripts/accept-real.ts",
     "demo:migrate": "node scripts/demo-migrate.ts",
     "check": "npm run typecheck && npm run test"

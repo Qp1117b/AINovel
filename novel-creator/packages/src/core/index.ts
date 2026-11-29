@@ -316,6 +316,17 @@ export {
 } from './character-card-import.ts';
 export type { CharacterCardImport } from './character-card-import.ts';
 export {
+  CHARX_ASSET_DIR,
+  CHARX_CARD_FILE,
+  CHARX_SCHEMA,
+  buildCharx,
+  charxAssetUri,
+  mimeFromName,
+  readCharx,
+  safeAssetName,
+} from './charx.ts';
+export type { CharxAsset, CharxPackage, BuildCharxOptions } from './charx.ts';
+export {
   buildGalgameStagePlan,
   parseGalgameBeats,
   parseGalgameLines,
