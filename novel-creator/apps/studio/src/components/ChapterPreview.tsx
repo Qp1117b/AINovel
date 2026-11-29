@@ -10,6 +10,7 @@ import {
   auditChapterFormats,
   auditStatusLabel,
   buildFormatExport,
+  type EpubAsset,
   buildFormatRepairPlan,
   buildGalgameLayout,
   buildGalgameStagePlan,
@@ -853,18 +854,68 @@ export function ChapterPreview({
     setPendingGate(false);
   };
 
-  const exportChapter = (force = false): void => {
+  const collectEpubAssets = async (): Promise<EpubAsset[]> => {
+    const unique = new Map<string, MediaAsset>();
+    for (const asset of chapterMedia ?? []) {
+      if (asset.kind === 'image' && !unique.has(asset.url)) unique.set(asset.url, asset);
+    }
+    for (const scene of story.scenes) {
+      for (const asset of scene.media ?? []) {
+        if (asset.kind === 'image' && !unique.has(asset.url)) unique.set(asset.url, asset);
+      }
+    }
+    const picked = [...unique.values()].slice(0, 12);
+    const tasks = Promise.all(
+      picked.map(async (asset, offset): Promise<EpubAsset | null> => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 3500);
+        try {
+          const response = await fetch(asset.url, { signal: controller.signal });
+          if (!response.ok) return null;
+          const mime = (response.headers.get('content-type') ?? asset.mime).split(';')[0]?.trim() || asset.mime;
+          const ext = (mime.split('/')[1] ?? 'png').replace('jpeg', 'jpg');
+          return {
+            url: asset.url,
+            name: `img-${offset + 1}.${ext}`,
+            mime,
+            bytes: new Uint8Array(await response.arrayBuffer()),
+          } satisfies EpubAsset;
+        } catch {
+          // 跨域、超时或图片已失效：保留远程引用，不阻断导出
+          return null;
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }),
+    );
+    // 兜底：任何一张图卡住都不该让“导出”无限转圈，6 秒后按已取到的部分打包。
+    const settled = await Promise.race<Array<EpubAsset | null>>([
+      tasks,
+      new Promise<Array<EpubAsset | null>>((resolve) => {
+        window.setTimeout(() => resolve([]), 6000);
+      }),
+    ]);
+    return settled.filter((item): item is EpubAsset => item !== null);
+  };
+
+  const exportChapter = async (force = false): Promise<void> => {
     if (!force && !gateItem.passed) {
       setPendingGate(true);
       return;
     }
     setPendingGate(false);
     try {
+      if (exportTimer.current) window.clearTimeout(exportTimer.current);
+      setExportNotice('正在打包导出…');
+      const wantEmbed = format === 'illustrated' && profiles.illustrated.values['embedImages'] === true;
+      const epubAssets = wantEmbed ? await collectEpubAssets() : [];
       const bundle = buildFormatExport(story, chapterTitle, format, {
         profiles,
         chapterMedia,
         shotDirections,
         generatedAt: new Date(),
+        epubAssets,
+        ...(format === 'illustrated' && epubAssets[0] ? { epubCover: epubAssets[0] } : {}),
         quality: {
           score: gateItem.score,
           status: gateItem.status,
@@ -885,16 +936,20 @@ export function ChapterPreview({
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `${chapterTitle.replace(/[^\w\u4e00-\u9fa5-]+/g, '-') || 'chapter'}-${format}.zip`;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
       if (exportTimer.current) window.clearTimeout(exportTimer.current);
       setExportNotice(
-        `已导出 ${spec.name} · ${bundle.files.length} 个文件${gateItem.passed ? '' : ' · 试玩版（门禁未通过）'}`,
+        `已导出 ${spec.name} · ${bundle.files.length} 个文件${epubAssets.length > 0 ? ` · 内嵌 ${epubAssets.length} 张插图` : ''}${gateItem.passed ? '' : ' · 试玩版（门禁未通过）'}`,
       );
+      // 下载放到下一帧：某些环境里 anchor.click() 会同步阻塞（弹出保存对话框），
+      // 先让「已导出」提示落到屏幕上，再触发下载。
+      window.setTimeout(() => {
+        anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }, 260);
       exportTimer.current = window.setTimeout(() => {
         setExportNotice('');
         exportTimer.current = null;
-      }, 2800);
+      }, 3200);
     } catch (error) {
       if (exportTimer.current) window.clearTimeout(exportTimer.current);
       setExportNotice(error instanceof Error ? error.message : String(error));
@@ -2323,3 +2378,8 @@ function GameBridge({
     </div>
   );
 }
+
+
+
+
+

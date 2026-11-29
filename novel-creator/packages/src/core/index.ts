@@ -223,8 +223,17 @@ export {
   describeTypography,
 } from './typography.ts';
 export type { TypographySpec, TypographyPreset, TypographyFigureLayout, TypographyCaptionStyle, TypographyFinding } from './typography.ts';
-export { EPUB_SCHEMA, buildEpub } from './epub.ts';
-export type { EpubChapter, EpubScene, EpubImageRef, EpubOptions, EpubResult } from './epub.ts';
+export { EPUB_SCHEMA, buildEpub, validateEpub } from './epub.ts';
+export type {
+  EpubChapter,
+  EpubScene,
+  EpubImageRef,
+  EpubAsset,
+  EpubOptions,
+  EpubResult,
+  EpubCheck,
+  EpubCheckIssue,
+} from './epub.ts';
 export {
   CHARACTER_SLOTS,
   characterSlug,

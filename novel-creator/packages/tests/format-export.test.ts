@@ -359,3 +359,24 @@ test('zip：store 格式可写出，EOCD 记录正确条目数', () => {
   assert.equal(view.getUint16(eocd + 10, true), 2);
   assert.equal(view.getUint16(eocd + 8, true), 2);
 });
+
+test('illustrated export：传入 epubAssets 时插图内嵌，并附 EPUB 结构自检', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const bundle = buildFormatExport(story, '第 6 章', 'illustrated', {
+    profiles,
+    generatedAt,
+    epubAssets: [{ url: 'https://example.test/bg1.png', name: 'bg1.png', mime: 'image/png', bytes: png }],
+    epubCover: { url: 'https://example.test/bg1.png', name: 'cover.png', mime: 'image/png', bytes: png },
+  });
+  const epub = bundle.files.find((file) => file.name.endsWith('.epub'))!;
+  const raw = new TextDecoder().decode(epub.bytes!);
+  assert.match(raw, /OEBPS\/images\/bg1\.png/);
+  assert.match(raw, /<img src="images\/bg1\.png"/);
+  assert.match(raw, /properties="cover-image"/);
+
+  const report = JSON.parse(bundle.files.find((file) => file.name.endsWith('-epub-check.json'))!.content);
+  assert.equal(report.schema, 'novel-creator/epub-check@1');
+  assert.equal(report.ok, true);
+  assert.equal(report.errors, 0);
+  assert.equal(report.typography.preset, 'epub');
+});

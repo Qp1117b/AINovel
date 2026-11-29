@@ -42,7 +42,7 @@ import {
   videoRenderFfmpegArgs,
   type VideoCodecChoice,
 } from './video-render.ts';
-import { buildEpub } from './epub.ts';
+import { buildEpub, type EpubAsset, type EpubCheck } from './epub.ts';
 import { resolveTypography, typographyCss, describeTypography } from './typography.ts';
 
 export interface ExportFile {
@@ -82,6 +82,10 @@ export interface FormatExportOptions {
   quality?: FormatExportQuality;
   /** 视频逐镜调度；只影响 video 形态 */
   shotDirections?: ShotDirectionMap | undefined;
+  /** 已下载的插图字节，用于把 EPUB 做成离线可读；命不中的图片保持远程引用 */
+  epubAssets?: EpubAsset[] | undefined;
+  /** EPUB 封面 */
+  epubCover?: EpubAsset | undefined;
 }
 
 const IMAGE_ROLES = new Set(['illustration', 'background', 'cg']);
@@ -214,9 +218,13 @@ function epubBytes(
   chapterMedia: MediaAsset[],
   generatedAt: Date,
   withImages: boolean,
-): { bytes: Uint8Array; typography: ReturnType<typeof resolveTypography> } {
+  epubAssets: EpubAsset[] = [],
+  epubCover?: EpubAsset,
+): { bytes: Uint8Array; typography: ReturnType<typeof resolveTypography>; check: EpubCheck; warnings: string[] } {
   const typo = resolveTypography(profiles.illustrated, 'epub');
   const result = buildEpub({
+    ...(epubAssets.length > 0 ? { assets: epubAssets } : {}),
+    ...(epubCover ? { cover: epubCover } : {}),
     title,
     author: 'Novel Creator',
     chapters: [
@@ -245,7 +253,7 @@ function epubBytes(
     typography: typo,
     generatedAt,
   });
-  return { bytes: result.bytes, typography: typo };
+  return { bytes: result.bytes, typography: typo, check: result.check, warnings: result.warnings };
 }
 
 /* ------------------------------------------------------------------ text */
@@ -255,6 +263,8 @@ function buildTextExport(
   title: string,
   profiles: FormatProfiles,
   generatedAt: Date,
+  epubAssets: EpubAsset[] = [],
+  epubCover?: EpubAsset,
 ): FormatExportBundle {
   const scenes = mainlineScenes(graph);
   const slug = slugify(title);
@@ -298,7 +308,7 @@ function buildTextExport(
   <footer>由 Novel Creator 导出 · ${generatedAt.toLocaleString('zh-CN')} · 文本形态取主线路线</footer>
 </article>`;
 
-  const epub = epubBytes(graph, title, profiles, [], generatedAt, false);
+  const epub = epubBytes(graph, title, profiles, [], generatedAt, false, epubAssets, epubCover);
 
   return {
     format: 'text',
@@ -308,6 +318,11 @@ function buildTextExport(
       { name: `${slug}.md`, mime: 'text/markdown;charset=utf-8', content: markdown },
       { name: `${slug}.html`, mime: 'text/html;charset=utf-8', content: documentHtml(title, textCss(profiles.text), body) },
       { name: `${slug}.epub`, mime: 'application/epub+zip', content: '', bytes: epub.bytes },
+      {
+        name: `${slug}-epub-check.json`,
+        mime: 'application/json',
+        content: JSON.stringify({ chapter: title, typography: epub.typography, ...epub.check, epubWarnings: epub.warnings }, null, 2),
+      },
       {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
@@ -326,6 +341,8 @@ function buildIllustratedExport(
   profiles: FormatProfiles,
   chapterMedia: MediaAsset[],
   generatedAt: Date,
+  epubAssets: EpubAsset[] = [],
+  epubCover?: EpubAsset,
 ): FormatExportBundle {
   const scenes = mainlineScenes(graph);
   const slug = slugify(title);
@@ -408,7 +425,7 @@ function buildIllustratedExport(
     image: imageOf(scene, chapterMedia)?.url ?? null,
   }));
 
-  const epub = epubBytes(graph, title, profiles, chapterMedia, generatedAt, true);
+  const epub = epubBytes(graph, title, profiles, chapterMedia, generatedAt, true, epubAssets, epubCover);
 
   return {
     format: 'illustrated',
@@ -416,6 +433,11 @@ function buildIllustratedExport(
     files: [
       { name: `${slug}-illustrated.html`, mime: 'text/html;charset=utf-8', content: html },
       { name: `${slug}-illustrated.epub`, mime: 'application/epub+zip', content: '', bytes: epub.bytes },
+      {
+        name: `${slug}-illustrated-epub-check.json`,
+        mime: 'application/json',
+        content: JSON.stringify({ chapter: title, typography: epub.typography, ...epub.check, epubWarnings: epub.warnings }, null, 2),
+      },
       { name: `${slug}-assets.json`, mime: 'application/json', content: JSON.stringify({ schema: 'novel-creator/illustrated-assets@1', chapter: title, settings: { width: illustrated.width, height: illustrated.height, quality: illustrated.quality, detail: illustrated.detail, imageAspect: aspect, imageFit: fit, layout: typo.figureLayout, showCaption, captionDetail: captionMode }, scenes: assets }, null, 2) },
       {
         name: 'README.md',
@@ -1541,10 +1563,10 @@ export function buildFormatExport(
   let bundle: FormatExportBundle;
   switch (format) {
     case 'text':
-      bundle = buildTextExport(graph, title, profiles, generatedAt);
+      bundle = buildTextExport(graph, title, profiles, generatedAt, options.epubAssets ?? [], options.epubCover);
       break;
     case 'illustrated':
-      bundle = buildIllustratedExport(graph, title, profiles, chapterMedia, generatedAt);
+      bundle = buildIllustratedExport(graph, title, profiles, chapterMedia, generatedAt, options.epubAssets ?? [], options.epubCover);
       break;
     case 'interactive':
       bundle = buildInteractiveExport(graph, title, profiles, generatedAt);
@@ -1589,4 +1611,7 @@ export function buildAllFormatExports(
 ): FormatExportBundle[] {
   return formats.map((format) => buildFormatExport(graph, title, format, options));
 }
+
+
+
 

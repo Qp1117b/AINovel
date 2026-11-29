@@ -197,6 +197,13 @@ export const FORMAT_PROFILE_SPECS: Record<ChapterFormat, FormatProfileSpec> = {
           },
           { key: 'showCaption', label: '显示图注', type: 'toggle', default: true },
           {
+            key: 'embedImages',
+            label: '导出内嵌插图',
+            type: 'toggle',
+            default: false,
+            hint: '开启后导出 EPUB 会尝试下载图片并打进包里，离线可读；跨域/超时会退回远程引用',
+          },
+          {
             key: 'figureLayout',
             label: '图版式',
             type: 'select',
@@ -634,3 +641,4 @@ export function applyQualityPreset(
     values,
   };
 }
+

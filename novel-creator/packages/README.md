@@ -128,6 +128,7 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 - **人工修订**：`reviseChapter(index, content)` 把已发布章节迁到 `revised`，写回仓储并重建 BM25 索引；旧稿保留最近 20 版；草稿不可直接修订。
 - **排版规格**：`core/typography.ts` 把字号/行高/缩进/版心/首字下沉/图版式/图注位置收成 `TypographySpec`，`web`（图注压图、版心不压）、`print`（图注在下、18mm 页边距、上限 40 字）、`epub`（上限 38 字）三套预设；`typographyCss()` 产出 `--typo-*` 变量，`typographyFindings()` 只挑可读性硬问题。
 - **EPUB 3 成品**：`core/epub.ts` 用 `buildZip`（store）打包 mimetype / container / OPF / nav / ncx / style / chapter-N.xhtml；文本形态导出四件套（txt/md/html/epub），图文形态出 html + epub，二进制走 `ExportFile.bytes`，与文本文件同包交付。
+- **离线与自检**：`EpubAsset`（url + bytes）按图 URL 内嵌到 `OEBPS/images/`，`cover` 生成 `cover.xhtml` 与 `cover-image`；`validateEpub()` 做 mimetype/container/manifest/spine/href/nav/modified 的结构自检，结果随包写 `${slug}-epub-check.json`。
 
 `npm run demo:long` 的真实输出（节选）：
 

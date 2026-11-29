@@ -77,6 +77,21 @@ async function main(): Promise<void> {
   const text = buildFormatExport(story, '第 1 夜 · 墓碑试炼', 'text', { profiles, generatedAt });
   const illustrated = buildFormatExport(story, '第 1 夜 · 墓碑试炼', 'illustrated', { profiles, generatedAt });
 
+  // 1×1 PNG，用来验证“下载后内嵌”这条路
+  const png = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF/1wN5SgAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
+  const embeddedAsset = { url: 'https://example.test/bg1.png', name: 'cover.png', mime: 'image/png', bytes: png };
+  const offline = buildFormatExport(story, '第 1 夜 · 墓碑试炼', 'illustrated', {
+    profiles,
+    generatedAt,
+    epubAssets: [embeddedAsset],
+    epubCover: embeddedAsset,
+  });
+
   console.log('文本形态：');
   const names = text.files.map((file) => file.name);
   check(names.some((name) => name.endsWith('.txt')), `文件清单 ${names.join(' / ')}`);
@@ -108,12 +123,28 @@ async function main(): Promise<void> {
   check(/properties="remote-resources"/.test(illusRaw), '富文本 EPUB 标记远程插图');
   check(/<figcaption>/.test(illusRaw), '插图带图注');
 
+  console.log('离线版（内嵌插图 + 封面）：');
+  const offlineEpub = offline.files.find((file) => file.name.endsWith('.epub'))!;
+  const offlineRaw = new TextDecoder().decode(offlineEpub.bytes!);
+  check(offlineRaw.includes('OEBPS/images/cover.png'), '插图写入 OEBPS/images/');
+  check(/<img src="images\/cover\.png"/.test(offlineRaw), 'XHTML 改用本地相对路径');
+  check(/properties="cover-image"/.test(offlineRaw), '封面声明 cover-image');
+  check(offlineRaw.includes('OEBPS/cover.xhtml'), '生成 cover.xhtml');
+  check((offlineRaw.match(/images\/cover\.png/g) ?? []).length >= 2, '插图与封面都指向本地资源');
+  check(offlineEpub.bytes!.length > illusEpub.bytes!.length, '内嵌后体积增大');
+  const offlineCheck = offline.files.find((file) => file.name.endsWith('-epub-check.json'))!;
+  const checkReport = JSON.parse(offlineCheck.content) as { ok: boolean; errors: number; warnings: number };
+  check(checkReport.ok && checkReport.errors === 0, `结构自检通过（警告 ${checkReport.warnings}）`);
+
   await mkdir(OUT, { recursive: true });
   await writeFile(join(OUT, '墓碑试炼-text.epub'), Buffer.from(bytes));
   await writeFile(join(OUT, '墓碑试炼-illustrated.epub'), Buffer.from(illusEpub.bytes!));
+  await writeFile(join(OUT, '墓碑试炼-offline.epub'), Buffer.from(offlineEpub.bytes!));
+  await writeFile(join(OUT, '墓碑试炼-epub-check.json'), offlineCheck.content);
   console.log(`\n产物：${OUT}`);
   console.log(`  墓碑试炼-text.epub        ${(bytes.length / 1024).toFixed(1)} KB`);
   console.log(`  墓碑试炼-illustrated.epub ${(illusEpub.bytes!.length / 1024).toFixed(1)} KB`);
+  console.log(`  墓碑试炼-offline.epub     ${(offlineEpub.bytes!.length / 1024).toFixed(1)} KB`);
   console.log('\nPASS');
 }
 

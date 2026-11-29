@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildEpub } from '../src/core/epub.ts';
+import { buildEpub, validateEpub } from '../src/core/epub.ts';
 import { defaultFormatProfile } from '../src/core/format-settings.ts';
 import { resolveTypography } from '../src/core/typography.ts';
 
@@ -103,3 +103,54 @@ test('epub：空场景与非 http 插图各自报警', () => {
   assert.ok(second.warnings.some((item) => item.includes('不是 http(s) 地址')));
   assert.match(textOf(second.bytes), /<img src="assets\/a\.png"/);
 });
+
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
+test('epub：传入 assets 时插图内嵌，OPF 声明图片资源与 remote 计数', () => {
+  const result = buildEpub({
+    title: '内嵌图',
+    author: 'ruster',
+    chapters,
+    typography,
+    generatedAt,
+    assets: [{ url: 'https://example.test/cg-1.png', name: 'cg-1.png', mime: 'image/png', bytes: png }],
+  });
+  assert.equal(result.embedded, 1);
+  assert.equal(result.remote, 0);
+  assert.ok(result.entries.includes('OEBPS/images/cg-1.png'));
+  const raw = textOf(result.bytes);
+  assert.match(raw, /<img src="images\/cg-1\.png"/);
+  assert.match(raw, /href="images\/cg-1\.png" media-type="image\/png"/);
+  assert.doesNotMatch(raw, /properties="remote-resources"/);
+  assert.equal(result.check.ok, true, JSON.stringify(result.check.issues));
+  assert.equal(result.check.errors, 0);
+});
+
+test('epub：封面写入 cover.xhtml、cover-image 属性并在 spine 首位', () => {
+  const cover = { url: 'https://example.test/cover.png', name: 'cover.png', mime: 'image/png', bytes: png };
+  const result = buildEpub({ title: '带封面', chapters, typography, generatedAt, cover });
+  assert.ok(result.entries.includes('OEBPS/cover.xhtml'));
+  const raw = textOf(result.bytes);
+  assert.match(raw, /<item id="img-1" href="images\/cover\.png" media-type="image\/png" properties="cover-image"\/>/);
+  assert.match(raw, /<item id="cover-page" href="cover\.xhtml"/);
+  const spineBlock = raw.slice(raw.indexOf('<spine toc="ncx">'), raw.indexOf('</spine>'));
+  assert.match(spineBlock, /<itemref idref="cover-page"\/>\s*<itemref idref="chapter-1"\/>/);
+  assert.match(raw, /<body epub:type="cover">/);
+  assert.equal(result.check.ok, true, JSON.stringify(result.check.issues));
+});
+
+test('epub check：识别 mimetype 顺序、manifest 悬空引用与重复 id', () => {
+  const broken = validateEpub([
+    { name: 'META-INF/container.xml', content: '<container><rootfile full-path="OEBPS/content.opf"/></container>' },
+    { name: 'OEBPS/content.opf', content: '<package><manifest><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/><item id="ghost" href="text/ghost.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="missing"/><itemref idref="a"/></spine></package>' },
+  ]);
+  assert.equal(broken.ok, false);
+  const codes = broken.issues.map((item) => item.code);
+  assert.ok(codes.includes('mimetype.first'));
+  assert.ok(codes.includes('manifest.duplicate'));
+  assert.ok(codes.includes('manifest.href'));
+  assert.ok(codes.includes('spine.idref'));
+  assert.ok(codes.includes('opf.nav'));
+  assert.ok(codes.includes('opf.modified'));
+});
+
