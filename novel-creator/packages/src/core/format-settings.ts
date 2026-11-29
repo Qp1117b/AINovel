@@ -138,6 +138,19 @@ export const FORMAT_PROFILE_SPECS: Record<ChapterFormat, FormatProfileSpec> = {
               { value: 'left', label: '左对齐' },
             ],
           },
+          {
+            key: 'typoPreset',
+            label: '排版预设',
+            type: 'select',
+            default: 'web',
+            options: [
+              { value: 'web', label: '网页阅读' },
+              { value: 'print', label: '印刷排版' },
+              { value: 'epub', label: '电子书' },
+            ],
+            hint: '预设决定段距、标题级差、图注位置与页边距',
+          },
+          { key: 'dropCap', label: '首字下沉', type: 'toggle', default: false },
         ],
       },
     ],
@@ -183,6 +196,28 @@ export const FORMAT_PROFILE_SPECS: Record<ChapterFormat, FormatProfileSpec> = {
             ],
           },
           { key: 'showCaption', label: '显示图注', type: 'toggle', default: true },
+          {
+            key: 'figureLayout',
+            label: '图版式',
+            type: 'select',
+            default: 'alternate',
+            options: [
+              { value: 'alternate', label: '左右交错' },
+              { value: 'block', label: '上图下文' },
+              { value: 'full', label: '通栏大图' },
+            ],
+          },
+          {
+            key: 'typoPreset',
+            label: '排版预设',
+            type: 'select',
+            default: 'web',
+            options: [
+              { value: 'web', label: '网页阅读' },
+              { value: 'print', label: '印刷排版' },
+              { value: 'epub', label: '电子书' },
+            ],
+          },
           { key: 'captionDetail', label: '图注信息', type: 'select', default: 'provider', options: [
             { value: 'none', label: '只要标题' },
             { value: 'provider', label: '标题 + 模型' },

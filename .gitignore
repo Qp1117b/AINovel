@@ -14,3 +14,6 @@ novel-creator/dist/
 *.log
 download/
 resources/
+
+# 验收脚本产物（可随时重跑生成）
+novel-creator/packages/accept-out/

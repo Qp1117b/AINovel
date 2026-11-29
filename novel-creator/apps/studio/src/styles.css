@@ -5763,6 +5763,31 @@ button.ghost {
   font-size: 10px;
   line-height: 1.65;
 }
+.fmt-typo {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid #26303c;
+  background: linear-gradient(180deg, #101823, #0b1119);
+}
+.fmt-typo span {
+  color: #7f8899;
+  font-size: 8.5px;
+  letter-spacing: 2px;
+}
+.fmt-typo b {
+  color: #d9d2c4;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.fmt-typo small {
+  color: #7c8899;
+  font-size: 9.5px;
+  line-height: 1.5;
+}
 .fmt-quality {
   margin-top: 13px;
   padding: 10px 12px 11px;

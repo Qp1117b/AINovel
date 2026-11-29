@@ -211,6 +211,21 @@ export type { ExportFile, FormatExportBundle, FormatExportOptions, FormatExportQ
 export { buildZip } from './zip.ts';
 export type { ZipEntry } from './zip.ts';
 export {
+  TYPOGRAPHY_SCHEMA,
+  TYPOGRAPHY_PRESETS,
+  TYPOGRAPHY_PRESET_LABELS,
+  TYPOGRAPHY_FONT_STACKS,
+  TYPOGRAPHY_FONT_LABELS,
+  resolveTypography,
+  typographyCss,
+  typographyFindings,
+  typographyScore,
+  describeTypography,
+} from './typography.ts';
+export type { TypographySpec, TypographyPreset, TypographyFigureLayout, TypographyCaptionStyle, TypographyFinding } from './typography.ts';
+export { EPUB_SCHEMA, buildEpub } from './epub.ts';
+export type { EpubChapter, EpubScene, EpubImageRef, EpubOptions, EpubResult } from './epub.ts';
+export {
   CHARACTER_SLOTS,
   characterSlug,
   defaultCharacterProfile,

@@ -879,7 +879,7 @@ export function ChapterPreview({
           })),
         },
       });
-      const bytes = buildZip(bundle.files.map((file) => ({ name: file.name, content: file.content })));
+      const bytes = buildZip(bundle.files.map((file) => ({ name: file.name, content: file.bytes ?? file.content })));
       const blob = new Blob([bytes], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');

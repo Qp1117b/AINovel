@@ -126,6 +126,8 @@ BM25 检索 ┘                                     └→ 新章节进索引，
 - **人审闸门**：`nextChapter({ preview: true })` 只生成 `pending_review` 草稿（不发布章节、不并档案），刷新/重启后仍能恢复；`approvePending()` 才发布，`discardPending()` 标记为 rejected。一致性审校始终对照“本章之前”的档案，草稿新事实不会自我背书。
 - **章节状态机**：`draft → pending_review → approved ⇄ revised / rejected`，非法迁移直接抛错；旧记录缺 `status` 时按 `approved` 兼容。草稿的预算账、审校问题、待并入实体都随草稿持久化。
 - **人工修订**：`reviseChapter(index, content)` 把已发布章节迁到 `revised`，写回仓储并重建 BM25 索引；旧稿保留最近 20 版；草稿不可直接修订。
+- **排版规格**：`core/typography.ts` 把字号/行高/缩进/版心/首字下沉/图版式/图注位置收成 `TypographySpec`，`web`（图注压图、版心不压）、`print`（图注在下、18mm 页边距、上限 40 字）、`epub`（上限 38 字）三套预设；`typographyCss()` 产出 `--typo-*` 变量，`typographyFindings()` 只挑可读性硬问题。
+- **EPUB 3 成品**：`core/epub.ts` 用 `buildZip`（store）打包 mimetype / container / OPF / nav / ncx / style / chapter-N.xhtml；文本形态导出四件套（txt/md/html/epub），图文形态出 html + epub，二进制走 `ExportFile.bytes`，与文本文件同包交付。
 
 `npm run demo:long` 的真实输出（节选）：
 

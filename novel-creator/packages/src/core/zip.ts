@@ -7,7 +7,8 @@
 
 export interface ZipEntry {
   name: string;
-  content: string;
+  /** 文本按 UTF-8 编码；二进制（如 .epub / 图片）直接按字节写入 */
+  content: string | Uint8Array;
 }
 
 const CRC_TABLE = (() => {
@@ -56,7 +57,7 @@ export function buildZip(entries: ZipEntry[], now = new Date()): Uint8Array<Arra
 
   for (const entry of entries) {
     const name = encoder.encode(entry.name.replace(/\\/g, '/'));
-    const data = encoder.encode(entry.content);
+    const data = typeof entry.content === 'string' ? encoder.encode(entry.content) : entry.content;
     const crc = crc32(data);
     const local = new Uint8Array(30 + name.length + data.length);
     const lv = new DataView(local.buffer);

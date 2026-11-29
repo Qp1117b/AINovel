@@ -84,9 +84,23 @@ test('text export：TXT/Markdown/HTML 三件套，HTML 应用字号版心', () =
   assert.match(txt, /墓碑前/);
   assert.match(txt, /地下敲击/);
   assert.match(md, /^# 第 6 章/m);
-  assert.match(html, /font-size:16px/);
-  assert.match(html, /text-indent:2em/);
+  assert.match(html, /--typo-size:16px/);
+  assert.match(html, /--typo-indent:2em/);
   assert.match(html, /本章完/);
+});
+
+test('text export：附带 EPUB，mimetype 是第一个未压缩条目', () => {
+  const bundle = buildFormatExport(story, '第 6 章：墓碑试炼', 'text', { profiles, generatedAt });
+  const epub = bundle.files.find((file) => file.name.endsWith('.epub'))!;
+  assert.ok(epub, '缺少 epub 文件');
+  assert.equal(epub.mime, 'application/epub+zip');
+  const bytes = epub.bytes!;
+  assert.equal(new TextDecoder().decode(bytes.slice(0, 4)), 'PK\u0003\u0004');
+  const nameLength = bytes[26]! | (bytes[27]! << 8);
+  const extraLength = bytes[28]! | (bytes[29]! << 8);
+  assert.equal(new TextDecoder().decode(bytes.slice(30, 30 + nameLength)), 'mimetype');
+  const dataStart = 30 + nameLength + extraLength;
+  assert.equal(new TextDecoder().decode(bytes.slice(dataStart, dataStart + 20)), 'application/epub+zip');
 });
 
 test('illustrated export：比例、裁切、布局、图注都进 HTML', () => {
@@ -299,7 +313,7 @@ test('all formats：六种形态都能导出，单形态内文件名不重复', 
   for (const bundle of bundles) {
     const names = bundle.files.map((file) => file.name);
     assert.equal(new Set(names).size, names.length, `${bundle.format} 内文件名重复`);
-    assert.ok(bundle.files.every((file) => file.content.length > 0));
+    assert.ok(bundle.files.every((file) => file.content.length > 0 || (file.bytes?.length ?? 0) > 0));
     const meta = JSON.parse(bundle.files.find((file) => file.name === 'export.json')!.content);
     assert.equal(meta.format, bundle.format);
     assert.equal(meta.profile.width, profiles[bundle.format].width);

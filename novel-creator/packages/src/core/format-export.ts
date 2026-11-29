@@ -42,11 +42,15 @@ import {
   videoRenderFfmpegArgs,
   type VideoCodecChoice,
 } from './video-render.ts';
+import { buildEpub } from './epub.ts';
+import { resolveTypography, typographyCss, describeTypography } from './typography.ts';
 
 export interface ExportFile {
   name: string;
   mime: string;
   content: string;
+  /** 二进制产物（如 .epub）；有值时 content 留空 */
+  bytes?: Uint8Array;
 }
 
 export interface FormatExportBundle {
@@ -81,11 +85,6 @@ export interface FormatExportOptions {
 }
 
 const IMAGE_ROLES = new Set(['illustration', 'background', 'cg']);
-const TEXT_FONT_STACKS: Record<string, string> = {
-  serif: "'Noto Serif SC', 'Songti SC', Georgia, serif",
-  sans: "'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
-  kai: "'Kaiti SC', 'STKaiti', 'KaiTi', serif",
-};
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -109,10 +108,6 @@ function slugify(value: string): string {
 
 function safeId(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '_');
-}
-
-function fontStack(key: string): string {
-  return TEXT_FONT_STACKS[key] ?? TEXT_FONT_STACKS['serif']!;
 }
 
 function assetsOf(scene: StoryScene, chapterMedia: MediaAsset[] = []): MediaAsset[] {
@@ -193,29 +188,64 @@ ${body}
 }
 
 function textCss(profile: FormatProfiles['text'], extra = ''): string {
-  const fontSize = profileNumber(profile, 'fontSize', 15);
-  const lineHeight = profileNumber(profile, 'lineHeight', 1.95);
-  const pageWidth = profileNumber(profile, 'pageWidth', 760);
-  const indent = profileNumber(profile, 'paragraphIndent', 2);
-  const font = fontStack(profileText(profile, 'fontFamily', 'serif'));
-  const align = profileText(profile, 'align', 'justify');
+  const typo = resolveTypography(profile);
   return `
-:root{--page:${pageWidth}px;--ink:#26211a;--muted:#756c5f;--paper:#fffaf0;--accent:#9a6b3f}
+:root{--page:${typo.measurePx}px;--ink:#26211a;--muted:#756c5f;--paper:#fffaf0;--accent:#9a6b3f}
 *{box-sizing:border-box}
 html{background:#eee7db}
-body{margin:0;color:var(--ink);font-family:${font};-webkit-font-smoothing:antialiased}
+body{margin:0;color:var(--ink);font-family:var(--typo-font);-webkit-font-smoothing:antialiased}
 .page{width:min(var(--page),calc(100% - 40px));margin:36px auto;padding:56px 60px 48px;background:var(--paper);box-shadow:0 22px 70px rgba(60,45,28,.18);border:1px solid #e3d7c3}
 .eyebrow{color:var(--accent);font-family:system-ui,sans-serif;font-size:10px;letter-spacing:3px;text-transform:uppercase}
-h1{margin:12px 0 8px;font-size:30px;line-height:1.3;font-weight:600}
+h1{margin:12px 0 8px;font-weight:600}
 .byline{color:var(--muted);font-family:system-ui,sans-serif;font-size:11px;letter-spacing:1px}
 .rule{height:1px;margin:26px 0 28px;background:linear-gradient(90deg,var(--accent),transparent)}
 .scene{margin:0 0 34px}
-h2{margin:0 0 14px;font-size:17px;font-weight:600;letter-spacing:.5px}
-p{margin:0 0 14px;font-size:${fontSize}px;line-height:${lineHeight};text-indent:${indent}em;text-align:${align};overflow-wrap:break-word}
+h2{margin:0 0 14px;font-weight:600;letter-spacing:.5px}
 .endmark{margin-top:36px;text-align:center;color:var(--accent);font-family:system-ui,sans-serif;font-size:10px;letter-spacing:4px}
 footer{margin-top:34px;padding-top:14px;border-top:1px solid #e7dccb;color:#938776;font-family:system-ui,sans-serif;font-size:9px;line-height:1.6}
-@media print{html,body{background:#fff}.page{width:auto;margin:0;padding:0;border:0;box-shadow:none}@page{size:160mm 240mm;margin:18mm 14mm}}
+${typographyCss(typo)}
 ${extra}`;
+}
+
+function epubBytes(
+  graph: StoryGraph,
+  title: string,
+  profiles: FormatProfiles,
+  chapterMedia: MediaAsset[],
+  generatedAt: Date,
+  withImages: boolean,
+): { bytes: Uint8Array; typography: ReturnType<typeof resolveTypography> } {
+  const typo = resolveTypography(profiles.illustrated, 'epub');
+  const result = buildEpub({
+    title,
+    author: 'Novel Creator',
+    chapters: [
+      {
+        title,
+        scenes: mainlineScenes(graph).map((scene) => {
+          const image = withImages ? imageOf(scene, chapterMedia) : undefined;
+          return {
+            title: scene.title,
+            paragraphs: paragraphs(scene.content),
+            ...(image
+              ? {
+                  image: {
+                    url: image.url,
+                    alt: scene.title,
+                    ...(profileBool(profiles.illustrated, 'showCaption', true) && image.prompt
+                      ? { caption: image.prompt }
+                      : {}),
+                  },
+                }
+              : {}),
+          };
+        }),
+      },
+    ],
+    typography: typo,
+    generatedAt,
+  });
+  return { bytes: result.bytes, typography: typo };
 }
 
 /* ------------------------------------------------------------------ text */
@@ -268,6 +298,8 @@ function buildTextExport(
   <footer>由 Novel Creator 导出 · ${generatedAt.toLocaleString('zh-CN')} · 文本形态取主线路线</footer>
 </article>`;
 
+  const epub = epubBytes(graph, title, profiles, [], generatedAt, false);
+
   return {
     format: 'text',
     title,
@@ -275,10 +307,11 @@ function buildTextExport(
       { name: `${slug}.txt`, mime: 'text/plain;charset=utf-8', content: txt },
       { name: `${slug}.md`, mime: 'text/markdown;charset=utf-8', content: markdown },
       { name: `${slug}.html`, mime: 'text/html;charset=utf-8', content: documentHtml(title, textCss(profiles.text), body) },
+      { name: `${slug}.epub`, mime: 'application/epub+zip', content: '', bytes: epub.bytes },
       {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
-        content: `# ${title} · 文本版\n\n- \`${slug}.txt\`：纯文本，适合投稿/归档。\n- \`${slug}.md\`：Markdown，适合文档站/知识库。\n- \`${slug}.html\`：按文本规格排版，浏览器打开可阅读，也可直接打印或另存 PDF。\n- 规格：${profileNumber(profiles.text, 'fontSize', 15)}px / 行高 ${profileNumber(profiles.text, 'lineHeight', 1.95)} / 版心 ${profileNumber(profiles.text, 'pageWidth', 760)}px / 缩进 ${profileNumber(profiles.text, 'paragraphIndent', 2)} 字。\n`,
+        content: `# ${title} · 文本版\n\n- \`${slug}.txt\`：纯文本，适合投稿/归档。\n- \`${slug}.md\`：Markdown，适合文档站/知识库。\n- \`${slug}.html\`：按文本规格排版，浏览器打开可阅读，也可直接打印或另存 PDF。\n- \`${slug}.epub\`：EPUB 3 电子书（目录、导航、排版样式内置），可直接导入微信读书 / Apple Books / Calibre。\n- 规格：${describeTypography(resolveTypography(profiles.text))}。\n`,
       },
     ],
     notes: ['文本形态导出主线路线；分支内容请使用互动、Galgame 或游戏形态。'],
@@ -297,7 +330,7 @@ function buildIllustratedExport(
   const scenes = mainlineScenes(graph);
   const slug = slugify(title);
   const illustrated = profiles.illustrated;
-  const layout = profileText(illustrated, 'layout', 'alternate');
+  const typo = resolveTypography(illustrated);
   const aspect = profileText(illustrated, 'imageAspect', '16 / 9');
   const fit = profileText(illustrated, 'imageFit', 'cover');
   const showCaption = profileBool(illustrated, 'showCaption', true);
@@ -312,6 +345,7 @@ function buildIllustratedExport(
 .scene.alt .figure{order:2}
 .scene.stacked{grid-template-columns:minmax(0,1fr)}
 .scene.stacked .figure{order:0}
+.scene.full .figure{margin:0 0 26px}
 .figure{position:relative;margin:0;overflow:hidden;border-radius:12px;background:#e9dfd0;border:1px solid #dfd2bd;box-shadow:0 12px 36px rgba(60,45,28,.14)}
 .figure img{display:block;width:100%;height:100%;object-fit:${fit}}
 .figure .ph{aspect-ratio:var(--aspect);display:flex;align-items:center;justify-content:center;color:#9a8b77;font-family:system-ui,sans-serif;font-size:11px}
@@ -319,8 +353,8 @@ function buildIllustratedExport(
 .figure figcaption b{display:block;font-size:12px}
 .figure figcaption small{display:block;margin-top:3px;color:#cfc2ad;font-size:9px}
 .copy .kicker{display:block;margin-bottom:6px;color:var(--accent);font-family:system-ui,sans-serif;font-size:9px;letter-spacing:2px}
-.copy h2{margin-bottom:10px;font-size:19px}
-.copy p{font-size:${profileNumber(text, 'fontSize', 15)}px;line-height:${profileNumber(text, 'lineHeight', 1.95)};text-align:${profileText(text, 'align', 'justify')}}
+.copy h2{margin-bottom:10px;font-size:calc(var(--typo-size) * 1.26)}
+.copy p{text-indent:var(--typo-indent)}
 @media(max-width:820px){.scene,.scene.alt{grid-template-columns:minmax(0,1fr)}.scene.alt .figure{order:0}}
 @media print{.scene{grid-template-columns:minmax(0,1fr)}.figure{break-inside:avoid}}
 `;
@@ -337,7 +371,14 @@ function buildIllustratedExport(
   ${scenes
     .map((scene, index) => {
       const image = imageOf(scene, chapterMedia);
-      const mode = layout === 'stacked' ? ' stacked' : index % 2 === 1 ? ' alt' : '';
+      const mode =
+        typo.figureLayout === 'full'
+          ? ' stacked full'
+          : typo.figureLayout === 'block'
+            ? ' stacked'
+            : index % 2 === 1
+              ? ' alt'
+              : '';
       const caption =
         showCaption && image
           ? `<figcaption><b>${escapeHtml(scene.title)}</b>${captionMode === 'none' ? '' : `<small>${escapeHtml(captionMode === 'prompt' ? image.prompt ?? `${image.provider} · ${image.model}` : `${image.provider} · ${image.model}`)}</small>`}</figcaption>`
@@ -367,16 +408,19 @@ function buildIllustratedExport(
     image: imageOf(scene, chapterMedia)?.url ?? null,
   }));
 
+  const epub = epubBytes(graph, title, profiles, chapterMedia, generatedAt, true);
+
   return {
     format: 'illustrated',
     title,
     files: [
       { name: `${slug}-illustrated.html`, mime: 'text/html;charset=utf-8', content: html },
-      { name: `${slug}-assets.json`, mime: 'application/json', content: JSON.stringify({ schema: 'novel-creator/illustrated-assets@1', chapter: title, settings: { width: illustrated.width, height: illustrated.height, quality: illustrated.quality, detail: illustrated.detail, imageAspect: aspect, imageFit: fit, layout, showCaption, captionDetail: captionMode }, scenes: assets }, null, 2) },
+      { name: `${slug}-illustrated.epub`, mime: 'application/epub+zip', content: '', bytes: epub.bytes },
+      { name: `${slug}-assets.json`, mime: 'application/json', content: JSON.stringify({ schema: 'novel-creator/illustrated-assets@1', chapter: title, settings: { width: illustrated.width, height: illustrated.height, quality: illustrated.quality, detail: illustrated.detail, imageAspect: aspect, imageFit: fit, layout: typo.figureLayout, showCaption, captionDetail: captionMode }, scenes: assets }, null, 2) },
       {
         name: 'README.md',
         mime: 'text/markdown;charset=utf-8',
-        content: `# ${title} · 图文版\n\n- 打开 \`${slug}-illustrated.html\` 阅读。\n- 图片默认引用原媒体 URL；若 URL 需要鉴权，先从 \`${slug}-assets.json\` 下载并替换为本地相对路径。\n- 版式参数来自章节形态规格：比例 ${aspect}、裁切 ${fit}、布局 ${layout}、图注 ${showCaption ? '开' : '关'}。\n`,
+        content: `# ${title} · 图文版\n\n- 打开 \`${slug}-illustrated.html\` 阅读。\n- \`${slug}-illustrated.epub\` 是带插图的 EPUB 3，图片按原 URL 远程引用（OPF 已标记 remote-resources）。\n- 图片默认引用原媒体 URL；若 URL 需要鉴权，先从 \`${slug}-assets.json\` 下载并替换为本地相对路径。\n- 版式参数来自章节形态规格：比例 ${aspect}、裁切 ${fit}、布局 ${typo.figureLayout}、图注 ${showCaption ? '开' : '关'}；排版 ${describeTypography(epub.typography)}。\n`,
       },
     ],
     notes: ['图文 HTML 是可独立分发的单文件，图片为外链引用。'],
@@ -1545,3 +1589,4 @@ export function buildAllFormatExports(
 ): FormatExportBundle[] {
   return formats.map((format) => buildFormatExport(graph, title, format, options));
 }
+

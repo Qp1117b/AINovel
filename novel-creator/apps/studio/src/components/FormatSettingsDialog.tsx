@@ -9,6 +9,9 @@ import {
   auditChapterFormats,
   auditStatusLabel,
   describeProfile,
+  describeTypography,
+  resolveTypography,
+  typographyFindings,
   evaluateFormatGate,
   type ChapterFormat,
   type FormatFieldSpec,
@@ -242,6 +245,22 @@ export function FormatSettingsDialog({ profiles, activeFormats, story, media, on
               <h2>{spec.name}</h2>
               <p>{spec.summary}</p>
             </div>
+
+            {(selected === 'text' || selected === 'illustrated') && (() => {
+              const typo = resolveTypography(profile);
+              const warns = typographyFindings(typo).filter((item) => item.level === 'warn');
+              return (
+                <div className="fmt-typo">
+                  <span>排版</span>
+                  <b>{describeTypography(typo)}</b>
+                  <small>
+                    {warns.length === 0
+                      ? '参数健康：字号、行高与行宽都在可读区间'
+                      : `${warns.length} 条需注意 · ${warns[0]!.message}`}
+                  </small>
+                </div>
+              );
+            })()}
 
             <section className="fmt-quality">
               <div className="fmt-quality-head">

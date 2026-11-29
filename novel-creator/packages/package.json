@@ -11,6 +11,7 @@
     "demo:long": "node scripts/demo-long.ts",
     "accept:long": "node scripts/accept-long.ts",
     "accept:memory": "node scripts/accept-memory.ts",
+    "accept:epub": "node scripts/accept-epub.ts",
     "accept:real": "node scripts/accept-real.ts",
     "demo:migrate": "node scripts/demo-migrate.ts",
     "check": "npm run typecheck && npm run test"
@@ -23,3 +24,4 @@
     "@types/node": "^22.10.0"
   }
 }
+
