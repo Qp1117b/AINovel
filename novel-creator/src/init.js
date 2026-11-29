@@ -18,7 +18,78 @@
             }
             Notify.error('Agent 工坊模块未加载');
             return null;
-        }
+        },
+
+        // ===== 专业工作室 =====
+        openStudio: () => {
+            if (typeof StudioPanel === 'undefined') {
+                Notify.error('专业工作室模块未加载');
+                return null;
+            }
+            if (!window.NCStudio) window.NCStudio = new StudioPanel();
+            return window.NCStudio.open();
+        },
+
+        /** 六形态底层能力：规格 / 质量 / 审计 / 门禁，可在控制台直接调用 */
+        formats: (typeof FormatSystem !== 'undefined') ? FormatSystem : null,
+
+        /** 六形态要素对齐与内容质量 */
+        elements: (typeof FormElements !== 'undefined') ? FormElements : null,
+
+        /** 角色卡规范与函数接口 */
+        cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
+
+        /** 工作流 DAG 规范 */
+        workflow: (typeof WorkflowSpec !== 'undefined') ? WorkflowSpec : null,
+
+        /** 轻量状态机 */
+        stateMachine: (typeof StateMachine !== 'undefined') ? StateMachine : null,
+
+        /** 创建一条不依赖酒馆的小说流程机 */
+        createNovelMachine: (context) => {
+            if (typeof StateMachine === 'undefined') return null;
+            return StateMachine.interpret(StateMachine.buildNovelMachine({ context }));
+        },
+
+        /**
+         * 生成前提示词拼装器：把六形态规格 + 角色卡函数 + 自定义 note 合成一段约束。
+         * 调用方可把它加到任意 Agent 的 prompt 前面，让面板里的设置真正影响生成。
+         */
+        buildGenerationContext: (format, options) => {
+            const opts = options || {};
+            const formatSpec = (typeof FormatSystem !== 'undefined' && FormatSystem)
+                ? FormatSystem.formatPrompt(FormatSystem.loadProfiles()[format], format, { note: opts.note })
+                : '';
+            const cardParts = [];
+            if (typeof CharacterCards !== 'undefined' && Array.isArray(opts.cards)) {
+                for (const card of opts.cards) {
+                    const text = CharacterCards.injectionFor(card, opts.trigger || 'preGenerate');
+                    if (text) cardParts.push(text);
+                }
+            }
+            return [formatSpec, ...cardParts].filter(Boolean).join('\n\n');
+        },
+
+        /** 统一资源与路由底层能力 */
+        resources: (typeof ResourceHub !== 'undefined') ? ResourceHub : null,
+
+        /** 创建独立路由器，供脚本/自动化调用 */
+        createRouter: (overrides) => {
+            if (typeof ResourceHub === 'undefined') return null;
+            return ResourceHub.createRouter(CONFIG.apiConfigs, overrides);
+        },
+
+        /** 用当前章节跑一次确定性审计，不打开面板 */
+        auditChapters: (chapters) => {
+            if (typeof FormatSystem === 'undefined') return null;
+            const list = chapters || (typeof Storage !== 'undefined' && Storage.loadChapters ? Storage.loadChapters() : []);
+            const graph = FormatSystem.chaptersToGraph(list, { title: 'NovelCreator.auditChapters' });
+            const profiles = FormatSystem.loadProfiles();
+            const audit = FormatSystem.auditChapterFormats(graph, [], profiles);
+            const policies = {};
+            for (const id of FormatSystem.FORMAT_IDS) policies[id] = profiles[id].gate;
+            return { graph, audit, gate: FormatSystem.evaluateFormatGate(audit, { policies }) };
+        },
     };
 
     // 主初始化函数

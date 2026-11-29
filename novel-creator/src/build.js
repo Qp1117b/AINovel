@@ -25,11 +25,15 @@ const MODULE_ORDER = [
     'config-parser.js',
     'indexeddb.js',
     'storage.js',
+    'formats.js',           // 六形态规格 / 质量审计 / 发布门禁
+    'form-elements.js',     // 六形态要素对齐 / 内容质量 / 补齐清单
+    'character-cards.js',   // 角色卡 chara_card_v2 / 自定义函数 / 接口契约
     'mapping-manager.js',
     'worldbook.js',
     'branch.js',
     'agent-state.js',
     'api.js',
+    'model-router.js',      // 统一资源目录 / 多模型回退 / 冷却 / 并发池
     'preflight.js',
     'notify.js',
     'modal.js',
@@ -39,9 +43,13 @@ const MODULE_ORDER = [
     'ui.js',
     'config-editor.js',
     'agent-workshop.js',    // AI Agent 工坊（通用生成器 + 主/子AI协作）
+    'canvas-tools.js',      // 画布几何 / 历史栈 / 连线校验
     'galgame.js',
     'history-ui.js',
     'workflow.js',
+    'workflow-spec.js',     // 工作流 DAG / 串并行 / map-reduce / 复用模板
+    'state-machine.js',     // 脱离酒馆的轻量状态机（XState 风格）
+    'studio.js',            // 专业工作室面板（六形态 / 要素 / 角色卡 / 资源 / 画布 / 工作流 / 状态机 / 体检）
     'init.js',
 ];
 

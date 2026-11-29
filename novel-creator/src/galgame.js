@@ -63,6 +63,17 @@
 
             this.showGuides = true;
 
+            // ===== 专业画布能力 =====
+            this.showMinimap = true;
+            this.minimap = null;
+            this.minimapSize = { width: 190, height: 120 };
+            this.connectionReport = null;
+            this.connectionDirty = true;
+            this.gridSize = 50;
+            this.snapToGridEnabled = false;
+            this._lastNudgeAt = 0;
+            this._lastNudgeIds = '';
+
             // 类型颜色映射
             this.typeColors = {
                 start: '#27ae60',  // 绿
@@ -386,7 +397,18 @@
             this._requestRender();
         }
 
+        _isTextInput(target) {
+            if (!target || !target.tagName) return false;
+            const tag = target.tagName.toUpperCase();
+            return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true;
+        }
+
         _onKeyDown(e) {
+            // 模式切换会重建编辑器；已卸载的旧实例不能再抢快捷键
+            if (!document.body.contains(this.canvas)) return;
+            // 在属性面板里输入时，不能抢走快捷键
+            if (this._isTextInput(e.target)) return;
+
             if (e.ctrlKey || e.metaKey) {
                 if (e.key === 'a') {
                     e.preventDefault();
@@ -403,10 +425,36 @@
                 } else if (e.key === 'v') {
                     e.preventDefault();
                     this.paste();
+                } else if (e.key === 'd') {
+                    e.preventDefault();
+                    this.duplicateSelected();
                 }
-            } else if (e.key === 'Delete' || e.key === 'Del') {
+                return;
+            }
+
+            if (e.key === 'Delete' || e.key === 'Del' || e.key === 'Backspace') {
                 e.preventDefault();
                 this.deleteSelected();
+                return;
+            }
+
+            const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+            if (nudge) {
+                e.preventDefault();
+                const step = e.shiftKey ? 10 : 1;
+                this.nudgeSelected(nudge[0] * step, nudge[1] * step);
+                return;
+            }
+
+            if (e.key === '+' || e.key === '=') {
+                e.preventDefault();
+                this.zoomBy(1.2);
+            } else if (e.key === '-' || e.key === '_') {
+                e.preventDefault();
+                this.zoomBy(1 / 1.2);
+            } else if (e.key === '0') {
+                e.preventDefault();
+                this.fitView();
             }
         }
 
@@ -579,6 +627,9 @@
                 const node = this.getNodeById(id);
                 if (node) {
                     const copy = JSON.parse(JSON.stringify(node));
+                    copy._sourceId = node.id;
+                    copy._sourceX = node.x;
+                    copy._sourceY = node.y;
                     delete copy.id;
                     delete copy.x;
                     delete copy.y;
@@ -609,8 +660,8 @@
                 newNodes.push(newNode);
             } else {
                 const first = this.copiedNodes[0];
-                const offsetX = viewCenterX - first.x;
-                const offsetY = viewCenterY - first.y;
+                const offsetX = viewCenterX - (first._sourceX || 0);
+                const offsetY = viewCenterY - (first._sourceY || 0);
                 for (const copy of this.copiedNodes) {
                     const newNode = {
                         ...copy,
@@ -623,10 +674,24 @@
                 }
             }
 
+            // 复制出的边要跟着改指向新节点，否则会悄悄连回旧节点
+            const idMap = new Map();
+            this.copiedNodes.forEach((copy, index) => {
+                if (newNodes[index]) idMap.set(copy._sourceId, newNodes[index].id);
+            });
             for (const node of newNodes) {
+                delete node._sourceId;
+                delete node._sourceX;
+                delete node._sourceY;
+                if (node.resultMap) {
+                    for (const [key, target] of Object.entries(node.resultMap)) {
+                        if (idMap.has(target)) node.resultMap[key] = idMap.get(target);
+                    }
+                }
                 this.nodes.push(node);
                 this._recordAction({ type: 'add', node: JSON.parse(JSON.stringify(node)) });
             }
+            this.connectionDirty = true;
             this.selectedNodes.clear();
             for (const node of newNodes) {
                 this.selectedNodes.add(node.id);
@@ -635,6 +700,280 @@
             if (this.callbacks.onNodeSelect) this.callbacks.onNodeSelect(this.selectedNode);
             this._requestRender();
             if (this.callbacks.onNodesChange) this.callbacks.onNodesChange();
+        }
+
+        // ==================== 专业画布工具 ====================
+
+        _selectedNodes() {
+            return this.nodes.filter(node => this.selectedNodes.has(node.id));
+        }
+
+        /** 应用一组坐标变更，并记入撤销栈（用于对齐/分布/微移） */
+        _applyMoves(moves, label) {
+            if (!Array.isArray(moves) || moves.length === 0) return false;
+            const entries = [];
+            for (const move of moves) {
+                const node = this.getNodeById(move.id);
+                if (!node) continue;
+                entries.push({ id: move.id, oldX: node.x, oldY: node.y, newX: move.x, newY: move.y });
+                node.x = move.x;
+                node.y = move.y;
+            }
+            if (entries.length === 0) return false;
+            const action = { type: 'moveMultiple', nodes: entries };
+            if (label) action.label = label;
+            this._recordAction(action);
+            this._requestRender();
+            if (this.callbacks.onNodesChange) this.callbacks.onNodesChange();
+            return true;
+        }
+
+        /** 六向对齐选中节点：left | center | right | top | middle | bottom */
+        alignSelected(mode) {
+            const nodes = this._selectedNodes();
+            if (nodes.length < 2) {
+                if (typeof Notify !== 'undefined' && Notify.info) Notify.info('先选中至少两个节点');
+                return false;
+            }
+            const moves = CanvasTools.alignNodes(nodes, mode, this.nodeWidth, this.nodeHeight);
+            const ok = this._applyMoves(moves, `align:${mode}`);
+            if (ok && typeof Notify !== 'undefined' && Notify.success) Notify.success(`已按${mode}对齐 ${nodes.length} 个节点`);
+            return ok;
+        }
+
+        /** 等距分布：axis = 'x' | 'y' */
+        distributeSelected(axis) {
+            const nodes = this._selectedNodes();
+            if (nodes.length < 3) {
+                if (typeof Notify !== 'undefined' && Notify.info) Notify.info('先选中至少三个节点');
+                return false;
+            }
+            const moves = CanvasTools.distributeNodes(nodes, axis, this.nodeWidth, this.nodeHeight);
+            const ok = this._applyMoves(moves, `distribute:${axis}`);
+            if (ok && typeof Notify !== 'undefined' && Notify.success) Notify.success(`已按${axis === 'x' ? '水平' : '垂直'}等距分布`);
+            return ok;
+        }
+
+        /** 方向键微移；连续操作合并为一条撤销记录 */
+        nudgeSelected(dx, dy) {
+            if (this.selectedNodes.size === 0) return false;
+            const now = Date.now();
+            const ids = Array.from(this.selectedNodes).sort((a, b) => a - b).join(',');
+            const last = this.undoStack[this.undoStack.length - 1];
+            if (last && last.type === 'moveMultiple' && last._nudge && last._nudgeIds === ids && now - this._lastNudgeAt < 700) {
+                for (const entry of last.nodes) {
+                    entry.newX += dx;
+                    entry.newY += dy;
+                }
+                for (const id of this.selectedNodes) {
+                    const node = this.getNodeById(id);
+                    if (node) {
+                        node.x += dx;
+                        node.y += dy;
+                    }
+                }
+                this._lastNudgeAt = now;
+                this._requestRender();
+                return true;
+            }
+            const moves = [];
+            for (const id of this.selectedNodes) {
+                const node = this.getNodeById(id);
+                if (!node) continue;
+                let x = node.x + dx;
+                let y = node.y + dy;
+                if (this.snapToGridEnabled) {
+                    x = CanvasTools.snapToGrid(x, this.gridSize);
+                    y = CanvasTools.snapToGrid(y, this.gridSize);
+                }
+                moves.push({ id, x, y });
+            }
+            const ok = this._applyMoves(moves, 'nudge');
+            if (ok) {
+                const action = this.undoStack[this.undoStack.length - 1];
+                action._nudge = true;
+                action._nudgeIds = ids;
+                this._lastNudgeAt = now;
+            }
+            return ok;
+        }
+
+        /** 原地复制选中节点；内部连线重指向副本，外部连线保持不变 */
+        duplicateSelected() {
+            const selected = this._selectedNodes();
+            if (selected.length === 0) return false;
+            let maxId = this.nodes.reduce((max, node) => Math.max(max, Number(node.id) || 0), 0);
+            const idMap = new Map();
+            const clones = [];
+            for (const node of selected) {
+                const clone = JSON.parse(JSON.stringify(node));
+                const newId = ++maxId;
+                idMap.set(node.id, newId);
+                clone.id = newId;
+                clone.x = node.x + 30;
+                clone.y = node.y + 30;
+                delete clone._targets;
+                clones.push(clone);
+            }
+            for (const clone of clones) {
+                if (!clone.resultMap) continue;
+                for (const [key, target] of Object.entries(clone.resultMap)) {
+                    if (idMap.has(target)) clone.resultMap[key] = idMap.get(target);
+                }
+            }
+            for (const clone of clones) {
+                this.nodes.push(clone);
+                this._recordAction({ type: 'add', node: JSON.parse(JSON.stringify(clone)) });
+            }
+            this.selectedNodes.clear();
+            for (const clone of clones) this.selectedNodes.add(clone.id);
+            this.selectedNode = clones[0];
+            this.connectionDirty = true;
+            if (this.callbacks.onNodeSelect) this.callbacks.onNodeSelect(this.selectedNode);
+            this._requestRender();
+            if (this.callbacks.onNodesChange) this.callbacks.onNodesChange();
+            if (typeof Notify !== 'undefined' && Notify.success) Notify.success(`已复制 ${clones.length} 个节点`);
+            return true;
+        }
+
+        /** 以视口中心为锚点缩放 */
+        zoomBy(factor) {
+            const current = this.scale;
+            const next = Math.min(5, Math.max(0.2, current * factor));
+            if (next === current) return false;
+            const centerX = this.canvas.width / 2;
+            const centerY = this.canvas.height / 2;
+            const worldX = (centerX - this.offsetX) / current;
+            const worldY = (centerY - this.offsetY) / current;
+            this.scale = next;
+            this.offsetX = centerX - worldX * next;
+            this.offsetY = centerY - worldY * next;
+            this._requestRender();
+            return true;
+        }
+
+        /** 一键把所有节点装进视口 */
+        fitView() {
+            const bounds = CanvasTools.boundsOf(this.nodes, this.nodeWidth, this.nodeHeight);
+            const view = CanvasTools.fitView(bounds, this.canvas.width, this.canvas.height, 80, 0.2, 2);
+            this.scale = view.scale;
+            this.offsetX = view.offsetX;
+            this.offsetY = view.offsetY;
+            this._requestRender();
+            return view;
+        }
+
+        /** 连线体检：自环 / 重复目标 / 死链 / 死路 */
+        validateConnections() {
+            this.connectionReport = CanvasTools.validateConnections(this.nodes, this.nodeWidth, this.nodeHeight);
+            this.connectionDirty = false;
+            this._requestRender();
+            return this.connectionReport;
+        }
+
+        toggleMinimap(force) {
+            this.showMinimap = typeof force === 'boolean' ? force : !this.showMinimap;
+            this._requestRender();
+            return this.showMinimap;
+        }
+
+        _ensureMinimap() {
+            if (this.minimap && this.minimap.isConnected) return this.minimap;
+            const parent = this.canvas.parentElement;
+            if (!parent) return null;
+            const mm = document.createElement('canvas');
+            mm.className = 'nc-gal-minimap';
+            mm.width = this.minimapSize.width;
+            mm.height = this.minimapSize.height;
+            mm.title = '小地图 · 点击跳转';
+            mm.addEventListener('mousedown', (event) => {
+                event.stopPropagation();
+                const transform = this._minimapTransform;
+                if (!transform) return;
+                const rect = mm.getBoundingClientRect();
+                const worldX = (event.clientX - rect.left - transform.x) / transform.scale;
+                const worldY = (event.clientY - rect.top - transform.y) / transform.scale;
+                this.offsetX = this.canvas.width / 2 - worldX * this.scale;
+                this.offsetY = this.canvas.height / 2 - worldY * this.scale;
+                this._requestRender();
+            });
+            parent.appendChild(mm);
+            this.minimap = mm;
+            return mm;
+        }
+
+        _drawMinimap() {
+            if (!this.showMinimap) {
+                if (this.minimap) this.minimap.style.display = 'none';
+                return;
+            }
+            const mm = this._ensureMinimap();
+            if (!mm) return;
+            mm.style.display = 'block';
+            const ctx = mm.getContext('2d');
+            const w = mm.width;
+            const h = mm.height;
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = 'rgba(10,15,30,0.9)';
+            ctx.fillRect(0, 0, w, h);
+            ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+
+            if (this.nodes.length === 0) {
+                ctx.fillStyle = '#64748b';
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('暂无节点', w / 2, h / 2 + 4);
+                ctx.textAlign = 'left';
+                this._minimapTransform = null;
+                return;
+            }
+
+            const bounds = CanvasTools.boundsOf(this.nodes, this.nodeWidth, this.nodeHeight);
+            const pad = 10;
+            const scale = Math.min(
+                (w - pad * 2) / Math.max(1, bounds.width),
+                (h - pad * 2) / Math.max(1, bounds.height),
+                4
+            );
+            const x = pad + ((w - pad * 2) - bounds.width * scale) / 2 - bounds.x * scale;
+            const y = pad + ((h - pad * 2) - bounds.height * scale) / 2 - bounds.y * scale;
+            this._minimapTransform = { scale, x, y };
+
+            for (const node of this.nodes) {
+                ctx.fillStyle = this.typeColors[node.type] || this.typeColors.default;
+                ctx.fillRect(node.x * scale + x, node.y * scale + y, Math.max(2, this.nodeWidth * scale), Math.max(2, this.nodeHeight * scale));
+            }
+
+            const viewLeft = -this.offsetX / this.scale;
+            const viewTop = -this.offsetY / this.scale;
+            const viewW = this.canvas.width / this.scale;
+            const viewH = this.canvas.height / this.scale;
+            ctx.strokeStyle = '#f8fafc';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(viewLeft * scale + x, viewTop * scale + y, viewW * scale, viewH * scale);
+        }
+
+        /** 从 resultMap 重建渲染用连线，避免“配置里有边、画布上看不到” */
+        _refreshTargets() {
+            const ids = new Set(this.nodes.map(node => node.id));
+            for (const node of this.nodes) {
+                const targets = [];
+                if (node.resultMap && typeof node.resultMap === 'object') {
+                    for (const [key, value] of Object.entries(node.resultMap)) {
+                        if (value === null || value === undefined || value === '' || value === 0) continue;
+                        const id = Number(value);
+                        if (!ids.has(id)) continue;
+                        targets.push({
+                            id,
+                            key,
+                            conditional: key !== 'default' && key !== '默认' && !/^默认/.test(key),
+                        });
+                    }
+                }
+                node._targets = targets;
+            }
         }
 
         // ==================== 节点管理 ====================
@@ -660,13 +999,12 @@
             for (const n of this.nodes) {
                 if (n.id === nodeId) continue;
                 if (n.resultMap) {
+                    const seen = new Set();
                     for (const [key, target] of Object.entries(n.resultMap)) {
-                        if (target === nodeId) {
+                        if (target === nodeId && !seen.has(key)) {
+                            seen.add(key);
                             references.push({ nodeId: n.id, key, oldTarget: target });
                         }
-                    }
-                    if (n.resultMap.default === nodeId) {
-                        references.push({ nodeId: n.id, key: 'default', oldTarget: nodeId });
                     }
                 }
             }
@@ -702,6 +1040,7 @@
                     oldProps[key] = node[key];
                 }
                 Object.assign(node, updates);
+                if (Object.prototype.hasOwnProperty.call(updates, 'resultMap')) this.connectionDirty = true;
                 this._recordAction({ type: 'update', nodeId, oldProps, newProps: updates });
                 this._requestRender();
                 if (this.callbacks.onNodeSelect && this.selectedNode && this.selectedNode.id === nodeId) {
@@ -712,7 +1051,7 @@
         }
 
         setNodes(nodes) {
-            this.nodes = nodes.map(n => ({
+            this.nodes = (nodes || []).map(n => ({
                 ...n,
                 // 确保新字段存在
                 script: n.script || '',
@@ -720,11 +1059,18 @@
                 onEnterScript: n.onEnterScript || '',
                 path: n.path || '',
                 type: n.type || 'normal',
+                resultMap: n.resultMap && typeof n.resultMap === 'object'
+                    ? JSON.parse(JSON.stringify(n.resultMap))
+                    : {},
                 x: n.x,
                 y: n.y
             }));
             this.selectedNode = null;
             this.selectedNodes.clear();
+            this.undoStack = [];
+            this.redoStack = [];
+            this.connectionDirty = true;
+            this._refreshTargets();
             this._requestRender();
         }
 
@@ -742,6 +1088,10 @@
                 onEnterScript: n.onEnterScript,  // 新增
                 path: n.path,                    // 新增
                 type: n.type || 'normal',
+                // 关键：边数据必须一起持久化，否则保存/导出后分支全丢
+                resultMap: n.resultMap && typeof n.resultMap === 'object'
+                    ? JSON.parse(JSON.stringify(n.resultMap))
+                    : {},
                 x: n.x,
                 y: n.y
             }));
@@ -845,6 +1195,13 @@
             const w = this.canvas.width;
             const h = this.canvas.height;
 
+            this._refreshTargets();
+            if (this.connectionDirty) {
+                // 同步计算，避免在 render() 内再次 requestRender 造成死循环
+                this.connectionReport = CanvasTools.validateConnections(this.nodes, this.nodeWidth, this.nodeHeight);
+                this.connectionDirty = false;
+            }
+
             ctx.clearRect(0, 0, w, h);
             ctx.save();
             ctx.translate(this.offsetX, this.offsetY);
@@ -945,6 +1302,29 @@
                 this._drawNode(ctx, node);
             }
 
+            // 连线问题标记：错误节点右上角红点，警告节点右上角黄点
+            if (this.connectionReport && this.connectionReport.issues.length > 0) {
+                const issuesByNode = new Map();
+                for (const issue of this.connectionReport.issues) {
+                    if (issue.nodeId === undefined || issue.nodeId === null) continue;
+                    const current = issuesByNode.get(issue.nodeId);
+                    if (!current || issue.severity === 'error') issuesByNode.set(issue.nodeId, issue.severity);
+                }
+                for (const [nodeId, severity] of issuesByNode) {
+                    const node = this.getNodeById(nodeId);
+                    if (!node) continue;
+                    ctx.save();
+                    ctx.fillStyle = severity === 'error' ? '#ef4444' : '#f59e0b';
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 1.5 / this.scale;
+                    ctx.beginPath();
+                    ctx.arc(node.x + this.nodeWidth, node.y, 6 / this.scale, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
+
             // 绘制对齐线（节点间对齐线和网格边界吸附线）
             ctx.save();
             ctx.strokeStyle = '#00ff00';
@@ -976,6 +1356,9 @@
             }
 
             ctx.restore();
+
+            // 小地图画在屏幕坐标系里（不跟随缩放平移）
+            this._drawMinimap();
         }
 
         _drawNode(ctx, node) {

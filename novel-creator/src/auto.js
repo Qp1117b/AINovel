@@ -1828,6 +1828,2299 @@
 
     // ╔══════════════════════════════════════════════════════════════════╗
 
+    // ║  模块 26：六形态规格与质量门禁                                     ║
+    // ║  FormatSystem — 初始属性 / 质量分级 / 内容审计 / 发布门禁            ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module FormatSystem
+     * 六种章节形态（小说 / 富文本 / 互动 / Galgame / 视频 / 游戏）的统一规格层。
+     *
+     * 设计原则：
+     *   1. 初始属性是“起点”，不是锁死的参数；质量档位切换时同步一整套起点。
+     *   2. 审计与门禁只用确定性规则，不调模型，结果可解释、可复现、可回归。
+     *   3. 旧版章节没有 StoryGraph，这里提供 chaptersToGraph() 做无损投影。
+     */
+
+    const FormatSystem = (() => {
+        const FORMAT_IDS = ['text', 'illustrated', 'interactive', 'galgame', 'video', 'game'];
+
+        const FORMAT_LABELS = {
+            text: '文本小说',
+            illustrated: '富文本小说',
+            interactive: '互动小说',
+            galgame: 'Galgame',
+            video: '视频',
+            game: '游戏',
+        };
+
+        const FORMAT_ICONS = {
+            text: '📖',
+            illustrated: '🖼️',
+            interactive: '🎮',
+            galgame: '🎭',
+            video: '🎬',
+            game: '🕹️',
+        };
+
+        const QUALITY_LEVELS = ['draft', 'standard', 'high', 'ultra'];
+
+        const QUALITY_LABELS = {
+            draft: '草稿',
+            standard: '标准',
+            high: '高',
+            ultra: '极致',
+        };
+
+        const GATE_STATUSES = ['ready', 'partial', 'empty'];
+
+        const AUDIT_STATUS_LABELS = {
+            ready: '可发布',
+            partial: '待补齐',
+            empty: '未成型',
+        };
+
+        const GRADE_LABELS = {
+            A: '可发布',
+            B: '可用待打磨',
+            C: '骨架初成',
+            D: '未成型',
+        };
+
+        const DEFAULT_GATE_POLICY = { minScore: 80, allowedStatuses: ['ready'] };
+
+        const FONT_OPTIONS = [
+            { value: 'serif', label: '宋体 / 衬线' },
+            { value: 'sans', label: '黑体 / 无衬线' },
+            { value: 'kai', label: '楷体' },
+        ];
+
+        const FPS_OPTIONS = [
+            { value: '24', label: '24 fps · 电影' },
+            { value: '25', label: '25 fps · PAL' },
+            { value: '30', label: '30 fps · 常规' },
+            { value: '60', label: '60 fps · 高帧' },
+        ];
+
+        const COMMON_DEFAULTS = {
+            text: { width: 1600, height: 2400, detail: 60 },
+            illustrated: { width: 1920, height: 1080, detail: 80 },
+            interactive: { width: 1600, height: 900, detail: 70 },
+            galgame: { width: 1920, height: 1080, detail: 85 },
+            video: { width: 1920, height: 1080, detail: 85 },
+            game: { width: 2560, height: 1440, detail: 90 },
+        };
+
+        const FORMAT_PROFILE_SPECS = {
+            text: {
+                id: 'text',
+                name: '文本小说',
+                summary: '版心、字体与行距决定阅读密度；导出画布用于 TXT / HTML / PDF。',
+                groups: [
+                    {
+                        title: '排版',
+                        fields: [
+                            { key: 'fontSize', label: '正文字号', type: 'range', default: 15, min: 10, max: 24, step: 1, unit: 'px' },
+                            { key: 'lineHeight', label: '行高', type: 'range', default: 1.95, min: 1.4, max: 2.4, step: 0.05, unit: '×' },
+                            { key: 'pageWidth', label: '版心宽度', type: 'range', default: 760, min: 480, max: 960, step: 20, unit: 'px' },
+                            { key: 'paragraphIndent', label: '首行缩进', type: 'range', default: 2, min: 0, max: 4, step: 1, unit: '字' },
+                            { key: 'fontFamily', label: '正文字体', type: 'select', default: 'serif', options: FONT_OPTIONS },
+                            {
+                                key: 'align', label: '对齐', type: 'select', default: 'justify',
+                                options: [
+                                    { value: 'justify', label: '两端对齐' },
+                                    { value: 'left', label: '左对齐' },
+                                ],
+                            },
+                            {
+                                key: 'typoPreset', label: '排版预设', type: 'select', default: 'web',
+                                options: [
+                                    { value: 'web', label: '网页阅读' },
+                                    { value: 'print', label: '印刷排版' },
+                                    { value: 'epub', label: '电子书' },
+                                ],
+                                hint: '预设决定段距、标题级差、图注位置与页边距',
+                            },
+                            { key: 'dropCap', label: '首字下沉', type: 'toggle', default: false },
+                        ],
+                    },
+                    {
+                        title: '渲染与导出',
+                        fields: [
+                            {
+                                key: 'renderTarget', label: '渲染目标', type: 'select', default: 'html',
+                                options: [
+                                    { value: 'html', label: '网页 HTML' },
+                                    { value: 'pdf', label: '印刷 PDF' },
+                                    { value: 'epub', label: '电子书 EPUB' },
+                                    { value: 'txt', label: '纯文本 TXT' },
+                                ],
+                            },
+                            {
+                                key: 'imagePolicy', label: '图片策略', type: 'select', default: 'remote',
+                                options: [
+                                    { value: 'remote', label: '远程引用' },
+                                    { value: 'inline', label: '内嵌 base64' },
+                                    { value: 'omit', label: '不导出图片' },
+                                ],
+                            },
+                            { key: 'hyphenation', label: '中西文混排断行', type: 'toggle', default: true },
+                        ],
+                    },
+                ],
+            },
+            illustrated: {
+                id: 'illustrated',
+                name: '富文本小说',
+                summary: '图片比例、裁切与图文编排决定富文本的阅读节奏。',
+                groups: [
+                    {
+                        title: '图文编排',
+                        fields: [
+                            {
+                                key: 'imageAspect', label: '插图比例', type: 'select', default: '16 / 9',
+                                options: [
+                                    { value: '16 / 9', label: '16:9 横图' },
+                                    { value: '4 / 3', label: '4:3' },
+                                    { value: '3 / 2', label: '3:2' },
+                                    { value: '1 / 1', label: '1:1 方图' },
+                                ],
+                            },
+                            {
+                                key: 'imageFit', label: '图片裁切', type: 'select', default: 'cover',
+                                options: [
+                                    { value: 'cover', label: '填满裁切' },
+                                    { value: 'contain', label: '完整显示' },
+                                ],
+                            },
+                            {
+                                key: 'layout', label: '图文排版', type: 'select', default: 'alternate',
+                                options: [
+                                    { value: 'alternate', label: '左右交错' },
+                                    { value: 'stacked', label: '上图下文' },
+                                ],
+                            },
+                            { key: 'showCaption', label: '显示图注', type: 'toggle', default: true },
+                            {
+                                key: 'embedImages', label: '导出内嵌插图', type: 'toggle', default: false,
+                                hint: '开启后导出 EPUB 会尝试下载图片并打进包里，离线可读；跨域/超时会退回远程引用',
+                            },
+                            {
+                                key: 'figureLayout', label: '图版式', type: 'select', default: 'alternate',
+                                options: [
+                                    { value: 'alternate', label: '左右交错' },
+                                    { value: 'block', label: '上图下文' },
+                                    { value: 'full', label: '通栏大图' },
+                                ],
+                            },
+                            {
+                                key: 'typoPreset', label: '排版预设', type: 'select', default: 'web',
+                                options: [
+                                    { value: 'web', label: '网页阅读' },
+                                    { value: 'print', label: '印刷排版' },
+                                    { value: 'epub', label: '电子书' },
+                                ],
+                            },
+                            {
+                                key: 'captionDetail', label: '图注信息', type: 'select', default: 'provider',
+                                options: [
+                                    { value: 'none', label: '只要标题' },
+                                    { value: 'provider', label: '标题 + 模型' },
+                                    { value: 'prompt', label: '标题 + 提示词' },
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        title: '渲染与导出',
+                        fields: [
+                            {
+                                key: 'renderEngine', label: '渲染引擎', type: 'select', default: 'dom',
+                                options: [
+                                    { value: 'dom', label: 'DOM 流式排版' },
+                                    { value: 'canvas', label: 'Canvas 固定版式' },
+                                    { value: 'epub', label: 'EPUB 分页引擎' },
+                                ],
+                            },
+                            { key: 'imageQuality', label: '插图输出质量', type: 'range', default: 85, min: 30, max: 100, step: 5, unit: '%' },
+                            { key: 'lazyLoad', label: '懒加载图片', type: 'toggle', default: true },
+                        ],
+                    },
+                ],
+            },
+            interactive: {
+                id: 'interactive',
+                name: '互动小说',
+                summary: '选项布局、变量可见性与回退能力决定可玩性和叙事透明度。',
+                groups: [
+                    {
+                        title: '可玩性',
+                        fields: [
+                            { key: 'showVariables', label: '显示变量面板', type: 'toggle', default: true },
+                            { key: 'showConditions', label: '显示条件文本', type: 'toggle', default: true },
+                            { key: 'allowBack', label: '允许回退', type: 'toggle', default: true },
+                            {
+                                key: 'choiceLayout', label: '选项布局', type: 'select', default: 'stacked',
+                                options: [
+                                    { value: 'stacked', label: '纵向列表' },
+                                    { value: 'grid', label: '双列网格' },
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        title: '运行时与渲染',
+                        fields: [
+                            {
+                                key: 'runtime', label: '运行时', type: 'select', default: 'inline',
+                                options: [
+                                    { value: 'inline', label: '酒馆内嵌' },
+                                    { value: 'standalone', label: '独立 HTML' },
+                                    { value: 'webcomponent', label: 'Web Component' },
+                                ],
+                            },
+                            { key: 'saveSlots', label: '存档位', type: 'range', default: 6, min: 1, max: 20, step: 1, unit: '个' },
+                            { key: 'autoSave', label: '自动存盘', type: 'toggle', default: true },
+                        ],
+                    },
+                ],
+            },
+            galgame: {
+                id: 'galgame',
+                name: '多媒体小说（Galgame）',
+                summary: '舞台分辨率、文字速度、音量与对话框透明度共同决定演出质感。',
+                groups: [
+                    {
+                        title: '演出',
+                        fields: [
+                            { key: 'textSpeed', label: '打字速度', type: 'range', default: 28, min: 10, max: 80, step: 2, unit: 'ms/字' },
+                            { key: 'dialogueOpacity', label: '对话框透明度', type: 'range', default: 0.88, min: 0.5, max: 0.98, step: 0.02, unit: '' },
+                            { key: 'bgmVolume', label: 'BGM 音量', type: 'range', default: 0.65, min: 0, max: 1, step: 0.05, unit: '' },
+                            { key: 'voiceVolume', label: '语音音量', type: 'range', default: 0.9, min: 0, max: 1, step: 0.05, unit: '' },
+                            { key: 'showStanding', label: '显示角色立绘', type: 'toggle', default: true },
+                        ],
+                    },
+                    {
+                        title: '渲染与演出',
+                        fields: [
+                            {
+                                key: 'renderMode', label: '舞台渲染', type: 'select', default: 'canvas',
+                                options: [
+                                    { value: 'canvas', label: 'Canvas 2D' },
+                                    { value: 'webgl', label: 'WebGL 着色器' },
+                                    { value: 'css3d', label: 'CSS 3D 分层' },
+                                ],
+                            },
+                            {
+                                key: 'transition', label: '默认转场', type: 'select', default: 'fade',
+                                options: [
+                                    { value: 'fade', label: '淡入淡出' },
+                                    { value: 'slide', label: '推拉' },
+                                    { value: 'wipe', label: '擦除' },
+                                ],
+                            },
+                            { key: 'resolutionScale', label: '渲染倍率', type: 'range', default: 1, min: 0.5, max: 2, step: 0.25, unit: '×' },
+                            { key: 'fullscreen', label: '默认全屏', type: 'toggle', default: false },
+                        ],
+                    },
+                ],
+            },
+            video: {
+                id: 'video',
+                name: '视频',
+                summary: '帧率、单镜时长、字幕样式和画幅决定分镜预演与最终成片规格。',
+                groups: [
+                    {
+                        title: '镜头与字幕',
+                        fields: [
+                            { key: 'fps', label: '帧率', type: 'select', default: '30', options: FPS_OPTIONS },
+                            { key: 'secondsPerShot', label: '单镜时长', type: 'range', default: 8, min: 3, max: 20, step: 1, unit: 's' },
+                            { key: 'subtitleSize', label: '字幕字号', type: 'range', default: 18, min: 10, max: 28, step: 1, unit: 'px' },
+                            { key: 'subtitleMaxChars', label: '单条字幕上限', type: 'range', default: 36, min: 20, max: 60, step: 2, unit: '字' },
+                            { key: 'burnSubtitles', label: '烧录字幕', type: 'toggle', default: true },
+                            { key: 'letterbox', label: '电影黑边', type: 'toggle', default: false },
+                            {
+                                key: 'codec', label: '编码器', type: 'select', default: 'auto',
+                                options: [
+                                    { value: 'auto', label: '跟随画质（超清走 HEVC）' },
+                                    { value: 'h264', label: 'H.264 兼容优先' },
+                                    { value: 'hevc', label: 'HEVC 体积优先' },
+                                ],
+                            },
+                            { key: 'hdr10', label: 'HDR10 输出', type: 'toggle', default: false },
+                        ],
+                    },
+                    {
+                        title: '渲染与合成',
+                        fields: [
+                            {
+                                key: 'renderer', label: '合成器', type: 'select', default: 'ffmpeg',
+                                options: [
+                                    { value: 'ffmpeg', label: 'FFmpeg 本地' },
+                                    { value: 'webcodecs', label: 'WebCodecs 浏览器' },
+                                    { value: 'server', label: '云端渲染服务' },
+                                ],
+                            },
+                            {
+                                key: 'encodingPreset', label: '编码预设', type: 'select', default: 'balanced',
+                                options: [
+                                    { value: 'fast', label: '速度优先' },
+                                    { value: 'balanced', label: '均衡' },
+                                    { value: 'quality', label: '质量优先' },
+                                ],
+                            },
+                            { key: 'motionStrength', label: '镜头运动强度', type: 'range', default: 50, min: 0, max: 100, step: 5, unit: '%' },
+                            {
+                                key: 'audioMix', label: '混音', type: 'select', default: 'stereo',
+                                options: [
+                                    { value: 'mono', label: '单声道' },
+                                    { value: 'stereo', label: '立体声' },
+                                    { value: '5.1', label: '5.1 环绕' },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+            game: {
+                id: 'game',
+                name: '游戏',
+                summary: 'Godot 目标平台、交互类型与 vertical slice 规格；AAA 资产管线长期接 Blender。',
+                groups: [
+                    {
+                        title: '游戏规格',
+                        fields: [
+                            {
+                                key: 'target', label: '目标平台', type: 'select', default: 'pc',
+                                options: [
+                                    { value: 'pc', label: 'PC / 主机' },
+                                    { value: 'mobile', label: '移动端' },
+                                    { value: 'web', label: 'Web' },
+                                ],
+                            },
+                            {
+                                key: 'interaction', label: '交互类型', type: 'select', default: 'explore',
+                                options: [
+                                    { value: 'dialog', label: '对话驱动' },
+                                    { value: 'explore', label: '叙事探索' },
+                                    { value: 'action', label: '动作叙事' },
+                                ],
+                            },
+                            {
+                                key: 'artStyle', label: '美术风格', type: 'select', default: 'stylized-realism',
+                                options: [
+                                    { value: 'stylized-realism', label: '写实二次元' },
+                                    { value: 'anime', label: '动画风' },
+                                    { value: 'cinematic', label: '电影写实' },
+                                ],
+                            },
+                            { key: 'verticalSliceMinutes', label: 'Vertical slice', type: 'range', default: 15, min: 5, max: 60, step: 5, unit: '分钟' },
+                        ],
+                    },
+                    {
+                        title: '引擎与渲染',
+                        fields: [
+                            {
+                                key: 'engine', label: '目标引擎', type: 'select', default: 'godot',
+                                options: [
+                                    { value: 'godot', label: 'Godot 4' },
+                                    { value: 'unity', label: 'Unity' },
+                                    { value: 'web', label: 'Web / Canvas' },
+                                ],
+                            },
+                            {
+                                key: 'shader', label: '着色方案', type: 'select', default: 'standard',
+                                options: [
+                                    { value: 'standard', label: '标准 PBR' },
+                                    { value: 'toon', label: '卡通渲染' },
+                                    { value: 'custom', label: '自定义 Shader' },
+                                ],
+                            },
+                            { key: 'targetFps', label: '目标帧率', type: 'range', default: 60, min: 30, max: 120, step: 30, unit: 'fps' },
+                            { key: 'physics', label: '启用物理', type: 'toggle', default: false },
+                        ],
+                    },
+                ],
+            },
+        };
+
+        const BODY_BASE = {
+            text: 180, illustrated: 200, interactive: 260,
+            galgame: 240, video: 280, game: 320,
+        };
+
+        const QUALITY_MULTIPLIER = { draft: 0.65, standard: 1, high: 1.45, ultra: 2 };
+        const QUALITY_COVERAGE = { draft: 0.5, standard: 0.75, high: 0.9, ultra: 1 };
+        const QUALITY_SHOTS = { draft: 2, standard: 3, high: 4, ultra: 6 };
+        const QUALITY_GATE_MIN = { draft: 60, standard: 80, high: 88, ultra: 92 };
+
+        const QUALITY_DIMENSIONS = {
+            text: {
+                draft: { width: 1200, height: 1800 },
+                standard: { width: 1600, height: 2400 },
+                high: { width: 2000, height: 3000 },
+                ultra: { width: 2400, height: 3600 },
+            },
+            illustrated: {
+                draft: { width: 1280, height: 720 },
+                standard: { width: 1920, height: 1080 },
+                high: { width: 2560, height: 1440 },
+                ultra: { width: 3840, height: 2160 },
+            },
+            interactive: {
+                draft: { width: 1280, height: 720 },
+                standard: { width: 1600, height: 900 },
+                high: { width: 1920, height: 1080 },
+                ultra: { width: 2560, height: 1440 },
+            },
+            galgame: {
+                draft: { width: 1280, height: 720 },
+                standard: { width: 1920, height: 1080 },
+                high: { width: 2560, height: 1440 },
+                ultra: { width: 3840, height: 2160 },
+            },
+            video: {
+                draft: { width: 1280, height: 720 },
+                standard: { width: 1920, height: 1080 },
+                high: { width: 2560, height: 1440 },
+                ultra: { width: 3840, height: 2160 },
+            },
+            game: {
+                draft: { width: 1920, height: 1080 },
+                standard: { width: 2560, height: 1440 },
+                high: { width: 3200, height: 1800 },
+                ultra: { width: 3840, height: 2160 },
+            },
+        };
+
+        const PROFILE_STORAGE_KEY = 'novel_creator_format_profiles_v1';
+
+        // ==================== 基础工具 ====================
+
+        function clampNumber(value, fallback, min, max, step) {
+            const number = typeof value === 'number' && Number.isFinite(value) ? value : Number(value);
+            if (!Number.isFinite(number)) return fallback;
+            const bounded = Math.min(max, Math.max(min, number));
+            if (!step) return bounded;
+            return Number((Math.round(bounded / step) * step).toFixed(4));
+        }
+
+        function recordOf(value) {
+            return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+        }
+
+        function defaultFormatGatePolicy() {
+            return { minScore: DEFAULT_GATE_POLICY.minScore, allowedStatuses: [...DEFAULT_GATE_POLICY.allowedStatuses] };
+        }
+
+        function defaultFormatProfile(format) {
+            const spec = FORMAT_PROFILE_SPECS[format];
+            const common = COMMON_DEFAULTS[format];
+            const values = {};
+            for (const group of spec.groups) {
+                for (const field of group.fields) values[field.key] = field.default;
+            }
+            return {
+                quality: 'standard',
+                detail: common.detail,
+                width: common.width,
+                height: common.height,
+                gate: defaultFormatGatePolicy(),
+                values,
+            };
+        }
+
+        function defaultFormatProfiles() {
+            const profiles = {};
+            for (const id of FORMAT_IDS) profiles[id] = defaultFormatProfile(id);
+            return profiles;
+        }
+
+        function normalizeField(field, raw) {
+            if (field.type === 'toggle') return typeof raw === 'boolean' ? raw : field.default;
+            if (field.type === 'select') {
+                const allowed = (field.options || []).map((option) => option.value);
+                return typeof raw === 'string' && allowed.includes(raw) ? raw : field.default;
+            }
+            return clampNumber(raw, Number(field.default), field.min === undefined ? 0 : field.min, field.max === undefined ? 100 : field.max, field.step);
+        }
+
+        function normalizeFormatGatePolicy(value, fallback) {
+            const base = fallback || defaultFormatGatePolicy();
+            const source = recordOf(value);
+            if (!source) return { minScore: base.minScore, allowedStatuses: [...base.allowedStatuses] };
+            const minScore = clampNumber(source.minScore, base.minScore, 0, 100, 1);
+            const rawStatuses = Array.isArray(source.allowedStatuses) ? source.allowedStatuses : base.allowedStatuses;
+            const statuses = rawStatuses.filter((status) => typeof status === 'string' && GATE_STATUSES.includes(status));
+            return {
+                minScore,
+                allowedStatuses: statuses.length > 0 ? [...new Set(statuses)] : ['ready'],
+            };
+        }
+
+        function normalizeFormatProfile(format, value) {
+            const base = defaultFormatProfile(format);
+            const source = recordOf(value);
+            if (!source) return base;
+            const quality = QUALITY_LEVELS.includes(source.quality) ? source.quality : base.quality;
+            const detail = clampNumber(source.detail, base.detail, 0, 100, 1);
+            const width = clampNumber(source.width, base.width, 320, 7680, 1);
+            const height = clampNumber(source.height, base.height, 240, 4320, 1);
+            const rawValues = recordOf(source.values) || {};
+            const values = {};
+            for (const group of FORMAT_PROFILE_SPECS[format].groups) {
+                for (const field of group.fields) values[field.key] = normalizeField(field, rawValues[field.key]);
+            }
+            return {
+                quality,
+                detail,
+                width,
+                height,
+                gate: normalizeFormatGatePolicy(source.gate, base.gate),
+                values,
+            };
+        }
+
+        function normalizeFormatProfiles(value) {
+            const source = recordOf(value) || {};
+            const profiles = {};
+            for (const id of FORMAT_IDS) profiles[id] = normalizeFormatProfile(id, source[id]);
+            return profiles;
+        }
+
+        function profileNumber(profile, key, fallback) {
+            const value = profile && profile.values ? profile.values[key] : undefined;
+            return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+        }
+
+        function profileText(profile, key, fallback) {
+            const value = profile && profile.values ? profile.values[key] : undefined;
+            return typeof value === 'string' ? value : fallback;
+        }
+
+        function profileBool(profile, key, fallback) {
+            const value = profile && profile.values ? profile.values[key] : undefined;
+            return typeof value === 'boolean' ? value : fallback;
+        }
+
+        /**
+         * 把六形态规格转成可注入 Agent 提示词的约束块。
+         * 这是“初始属性 → 实际生成”的桥：没有它，设置只是面板里的数字。
+         */
+        function formatPrompt(profile, format, options) {
+            const prof = normalizeFormatProfile(format || 'text', profile);
+            const opts = options || {};
+            const spec = FORMAT_PROFILE_SPECS[format] || FORMAT_PROFILE_SPECS.text;
+            const target = formatQualityTarget(format || 'text', prof.quality);
+            const lines = [
+                `【${FORMAT_LABELS[format] || format}创作规格】`,
+                `质量档位：${QUALITY_LABELS[prof.quality]}（目标 ${target.bodyChars} 字 / 精细度 ${prof.detail}）`,
+                `画布规格：${prof.width}×${prof.height}`,
+            ];
+            if (prof.detail >= 80) lines.push('细节优先：保留环境、动作与心理的连续描写。');
+            if (prof.detail <= 40) lines.push('节奏优先：少铺陈，直接推进事件与对白。');
+            for (const group of spec.groups) {
+                const parts = [];
+                for (const field of group.fields) {
+                    const value = prof.values[field.key];
+                    if (field.type === 'toggle') {
+                        parts.push(`${field.label}${value ? '：开启' : '：关闭'}`);
+                    } else if (field.type === 'select') {
+                        const option = (field.options || []).find(item => String(item.value) === String(value));
+                        parts.push(`${field.label}：${option ? option.label : value}`);
+                    } else {
+                        parts.push(`${field.label}：${value}${field.unit || ''}`);
+                    }
+                }
+                lines.push(`[${group.title}] ${parts.join('；')}`);
+            }
+            lines.push(`发布门禁：综合分 ≥ ${prof.gate.minScore}，状态 ${prof.gate.allowedStatuses.join(' / ')}`);
+            if (opts.note) lines.push(`补充约束：${String(opts.note)}`);
+            const text = lines.join('\n');
+            const rawMax = opts.maxChars === undefined ? 2000 : Number(opts.maxChars);
+            const maxChars = Math.max(20, Number.isFinite(rawMax) ? rawMax : 2000);
+            return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
+        }
+
+        function describeProfile(profile) {
+            return `${QUALITY_LABELS[profile.quality]} · 精细 ${profile.detail} · ${profile.width}×${profile.height} · 门禁 ≥ ${profile.gate.minScore}`;
+        }
+
+        function formatQualityTarget(format, quality) {
+            const dimensions = QUALITY_DIMENSIONS[format][quality];
+            const baseDetail = COMMON_DEFAULTS[format].detail;
+            return {
+                bodyChars: Math.round(BODY_BASE[format] * QUALITY_MULTIPLIER[quality]),
+                mediaCoverage: QUALITY_COVERAGE[quality],
+                shots: QUALITY_SHOTS[quality],
+                detail: quality === 'draft'
+                    ? Math.max(20, baseDetail - 30)
+                    : quality === 'standard'
+                        ? baseDetail
+                        : quality === 'high'
+                            ? Math.min(100, baseDetail + 8)
+                            : 100,
+                width: dimensions.width,
+                height: dimensions.height,
+            };
+        }
+
+        function applyQualityPreset(format, profile, quality) {
+            const target = formatQualityTarget(format, quality);
+            const values = Object.assign({}, profile.values);
+            if (format === 'text') {
+                values.fontSize = quality === 'draft' ? 13 : quality === 'standard' ? 15 : quality === 'high' ? 16 : 18;
+                values.lineHeight = quality === 'draft' ? 1.8 : quality === 'standard' ? 1.95 : quality === 'high' ? 2.1 : 2.25;
+                values.pageWidth = quality === 'draft' ? 680 : quality === 'standard' ? 760 : quality === 'high' ? 820 : 880;
+            } else if (format === 'illustrated') {
+                values.captionDetail = quality === 'draft' || quality === 'standard' ? 'provider' : 'prompt';
+                values.showCaption = true;
+            } else if (format === 'interactive') {
+                values.showConditions = quality !== 'draft';
+                values.choiceLayout = quality === 'high' || quality === 'ultra' ? 'grid' : 'stacked';
+            } else if (format === 'galgame') {
+                values.textSpeed = quality === 'draft' ? 34 : quality === 'standard' ? 28 : quality === 'high' ? 24 : 20;
+                values.dialogueOpacity = quality === 'draft' ? 0.8 : quality === 'standard' ? 0.88 : quality === 'high' ? 0.92 : 0.95;
+                values.showStanding = true;
+            } else if (format === 'video') {
+                values.fps = quality === 'draft' ? '24' : quality === 'standard' ? '30' : '60';
+                values.secondsPerShot = quality === 'draft' ? 12 : quality === 'standard' ? 8 : quality === 'high' ? 6 : 5;
+                values.subtitleSize = quality === 'draft' ? 16 : quality === 'standard' ? 18 : quality === 'high' ? 20 : 22;
+                values.burnSubtitles = quality !== 'draft';
+                values.codec = 'auto';
+                values.hdr10 = quality === 'ultra';
+            } else if (format === 'game') {
+                values.verticalSliceMinutes = quality === 'draft' ? 10 : quality === 'standard' ? 15 : quality === 'high' ? 20 : 30;
+                values.targetFps = quality === 'ultra' ? 120 : quality === 'draft' ? 30 : 60;
+                values.shader = quality === 'high' || quality === 'ultra' ? 'standard' : 'toon';
+            }
+
+            // 渲染类初始属性统一随画质档位调整
+            values.imageQuality = quality === 'draft' ? 60 : quality === 'standard' ? 85 : quality === 'high' ? 92 : 100;
+            values.resolutionScale = quality === 'draft' ? 0.75 : quality === 'standard' ? 1 : quality === 'high' ? 1.25 : 1.5;
+            values.encodingPreset = quality === 'draft' ? 'fast' : quality === 'ultra' ? 'quality' : 'balanced';
+            return {
+                quality,
+                detail: target.detail,
+                width: target.width,
+                height: target.height,
+                gate: { minScore: QUALITY_GATE_MIN[quality], allowedStatuses: [...profile.gate.allowedStatuses] },
+                values,
+            };
+        }
+
+        // ==================== 文本度量 ====================
+
+        const PLACEHOLDER_PATTERN = /(?:TODO|TBD|待补|待完善|未完成|占位|本场景还没有正文|placeholder)/i;
+        const SENTENCE_BREAK = /[。！？!?…]+|\n+/;
+        const DIALOGUE_PATTERN = /“([^”]*)”|「([^」]*)」|"([^"]*)"/g;
+        const NORMALIZE_PATTERN = /[\s，,、；;：:。！？!?…“”「」"'（）()【】\[\]]/g;
+
+        function textLength(value) {
+            return String(value || '').replace(/\s/g, '').length;
+        }
+
+        function ratio(part, total) {
+            return total > 0 ? Math.min(1, part / total) : 0;
+        }
+
+        function round(value, digits) {
+            const factor = Math.pow(10, digits === undefined ? 2 : digits);
+            return Math.round(value * factor) / factor;
+        }
+
+        function containsPlaceholder(text) {
+            return PLACEHOLDER_PATTERN.test(String(text || ''));
+        }
+
+        function dialogueChars(text) {
+            let total = 0;
+            const matches = String(text || '').matchAll(DIALOGUE_PATTERN);
+            for (const match of matches) {
+                const body = match[1] || match[2] || match[3] || '';
+                total += textLength(body);
+            }
+            return total;
+        }
+
+        function analyzeProse(text) {
+            const normalized = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+            const chars = textLength(normalized);
+            const paragraphs = normalized.split(/\n+/).map((part) => part.trim()).filter(Boolean).length;
+            const rawSentences = normalized.split(SENTENCE_BREAK).map((part) => part.trim()).filter(Boolean);
+            const sentences = rawSentences.length > 0 ? rawSentences.length : (chars > 0 ? 1 : 0);
+            const sentenceLengths = rawSentences.map(textLength).filter((length) => length > 0);
+            const sum = sentenceLengths.reduce((total, length) => total + length, 0);
+            const avgSentenceChars = sentences > 0 ? round(sum / sentences, 1) : 0;
+            const maxSentenceChars = sentenceLengths.length > 0 ? Math.max.apply(null, sentenceLengths) : 0;
+            const longSentenceRatio = ratio(sentenceLengths.filter((length) => length > 45).length, sentences);
+
+            const normalizedSentences = rawSentences
+                .map((sentence) => sentence.replace(NORMALIZE_PATTERN, ''))
+                .filter((sentence) => sentence.length >= 4);
+            const seen = new Map();
+            for (const sentence of normalizedSentences) seen.set(sentence, (seen.get(sentence) || 0) + 1);
+            let duplicateCount = 0;
+            for (const count of seen.values()) duplicateCount += Math.max(0, count - 1);
+            const duplicateSentenceRatio = ratio(duplicateCount, normalizedSentences.length);
+
+            return {
+                chars,
+                sentences,
+                paragraphs,
+                avgSentenceChars,
+                maxSentenceChars,
+                longSentenceRatio: round(longSentenceRatio, 2),
+                duplicateSentenceRatio: round(duplicateSentenceRatio, 2),
+                dialogueRatio: round(ratio(dialogueChars(normalized), chars), 2),
+                placeholder: containsPlaceholder(normalized),
+            };
+        }
+
+        // ==================== 章节 → 故事图 ====================
+
+        function mediaOfChapter(chapter) {
+            const list = [];
+            const raw = Array.isArray(chapter.media) ? chapter.media
+                : Array.isArray(chapter.assets) ? chapter.assets
+                    : Array.isArray(chapter.images) ? chapter.images
+                        : [];
+            for (const item of raw) {
+                if (!item || typeof item !== 'object') continue;
+                const kind = item.kind || item.type || (item.audio ? 'audio' : item.video ? 'video' : 'image');
+                list.push({
+                    id: String(item.id || `${kind}-${list.length}`),
+                    kind,
+                    role: item.role || item.purpose || '',
+                    prompt: item.prompt || '',
+                    model: item.model || '',
+                    metadata: item.metadata || {},
+                });
+            }
+            return list;
+        }
+
+        /**
+         * 把旧版线性/分支章节投影成审计需要的 StoryGraph。
+         * options: { title, entrySceneId, variables, treatParentAsChoice }
+         */
+        function chaptersToGraph(chapters, options) {
+            const opts = options || {};
+            const list = Array.isArray(chapters) ? chapters : [];
+            const scenes = list.map((chapter, index) => ({
+                id: `ch${chapter.num !== undefined ? chapter.num : index + 1}`,
+                title: chapter.title || `第${chapter.num !== undefined ? chapter.num : index + 1}章`,
+                content: chapter.content || '',
+                layout: chapter.layout || '',
+                media: mediaOfChapter(chapter),
+            }));
+            const idOf = (num) => `ch${num}`;
+            const edges = [];
+            for (const chapter of list) {
+                if (chapter.parent === null || chapter.parent === undefined || chapter.parent === '') continue;
+                const from = idOf(chapter.parent);
+                const to = idOf(chapter.num);
+                if (!scenes.some((scene) => scene.id === from) || !scenes.some((scene) => scene.id === to)) continue;
+                edges.push({
+                    id: `e-${from}-${to}`,
+                    from,
+                    to,
+                    kind: chapter.interactionResult ? 'choice' : (opts.treatParentAsChoice ? 'choice' : 'next'),
+                    label: chapter.interactionResult || '',
+                    condition: '',
+                    effects: [],
+                });
+            }
+            return {
+                id: opts.id || 'legacy-chapters',
+                title: opts.title || '旧版章节投影',
+                entrySceneId: opts.entrySceneId || (scenes[0] ? scenes[0].id : null),
+                scenes,
+                edges,
+                variables: Array.isArray(opts.variables) ? opts.variables : [],
+            };
+        }
+
+        function reachableSceneIds(graph) {
+            const reachable = new Set();
+            const scenes = graph.scenes || [];
+            const edges = graph.edges || [];
+            if (scenes.length === 0) return reachable;
+            const entry = graph.entrySceneId || scenes[0].id;
+            const queue = [entry];
+            while (queue.length > 0) {
+                const id = queue.shift();
+                if (reachable.has(id)) continue;
+                reachable.add(id);
+                for (const edge of edges) {
+                    if (edge.from === id && !reachable.has(edge.to)) queue.push(edge.to);
+                }
+            }
+            return reachable;
+        }
+
+        function validateGraph(graph) {
+            const issues = [];
+            const scenes = graph.scenes || [];
+            const edges = graph.edges || [];
+            const ids = new Set();
+            for (const scene of scenes) {
+                if (ids.has(scene.id)) {
+                    issues.push({ code: 'SCENE_DUPLICATE', severity: 'error', message: `场景 id 重复: ${scene.id}` });
+                }
+                ids.add(scene.id);
+            }
+            for (const edge of edges) {
+                if (!ids.has(edge.from) || !ids.has(edge.to)) {
+                    issues.push({ code: 'EDGE_DANGLING', severity: 'error', message: `连线 ${edge.from} → ${edge.to} 指向不存在的场景` });
+                }
+            }
+            const reachable = reachableSceneIds(graph);
+            for (const scene of scenes) {
+                if (!reachable.has(scene.id)) {
+                    issues.push({ code: 'SCENE_UNREACHABLE', severity: 'error', message: `场景 ${scene.id} 从入口不可达` });
+                }
+            }
+            return issues;
+        }
+
+        function mainlineScenes(graph) {
+            const scenes = graph.scenes || [];
+            const edges = graph.edges || [];
+            const byId = new Map(scenes.map((scene) => [scene.id, scene]));
+            const outgoing = new Map();
+            for (const edge of edges) {
+                if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+                outgoing.get(edge.from).push(edge);
+            }
+            const chain = [];
+            const seen = new Set();
+            let current = graph.entrySceneId || (scenes[0] ? scenes[0].id : null);
+            while (current && !seen.has(current) && byId.has(current)) {
+                chain.push(byId.get(current));
+                seen.add(current);
+                const next = (outgoing.get(current) || []).find((edge) => edge.kind !== 'choice') || (outgoing.get(current) || [])[0];
+                current = next ? next.to : null;
+            }
+            return chain;
+        }
+
+        function endingScenes(graph) {
+            const edges = graph.edges || [];
+            return (graph.scenes || []).filter((scene) => !edges.some((edge) => edge.from === scene.id));
+        }
+
+        function unusedVariables(graph) {
+            const declared = (graph.variables || []).map((variable) => variable.id || variable.name || String(variable));
+            if (declared.length === 0) return [];
+            const used = new Set();
+            for (const edge of graph.edges || []) {
+                for (const effect of edge.effects || []) used.add(effect.variable);
+                const condition = edge.condition || '';
+                for (const id of declared) {
+                    if (new RegExp(`(^|[^\\w])${id}([^\\w]|$)`).test(condition)) used.add(id);
+                }
+            }
+            return declared.filter((id) => !used.has(id));
+        }
+
+        // ==================== 内容质量 ====================
+
+        function clampScore(value) {
+            return Math.max(0, Math.min(100, Math.round(value)));
+        }
+
+        function upTo(value, target) {
+            if (target <= 0) return 100;
+            return clampScore((value / target) * 100);
+        }
+
+        function ideal(value, min, max, falloff) {
+            if (value >= min && value <= max) return 100;
+            const distance = value < min ? min - value : value - max;
+            return clampScore(100 - (distance / Math.max(0.0001, falloff)) * 100);
+        }
+
+        function percent(value) {
+            return `${Math.round(value * 100)}%`;
+        }
+
+        function charCount(text) {
+            return String(text || '').replace(/\s/g, '').length;
+        }
+
+        function assetsOf(scene, chapterMedia) {
+            return [...(scene.media || []), ...(chapterMedia || [])];
+        }
+
+        function roleOf(asset) {
+            return String(asset.role || '');
+        }
+
+        function hasImage(scene, chapterMedia, roles) {
+            return assetsOf(scene, chapterMedia).some((asset) => asset.kind === 'image' && roles.includes(roleOf(asset)));
+        }
+
+        function hasKind(scene, chapterMedia, kind) {
+            return assetsOf(scene, chapterMedia).some((asset) => asset.kind === kind);
+        }
+
+        function gradeOf(score) {
+            if (score >= 85) return 'A';
+            if (score >= 70) return 'B';
+            if (score >= 55) return 'C';
+            return 'D';
+        }
+
+        function average(dimensions) {
+            if (dimensions.length === 0) return 0;
+            return clampScore(dimensions.reduce((sum, item) => sum + item.score, 0) / dimensions.length);
+        }
+
+        function finding(code, severity, message, hint) {
+            return hint ? { code, severity, message, hint } : { code, severity, message };
+        }
+
+        function analyzeFormatQuality(graph, chapterMedia, profiles) {
+            const media = chapterMedia || [];
+            const prof = profiles || defaultFormatProfiles();
+            const scenes = graph.scenes || [];
+            const edges = graph.edges || [];
+            const sceneCount = scenes.length;
+            const allMedia = [...media, ...scenes.reduce((list, scene) => list.concat(scene.media || []), [])];
+            const totalChars = scenes.reduce((sum, scene) => sum + charCount(scene.content), 0);
+            const prose = analyzeProse(scenes.map((scene) => scene.content || '').join('\n'));
+            const choices = edges.filter((edge) => edge.kind === 'choice');
+            const endings = endingScenes(graph);
+            const reachable = reachableSceneIds(graph);
+            const unreachable = scenes.filter((scene) => !reachable.has(scene.id));
+            const structureErrors = validateGraph(graph).filter((issue) => issue.severity === 'error').length;
+            const unused = unusedVariables(graph);
+            const declaredVariables = (graph.variables || []).length;
+            const choiceOverload = choices.length === 0 ? 0 : Math.max.apply(null, Array.from(choices.reduce((map, edge) => {
+                map.set(edge.from, (map.get(edge.from) || 0) + 1);
+                return map;
+            }, new Map()).values()));
+            const secondsPerShot = profileNumber(prof.video, 'secondsPerShot', 8);
+            const subtitleMaxChars = profileNumber(prof.video, 'subtitleMaxChars', 36);
+            const durationSeconds = Math.max(1, sceneCount * secondsPerShot);
+            const charsPerSecond = totalChars / durationSeconds;
+
+            const make = (format, dimensions, findings) => {
+                const score = average(dimensions);
+                return {
+                    format,
+                    name: FORMAT_LABELS[format],
+                    quality: prof[format].quality,
+                    score,
+                    grade: gradeOf(score),
+                    dimensions,
+                    findings,
+                };
+            };
+
+            const textTarget = formatQualityTarget('text', prof.text.quality);
+            const textDimensions = [
+                { id: 'volume', label: '篇幅', score: upTo(totalChars, textTarget.bodyChars), detail: `${totalChars} / ${textTarget.bodyChars} 字` },
+                { id: 'rhythm', label: '节奏', score: ideal(prose.avgSentenceChars, 16, 42, 26), detail: `${prose.avgSentenceChars} 字/句 · 超长句 ${percent(prose.longSentenceRatio)}` },
+                { id: 'dialogue', label: '对白比', score: ideal(prose.dialogueRatio, 0.12, 0.45, 0.25), detail: percent(prose.dialogueRatio) },
+                { id: 'variation', label: '句子活性', score: clampScore(100 - prose.duplicateSentenceRatio * 320), detail: `重复 ${percent(prose.duplicateSentenceRatio)}` },
+            ];
+            const textFindings = [];
+            if (totalChars === 0) textFindings.push(finding('text.empty', 'error', '整章没有正文'));
+            if (prose.avgSentenceChars > 55) textFindings.push(finding('text.long-sentence', 'warn', '平均句长偏长，读起来会喘不过气', '把 45 字以上的句子拆成两句'));
+            if (prose.dialogueRatio === 0 && totalChars > 200) textFindings.push(finding('text.no-dialogue', 'info', '通篇没有对白', '至少给一个场景加入人物对话，读者才有“在场感”'));
+            if (prose.duplicateSentenceRatio > 0.1) textFindings.push(finding('text.repeat', 'warn', '存在成句重复', '检查是否是模板化句式复用'));
+
+            const illustratedTarget = formatQualityTarget('illustrated', prof.illustrated.quality);
+            const illustratedScenes = scenes.filter((scene) => hasImage(scene, media, ['illustration', 'cg'])).length;
+            const layoutScenes = scenes.filter((scene) => Boolean(scene.layout)).length;
+            const captionedScenes = scenes.filter((scene) => assetsOf(scene, media).some((asset) => asset.kind === 'image' && Boolean(asset.prompt || (asset.metadata && asset.metadata.alt)))).length;
+            const illustratedDimensions = [
+                { id: 'figures', label: '插图覆盖', score: upTo(ratio(illustratedScenes, sceneCount), illustratedTarget.mediaCoverage), detail: `${illustratedScenes}/${sceneCount} 场景有图` },
+                { id: 'layout', label: '版式提示', score: upTo(ratio(layoutScenes, sceneCount), 0.8), detail: `${layoutScenes}/${sceneCount} 场景指定版式` },
+                { id: 'caption', label: '图注线索', score: upTo(ratio(captionedScenes, sceneCount), 0.6), detail: `${captionedScenes}/${sceneCount} 张图有提示词/替代文本` },
+                { id: 'rhythm', label: '文字节奏', score: clampScore((ideal(prose.avgSentenceChars, 16, 42, 26) + clampScore(100 - prose.duplicateSentenceRatio * 320)) / 2), detail: `${prose.avgSentenceChars} 字/句 · 重复 ${percent(prose.duplicateSentenceRatio)}` },
+            ];
+            const illustratedFindings = [];
+            if (illustratedScenes === 0) illustratedFindings.push(finding('illustrated.no-figure', 'error', '没有任何插图', '至少给开场与高潮各配一张图'));
+            if (layoutScenes === 0) illustratedFindings.push(finding('illustrated.no-layout', 'info', '没有指定版式，渲染只能走默认单栏', '给关键场景标 image-top / image-full / split'));
+            if (captionedScenes === 0 && illustratedScenes > 0) illustratedFindings.push(finding('illustrated.no-caption', 'warn', '插图没有提示词或替代文本', '补 prompt 才能重绘，也才有无障碍文本'));
+
+            const density = ratio(choices.length, sceneCount);
+            const interactiveDimensions = [
+                { id: 'structure', label: '结构健康', score: clampScore(100 - structureErrors * 25), detail: structureErrors === 0 ? '无断边/重复' : `${structureErrors} 个结构错误` },
+                { id: 'density', label: '分支密度', score: ideal(density, 0.3, 1.2, 0.5), detail: `${choices.length} 选择 / ${sceneCount} 场景` },
+                { id: 'reachability', label: '可达性', score: upTo(ratio(reachable.size, sceneCount), 1), detail: `${reachable.size}/${sceneCount} 场景可达` },
+                { id: 'variables', label: '变量参与', score: declaredVariables === 0 ? 55 : clampScore(100 - ratio(unused.length, declaredVariables) * 100), detail: declaredVariables === 0 ? '未声明变量' : `${declaredVariables - unused.length}/${declaredVariables} 个变量被使用` },
+                { id: 'endings', label: '结局铺开', score: upTo(endings.length, 2), detail: `${endings.length} 个结局场景` },
+            ];
+            const interactiveFindings = [];
+            if (choices.length === 0) interactiveFindings.push(finding('interactive.no-choice', 'error', '没有任何选择边，互动不成立'));
+            if (unreachable.length > 0) interactiveFindings.push(finding('interactive.unreachable', 'error', `${unreachable.length} 个场景从入口走不到`, unreachable.slice(0, 3).map((scene) => scene.title || scene.id).join('、')));
+            if (choiceOverload > 5) interactiveFindings.push(finding('interactive.overload', 'warn', `单个场景最多 ${choiceOverload} 个选项`, '超过 5 个会让读者选择疲劳，考虑分组或条件解锁'));
+            if (unused.length > 0) interactiveFindings.push(finding('interactive.unused-vars', 'info', `${unused.length} 个变量声明后没被使用`, unused.join('、')));
+
+            const galgameTarget = formatQualityTarget('galgame', prof.galgame.quality);
+            const backgroundScenes = scenes.filter((scene) => hasImage(scene, media, ['background', 'illustration'])).length;
+            const standingScenes = scenes.filter((scene) => hasImage(scene, media, ['standing'])).length;
+            const voiceCount = allMedia.filter((asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(roleOf(asset))).length;
+            const cgCount = allMedia.filter((asset) => asset.kind === 'image' && ['cg', 'special'].includes(roleOf(asset))).length;
+            const galgameDimensions = [
+                { id: 'dialogue', label: '对白密度', score: ideal(prose.dialogueRatio, 0.3, 0.75, 0.35), detail: percent(prose.dialogueRatio) },
+                { id: 'line', label: '单句长度', score: ideal(prose.avgSentenceChars, 8, 26, 18), detail: `${prose.avgSentenceChars} 字/句` },
+                { id: 'background', label: '背景覆盖', score: upTo(ratio(backgroundScenes, sceneCount), galgameTarget.mediaCoverage), detail: `${backgroundScenes}/${sceneCount}` },
+                { id: 'standing', label: '立绘覆盖', score: upTo(ratio(standingScenes, sceneCount), 0.5), detail: `${standingScenes}/${sceneCount}` },
+                { id: 'voice', label: '语音覆盖', score: upTo(ratio(voiceCount, Math.max(1, Math.ceil(sceneCount * 0.5))), 1), detail: `${voiceCount} 条语音` },
+                { id: 'cg', label: 'CG 节点', score: upTo(cgCount, 1), detail: `${cgCount} 张 CG` },
+            ];
+            const galgameFindings = [];
+            if (prose.dialogueRatio < 0.2) galgameFindings.push(finding('galgame.low-dialogue', 'warn', `对白只占 ${percent(prose.dialogueRatio)}`, 'Galgame 以对白推进，旁白应让位'));
+            if (backgroundScenes === 0) galgameFindings.push(finding('galgame.no-bg', 'error', '没有背景图，舞台是空的'));
+            if (voiceCount === 0) galgameFindings.push(finding('galgame.no-voice', 'info', '没有语音', '可以先只给主线场景配音'));
+            if (cgCount === 0) galgameFindings.push(finding('galgame.no-cg', 'info', '没有 CG 节点', '关键剧情点配一张 CG 才有记忆点'));
+
+            const videoTarget = formatQualityTarget('video', prof.video.quality);
+            const visualScenes = scenes.filter((scene) => hasImage(scene, media, ['illustration', 'background', 'cg', 'clip']) || hasKind(scene, media, 'video')).length;
+            const audioScenes = scenes.filter((scene) => hasKind(scene, media, 'audio')).length;
+            const longShots = scenes.filter((scene) => charCount(scene.content) > secondsPerShot * 9).length;
+            const videoDimensions = [
+                { id: 'shots', label: '镜头量', score: upTo(sceneCount, videoTarget.shots), detail: `${sceneCount} 镜 · 目标 ${videoTarget.shots}` },
+                { id: 'visuals', label: '画面覆盖', score: upTo(ratio(visualScenes, sceneCount), videoTarget.mediaCoverage), detail: `${visualScenes}/${sceneCount}` },
+                { id: 'pace', label: '字幕语速', score: ideal(charsPerSecond, 3, 8, 5), detail: `${charsPerSecond.toFixed(1)} 字/秒` },
+                { id: 'density', label: '单镜负载', score: upTo(ratio(longShots, Math.max(1, sceneCount)) === 0 ? 1 : 1 - ratio(longShots, sceneCount), 1), detail: `${longShots} 镜超 ${secondsPerShot * 9} 字` },
+                { id: 'audio', label: '声音覆盖', score: upTo(ratio(audioScenes, sceneCount), 0.6), detail: `${audioScenes}/${sceneCount} 镜有声` },
+            ];
+            const videoFindings = [];
+            if (sceneCount < videoTarget.shots) videoFindings.push(finding('video.few-shots', 'warn', `只有 ${sceneCount} 镜，短于目标 ${videoTarget.shots}`, '按每 8 秒一个镜头拆'));
+            if (charsPerSecond > 10) videoFindings.push(finding('video.fast', 'error', `语速 ${charsPerSecond.toFixed(1)} 字/秒，字幕读不完`));
+            if (longShots > 0) videoFindings.push(finding('video.overload', 'warn', `${longShots} 个镜头台词超过 ${secondsPerShot * 9} 字`, '拆镜或缩短旁白'));
+            if (subtitleMaxChars > 0 && charsPerSecond * secondsPerShot > subtitleMaxChars * 1.2) videoFindings.push(finding('video.subtitle-overflow', 'info', '单镜台词可能超过一条字幕上限', `当前上限 ${subtitleMaxChars} 字，考虑加 cue`));
+
+            const gameTarget = formatQualityTarget('game', prof.game.quality);
+            const densityPerScene = totalChars / Math.max(1, sceneCount);
+            const gameDimensions = [
+                { id: 'scenes', label: '场景规模', score: upTo(sceneCount, gameTarget.shots), detail: `${sceneCount} 场景 · 目标 ${gameTarget.shots}` },
+                { id: 'density', label: '内容密度', score: ideal(densityPerScene, 60, 400, 120), detail: `${Math.round(densityPerScene)} 字/场景` },
+                { id: 'choices', label: '可玩性', score: ideal(density, 0.3, 1.2, 0.5), detail: `${choices.length} 选择` },
+                { id: 'variables', label: '状态系统', score: declaredVariables === 0 ? 50 : clampScore(100 - ratio(unused.length, declaredVariables) * 100), detail: declaredVariables === 0 ? '未声明变量' : `${declaredVariables - unused.length}/${declaredVariables} 被使用` },
+                { id: 'reachability', label: '可达性', score: upTo(ratio(reachable.size, sceneCount), 1), detail: `${reachable.size}/${sceneCount}` },
+                { id: 'endings', label: '结局闭环', score: upTo(endings.length, 2), detail: `${endings.length} 个结局` },
+            ];
+            const gameFindings = [];
+            if (choices.length === 0) gameFindings.push(finding('game.no-choice', 'error', '没有选择，游戏不成立'));
+            if (unreachable.length > 0) gameFindings.push(finding('game.unreachable', 'error', `${unreachable.length} 个场景不可达`));
+            if (declaredVariables > 0 && unused.length > 0) gameFindings.push(finding('game.unused-vars', 'warn', `${unused.length} 个变量未参与判定`, unused.join('、')));
+            if (densityPerScene < 40 && sceneCount > 0) gameFindings.push(finding('game.thin', 'warn', '单个场景内容过薄', '低于 40 字的场景通常撑不起一次交互'));
+
+            return {
+                text: make('text', textDimensions, textFindings),
+                illustrated: make('illustrated', illustratedDimensions, illustratedFindings),
+                interactive: make('interactive', interactiveDimensions, interactiveFindings),
+                galgame: make('galgame', galgameDimensions, galgameFindings),
+                video: make('video', videoDimensions, videoFindings),
+                game: make('game', gameDimensions, gameFindings),
+            };
+        }
+
+        // ==================== 形态审计 ====================
+
+        function auditStatusLabel(status) {
+            return AUDIT_STATUS_LABELS[status] || status;
+        }
+
+        function auditCheck(id, label, status, detail, weight) {
+            return { id, label, status, detail, weight: weight === undefined ? 1 : weight };
+        }
+
+        function coverageCheck(id, label, covered, total, weight, noun, expected) {
+            const target = expected === undefined ? 1 : expected;
+            if (total === 0) return auditCheck(id, label, 'fail', '还没有场景', weight);
+            const targetText = `${Math.ceil(total * target)}/${total} ${noun}`;
+            const value = covered / total;
+            if (value >= target) return auditCheck(id, label, 'pass', `${covered}/${total} ${noun} · 目标 ${targetText}`, weight);
+            if (covered > 0) return auditCheck(id, label, 'warn', `${covered}/${total} ${noun} · 目标 ${targetText}`, weight);
+            return auditCheck(id, label, 'fail', `0/${total} ${noun} · 目标 ${targetText}`, weight);
+        }
+
+        function rhythmStatus(prose) {
+            if (prose.chars === 0) return 'fail';
+            if (prose.longSentenceRatio > 0.5 || prose.avgSentenceChars > 65) return 'fail';
+            if (prose.longSentenceRatio > 0.3 || prose.avgSentenceChars > 50) return 'warn';
+            return 'pass';
+        }
+
+        function repetitionStatus(prose) {
+            if (prose.chars === 0) return 'fail';
+            if (prose.duplicateSentenceRatio > 0.2) return 'fail';
+            if (prose.duplicateSentenceRatio > 0.08) return 'warn';
+            return 'pass';
+        }
+
+        function scoreOf(format, checks, quality, target) {
+            const total = checks.reduce((sum, item) => sum + item.weight, 0);
+            const earned = checks.reduce((sum, item) => sum + item.weight * (item.status === 'pass' ? 1 : item.status === 'warn' ? 0.55 : 0), 0);
+            const score = Math.round((earned / Math.max(1, total)) * 100);
+            const criticalFail = checks.some((item) => item.weight >= 3 && item.status === 'fail');
+            return {
+                format,
+                name: FORMAT_LABELS[format],
+                score,
+                status: criticalFail ? 'empty' : score >= 80 ? 'ready' : score >= 45 ? 'partial' : 'empty',
+                quality,
+                target,
+                checks,
+            };
+        }
+
+        function auditChapterFormats(graph, chapterMedia, profiles) {
+            const media = chapterMedia || [];
+            const prof = profiles || defaultFormatProfiles();
+            const scenes = graph.scenes || [];
+            const edges = graph.edges || [];
+            const choices = edges.filter((edge) => edge.kind === 'choice');
+            const endings = endingScenes(graph);
+            const structured = validateGraph(graph).filter((issue) => issue.severity === 'error');
+            const totalChars = scenes.reduce((sum, scene) => sum + charCount(scene.content), 0);
+            const prose = analyzeProse(scenes.map((scene) => scene.content || '').join('\n'));
+            const placeholderScenes = scenes.filter((scene) => containsPlaceholder(scene.content)).length;
+            const mainline = mainlineScenes(graph);
+            const targets = {};
+            for (const id of FORMAT_IDS) targets[id] = formatQualityTarget(id, prof[id].quality);
+            const quality = analyzeFormatQuality(graph, media, prof);
+
+            const qualityCheck = (format) => {
+                const report = quality[format];
+                const status = report.score >= 70 ? 'pass' : report.score >= 50 ? 'warn' : 'fail';
+                const top = report.findings.find((item) => item.severity === 'error') || report.findings[0];
+                return auditCheck('quality', '内容质量', status, `${report.score} 分 ${report.grade}${top ? ` · ${top.message}` : ''}`, 1);
+            };
+
+            const allMedia = [];
+            const seenMedia = new Set();
+            for (const scene of scenes) {
+                for (const asset of scene.media || []) {
+                    if (seenMedia.has(asset.id)) continue;
+                    seenMedia.add(asset.id);
+                    allMedia.push(asset);
+                }
+            }
+            for (const asset of media) {
+                if (seenMedia.has(asset.id)) continue;
+                seenMedia.add(asset.id);
+                allMedia.push(asset);
+            }
+
+            const textChecks = [
+                auditCheck('scenes', '章节骨骼', scenes.length > 0 ? 'pass' : 'fail', `${scenes.length} 个场景`, 2),
+                auditCheck('body', '正文体量', totalChars >= targets.text.bodyChars ? 'pass' : totalChars > 0 ? 'warn' : 'fail', `${totalChars} 字 · 目标 ≥ ${targets.text.bodyChars}`, 3),
+                coverageCheck('titles', '标题与正文完整', scenes.filter((scene) => String(scene.title || '').trim() && String(scene.content || '').trim()).length, scenes.length, 2, '场景完整'),
+                auditCheck('mainline', '主线可读', mainline.length >= 2 ? 'pass' : mainline.length === 1 ? 'warn' : 'fail', `${mainline.length} 个主线场景`, 1),
+                auditCheck('placeholder', '占位文本', scenes.length === 0 ? 'fail' : placeholderScenes === 0 ? 'pass' : 'fail', placeholderScenes === 0 ? '没有 TODO / 待补 / 空场景提示' : `${placeholderScenes} 个场景含占位文本`, 2),
+                auditCheck('rhythm', '句子节奏', rhythmStatus(prose), `${prose.avgSentenceChars} 字/句 · 超长句 ${percent(prose.longSentenceRatio)}`, 1),
+                auditCheck('repetition', '重复句', repetitionStatus(prose), `${percent(prose.duplicateSentenceRatio)} 完全重复`, 1),
+                qualityCheck('text'),
+            ];
+
+            const illustrationScenes = scenes.filter((scene) => assetsOf(scene, media).some((asset) => asset.kind === 'image' && ['illustration', 'cg'].includes(asset.role || 'illustration'))).length;
+            const promptScenes = scenes.filter((scene) => assetsOf(scene, media).some((asset) => asset.kind === 'image' && Boolean(asset.prompt || asset.model))).length;
+            const illustratedChecks = [
+                auditCheck('scenes', '章节骨骼', scenes.length > 0 ? 'pass' : 'fail', `${scenes.length} 个场景`, 1),
+                coverageCheck('images', '插图覆盖', illustrationScenes, scenes.length, 3, '场景有插图', targets.illustrated.mediaCoverage),
+                coverageCheck('captions', '图注信息', promptScenes, scenes.length, 1, '场景有图注线索', targets.illustrated.mediaCoverage),
+                auditCheck('media', '媒体资产', allMedia.length > 0 ? 'pass' : 'fail', `${allMedia.length} 个资产`, 1),
+                auditCheck('placeholder', '占位文本', scenes.length === 0 ? 'fail' : placeholderScenes === 0 ? 'pass' : 'fail', placeholderScenes === 0 ? '没有 TODO / 待补 / 空场景提示' : `${placeholderScenes} 个场景含占位文本`, 2),
+                auditCheck('rhythm', '句子节奏', rhythmStatus(prose), `${prose.avgSentenceChars} 字/句 · 超长句 ${percent(prose.longSentenceRatio)}`, 1),
+                auditCheck('repetition', '重复句', repetitionStatus(prose), `${percent(prose.duplicateSentenceRatio)} 完全重复`, 1),
+                qualityCheck('illustrated'),
+            ];
+
+            const conditionalEdges = edges.filter((edge) => Boolean(edge.condition)).length;
+            const interactiveChecks = [
+                auditCheck('structure', '故事图结构', structured.length === 0 ? 'pass' : 'fail', structured.length === 0 ? '无断边/重复/不可达' : `${structured.length} 个结构错误`, 2),
+                auditCheck('choices', '选择出口', choices.length > 0 ? 'pass' : 'fail', `${choices.length} 条选择边`, 3),
+                auditCheck('variables', '状态变量', (graph.variables || []).length > 0 ? 'pass' : 'warn', `${(graph.variables || []).length} 个变量`, 1),
+                auditCheck('endings', '可到达结局', endings.length > 0 ? 'pass' : 'fail', `${endings.length} 个结局场景`, 2),
+                auditCheck('conditions', '条件分支', conditionalEdges > 0 ? 'pass' : 'warn', `${conditionalEdges} 条条件边`, 1),
+                auditCheck('choice-density', '选择密度', choices.length === 0 ? 'fail' : choices.length / Math.max(1, scenes.length) >= 0.25 ? 'pass' : 'warn', `${choices.length} 选择 / ${scenes.length} 场景`, 1),
+                qualityCheck('interactive'),
+            ];
+
+            const backgroundScenes = scenes.filter((scene) => assetsOf(scene, media).some((asset) => asset.kind === 'image' && ['background', 'illustration'].includes(asset.role || ''))).length;
+            const standingScenes = scenes.filter((scene) => assetsOf(scene, media).some((asset) => asset.kind === 'image' && asset.role === 'standing')).length;
+            const bgmCount = allMedia.filter((asset) => asset.role === 'bgm').length;
+            const voiceCount = allMedia.filter((asset) => asset.kind === 'audio' && ['voice', 'voiceover'].includes(asset.role || '')).length;
+            const galgameChecks = [
+                coverageCheck('backgrounds', '背景覆盖', backgroundScenes, scenes.length, 3, '场景有背景', targets.galgame.mediaCoverage),
+                coverageCheck('standings', '立绘覆盖', standingScenes, scenes.length, 2, '场景有立绘', Math.max(0.4, targets.galgame.mediaCoverage - 0.2)),
+                auditCheck('bgm', 'BGM', bgmCount > 0 ? 'pass' : 'warn', `${bgmCount} 条 BGM`, 1),
+                auditCheck('voice', '语音', voiceCount > 0 ? 'pass' : 'warn', `${voiceCount} 条语音`, 2),
+                auditCheck('body', '对白体量', totalChars >= targets.galgame.bodyChars ? 'pass' : totalChars > 0 ? 'warn' : 'fail', `${totalChars} 字 · 目标 ≥ ${targets.galgame.bodyChars}`, 2),
+                auditCheck('choices', '剧情分支', choices.length > 0 ? 'pass' : 'warn', `${choices.length} 条选择边`, 1),
+                auditCheck('dialogue', '对白密度', prose.chars === 0 ? 'fail' : prose.dialogueRatio >= 0.18 ? 'pass' : prose.dialogueRatio >= 0.08 ? 'warn' : 'fail', `${percent(prose.dialogueRatio)} 引号对白`, 1),
+                qualityCheck('galgame'),
+            ];
+
+            const visualShots = scenes.filter((scene) => assetsOf(scene, media).some((asset) => asset.kind === 'video' || (asset.kind === 'image' && ['illustration', 'background', 'cg', 'clip'].includes(asset.role || 'illustration')))).length;
+            const subtitleScenes = scenes.filter((scene) => charCount(scene.content) > 0).length;
+            const secondsPerShot = profileNumber(prof.video, 'secondsPerShot', 8);
+            const charsPerSecond = scenes.length > 0 ? totalChars / scenes.length / Math.max(1, secondsPerShot) : 0;
+            const videoChecks = [
+                auditCheck('shots', '分镜数量', scenes.length >= targets.video.shots ? 'pass' : scenes.length > 0 ? 'warn' : 'fail', `${scenes.length} 个镜头 · 目标 ≥ ${targets.video.shots}`, 2),
+                coverageCheck('visuals', '镜头画面', visualShots, scenes.length, 3, '镜头有图/片段', targets.video.mediaCoverage),
+                coverageCheck('subtitles', '字幕文本', subtitleScenes, scenes.length, 2, '镜头有字幕'),
+                auditCheck('duration', '片长', totalChars >= targets.video.bodyChars ? 'pass' : totalChars > 0 ? 'warn' : 'fail', `${totalChars} 字旁白 · 目标 ≥ ${targets.video.bodyChars}`, 2),
+                auditCheck('audio', '声音设计', bgmCount + voiceCount > 0 ? 'pass' : 'warn', `${bgmCount} BGM / ${voiceCount} 语音`, 1),
+                auditCheck('subtitle-rate', '字幕节奏', totalChars === 0 ? 'fail' : charsPerSecond > 14 ? 'fail' : charsPerSecond > 10 ? 'warn' : 'pass', `${charsPerSecond.toFixed(1)} 字/秒 · 单镜 ${secondsPerShot}s`, 1),
+                qualityCheck('video'),
+            ];
+
+            const gameMediaScenes = scenes.filter((scene) => assetsOf(scene, media).length > 0).length;
+            const gameDensity = totalChars / Math.max(1, scenes.length);
+            const gameChecks = [
+                auditCheck('scenes', '场景规模', scenes.length >= targets.game.shots ? 'pass' : scenes.length > 0 ? 'warn' : 'fail', `${scenes.length} 个场景 · 目标 ≥ ${targets.game.shots}`, 2),
+                auditCheck('choices', '可玩选择', choices.length > 0 ? 'pass' : 'fail', `${choices.length} 条选择边`, 3),
+                auditCheck('variables', '状态系统', (graph.variables || []).length > 0 ? 'pass' : 'warn', `${(graph.variables || []).length} 个变量`, 1),
+                coverageCheck('media', '场景资产', gameMediaScenes, scenes.length, 2, '场景有资产', targets.game.mediaCoverage),
+                auditCheck('endings', '结局闭环', endings.length > 0 ? 'pass' : 'fail', `${endings.length} 个结局`, 1),
+                auditCheck('structure', '故事图结构', structured.length === 0 ? 'pass' : 'fail', structured.length === 0 ? '无结构错误' : `${structured.length} 个错误`, 1),
+                auditCheck('density', '场景内容密度', totalChars === 0 ? 'fail' : gameDensity < 30 ? 'fail' : gameDensity < 60 ? 'warn' : 'pass', `${Math.round(gameDensity)} 字/场景`, 1),
+                qualityCheck('game'),
+            ];
+
+            return {
+                text: scoreOf('text', textChecks, prof.text.quality, targets.text),
+                illustrated: scoreOf('illustrated', illustratedChecks, prof.illustrated.quality, targets.illustrated),
+                interactive: scoreOf('interactive', interactiveChecks, prof.interactive.quality, targets.interactive),
+                galgame: scoreOf('galgame', galgameChecks, prof.galgame.quality, targets.galgame),
+                video: scoreOf('video', videoChecks, prof.video.quality, targets.video),
+                game: scoreOf('game', gameChecks, prof.game.quality, targets.game),
+            };
+        }
+
+        // ==================== 发布门禁 ====================
+
+        function repairAction(audit, check) {
+            const target = audit.target;
+            const map = {
+                body: `补正文至 ≥ ${target.bodyChars} 字；先补场景动作与转折，不要用重复句凑字数。`,
+                placeholder: '把 TODO / 待补 / 空场景提示替换成真实剧情；占位文本不能进入发布包。',
+                rhythm: '拆分超长句，把平均句长压到 50 字以内，给段落留呼吸。',
+                repetition: '改写完全重复的句子，只保留一次刻意的重复。',
+                titles: '给空标题或空正文场景补齐标题与正文。',
+                mainline: '补一条从入口到结局的主线路径，至少让两个场景可连续阅读。',
+                images: `为缺插图的场景补图，目标覆盖 ${percent(target.mediaCoverage)} 的场景。`,
+                captions: '给插图补标题、模型或提示词，保证图注可追溯、可复现。',
+                media: '先生成并挂载至少一个图片资产，再谈富文本排版。',
+                structure: '修复断边、重复场景 id、不可达场景；结构错误会让运行时直接崩。',
+                choices: '增加 choice 边，并让每个选择产生可见后果。',
+                'choice-density': '至少每 4 个场景有 1 个选择，避免互动小说退化成纯阅读。',
+                variables: '声明至少一个状态变量，让选择可以积累而不是即时重置。',
+                endings: '补一个终止场景作为结局，形成可到达的闭环。',
+                conditions: '给至少一条选择边加条件，让状态真正分流。',
+                backgrounds: '为场景补背景图，优先 16:9 舞台构图。',
+                standings: '给关键出场场景补角色立绘，保持同一角色造型一致。',
+                bgm: '补 BGM 资产，并标注每个场景的情绪与音量。',
+                voice: '补关键对白语音；没有语音的 Galgame 会明显掉档。',
+                dialogue: '提高引号对白比例到 18% 以上；Galgame 不能只剩旁白。',
+                shots: `拆分镜到 ≥ ${target.shots} 个；长场景优先拆成 2–3 个镜头。`,
+                visuals: `给缺画面的镜头补图或片段，目标覆盖 ${percent(target.mediaCoverage)}。`,
+                subtitles: '给每个镜头写字幕或旁白，保证静音也能读懂。',
+                duration: `补旁白至 ≥ ${target.bodyChars} 字，或调整单镜时长。`,
+                'subtitle-rate': '降低单镜字数或延长单镜时长，字幕控制在 10 字/秒以内。',
+                audio: '补 BGM 或配音，别让视频只有字幕。',
+                scenes: `扩展到 ≥ ${target.shots} 个场景，先补可玩的 vertical slice。`,
+                density: '每个场景至少 60 字可交互内容，避免点一下就跳过。',
+            };
+            return map[check.id] || `补齐「${check.label}」：${check.detail}`;
+        }
+
+        function priorityOf(reason) {
+            if (reason.status === 'fail') return 1;
+            return reason.weight >= 2 ? 2 : 3;
+        }
+
+        function evaluateFormatGate(audits, options) {
+            const opts = options || {};
+            const formats = opts.formats || FORMAT_IDS.slice();
+            const defaultMinScore = opts.minScore === undefined ? 80 : opts.minScore;
+            const defaultStatuses = opts.allowedStatuses || ['ready'];
+            const items = formats.map((format) => {
+                const audit = audits[format];
+                const policy = opts.policies ? opts.policies[format] : null;
+                const minScore = policy ? policy.minScore : defaultMinScore;
+                const allowedStatuses = policy ? policy.allowedStatuses : defaultStatuses;
+                const reasons = [];
+                if (audit.score < minScore) {
+                    reasons.push({
+                        checkId: 'score', label: '综合分', status: 'fail',
+                        detail: `${audit.score} / ${minScore}`, weight: 3,
+                        repair: `把「${audit.name}」综合分提高到 ${minScore} 以上；先处理失败项，再补高权重警告。`,
+                    });
+                }
+                if (!allowedStatuses.includes(audit.status)) {
+                    reasons.push({
+                        checkId: 'status', label: '审校状态', status: audit.status === 'empty' ? 'fail' : 'warn',
+                        detail: `${audit.status}，允许：${allowedStatuses.join(' / ')}`, weight: 3,
+                        repair: `把「${audit.name}」从 ${audit.status} 提升到 ${allowedStatuses.join(' / ')}。`,
+                    });
+                }
+                for (const check of audit.checks) {
+                    if (check.status !== 'pass') {
+                        reasons.push({
+                            checkId: check.id, label: check.label, status: check.status,
+                            detail: check.detail, weight: check.weight,
+                            repair: repairAction(audit, check),
+                        });
+                    }
+                }
+                return {
+                    format,
+                    name: audit.name,
+                    score: audit.score,
+                    status: audit.status,
+                    passed: audit.score >= minScore && allowedStatuses.includes(audit.status),
+                    minScore,
+                    allowedStatuses,
+                    threshold: `≥ ${minScore} 分 · ${allowedStatuses.join(' / ')}`,
+                    reasons,
+                };
+            });
+            const repairs = items
+                .reduce((list, item) => list.concat(item.reasons
+                    .filter((reason) => reason.checkId !== 'score' && reason.checkId !== 'status')
+                    .map((reason) => Object.assign({}, reason, {
+                        format: item.format,
+                        formatName: item.name,
+                        priority: priorityOf(reason),
+                    }))), [])
+                .sort((a, b) => {
+                    if (a.priority !== b.priority) return a.priority - b.priority;
+                    if (a.weight !== b.weight) return b.weight - a.weight;
+                    return formats.indexOf(a.format) - formats.indexOf(b.format);
+                });
+            const blocked = items.filter((item) => !item.passed).map((item) => item.format);
+            return {
+                passed: blocked.length === 0,
+                minScore: defaultMinScore,
+                allowedStatuses: defaultStatuses,
+                items,
+                blocked,
+                repairs,
+            };
+        }
+
+        function qualitySummary(report) {
+            const top = report.findings.find((item) => item.severity === 'error') || report.findings[0];
+            return `${report.score} 分 · ${report.grade}${top ? ` · ${top.message}` : ' · 无突出问题'}`;
+        }
+
+        // ==================== 持久化 ====================
+
+        function loadProfiles() {
+            try {
+                if (typeof localStorage === 'undefined') return defaultFormatProfiles();
+                const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+                if (!raw) return defaultFormatProfiles();
+                return normalizeFormatProfiles(JSON.parse(raw));
+            } catch (_) {
+                return defaultFormatProfiles();
+            }
+        }
+
+        function saveProfiles(profiles) {
+            try {
+                if (typeof localStorage === 'undefined') return false;
+                localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(normalizeFormatProfiles(profiles)));
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function snapshotForChapter(profiles) {
+            return normalizeFormatProfiles(profiles || loadProfiles());
+        }
+
+        return {
+            FORMAT_IDS,
+            FORMAT_LABELS,
+            FORMAT_ICONS,
+            QUALITY_LEVELS,
+            QUALITY_LABELS,
+            GATE_STATUSES,
+            AUDIT_STATUS_LABELS,
+            GRADE_LABELS,
+            DEFAULT_GATE_POLICY,
+            FORMAT_PROFILE_SPECS,
+            PROFILE_STORAGE_KEY,
+            defaultFormatGatePolicy,
+            defaultFormatProfile,
+            defaultFormatProfiles,
+            normalizeFormatGatePolicy,
+            normalizeFormatProfile,
+            normalizeFormatProfiles,
+            profileNumber,
+            profileText,
+            profileBool,
+            formatPrompt,
+            describeProfile,
+            formatQualityTarget,
+            applyQualityPreset,
+            analyzeProse,
+            containsPlaceholder,
+            chaptersToGraph,
+            reachableSceneIds,
+            validateGraph,
+            mainlineScenes,
+            endingScenes,
+            unusedVariables,
+            analyzeFormatQuality,
+            auditChapterFormats,
+            auditStatusLabel,
+            evaluateFormatGate,
+            qualitySummary,
+            loadProfiles,
+            saveProfiles,
+            snapshotForChapter,
+        };
+    })();
+
+
+    // ║  模块 29：六形态要素对齐与内容质量                                 ║
+    // ║  FormElements — 要素规格 / 覆盖度评分 / 跨形态对齐矩阵 / 补齐建议   ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module FormElements
+     * 把“同一份内容”按六种形态分别检查要素是否齐备。
+     *
+     * 与 FormatSystem.auditChapterFormats 的区别：
+     *   - audit 关注“能不能发布”（门禁、阈值、阻断项）
+     *   - elements 关注“该形态的构成要素有没有”（缺什么、补什么、跨形态怎么对齐）
+     *
+     * 所有度量都是确定性的，可在 Node / 浏览器 / 沙箱里跑出同样结果。
+     */
+
+    const FormElements = (() => {
+        const ORDER = (typeof FormatSystem !== 'undefined') ? FormatSystem.FORMAT_IDS
+            : ['text', 'illustrated', 'interactive', 'galgame', 'video', 'game'];
+        const LABELS = (typeof FormatSystem !== 'undefined') ? FormatSystem.FORMAT_LABELS : {};
+        const ICONS = (typeof FormatSystem !== 'undefined') ? FormatSystem.FORMAT_ICONS : {};
+
+        // ==================== 上下文采集 ====================
+
+        function countBy(assets, predicate) {
+            return assets.filter(predicate).length;
+        }
+
+        function roleIn(roles) {
+            return (asset) => roles.includes(String(asset.role || ''));
+        }
+
+        function isImage(asset) { return asset.kind === 'image'; }
+        function isAudio(asset) { return asset.kind === 'audio'; }
+
+        function collectContext(graph, media, profile, form) {
+            const chapters = graph && Array.isArray(graph.scenes) ? graph.scenes : [];
+            const edges = graph && Array.isArray(graph.edges) ? graph.edges : [];
+            const extraMedia = Array.isArray(media) ? media : [];
+            const allMedia = [];
+            const seen = new Set();
+            for (const scene of chapters) {
+                for (const asset of scene.media || []) {
+                    if (seen.has(asset.id)) continue;
+                    seen.add(asset.id);
+                    allMedia.push(asset);
+                }
+            }
+            for (const asset of extraMedia) {
+                if (seen.has(asset.id)) continue;
+                seen.add(asset.id);
+                allMedia.push(asset);
+            }
+            const text = chapters.map(scene => scene.content || '').join('\n');
+            const prose = (typeof FormatSystem !== 'undefined')
+                ? FormatSystem.analyzeProse(text)
+                : { chars: String(text || '').replace(/\s/g, '').length, dialogueRatio: 0, avgSentenceChars: 0, duplicateSentenceRatio: 0 };
+            const targetForm = form || (graph && graph.format) || 'text';
+            const target = (typeof FormatSystem !== 'undefined' && profile)
+                ? FormatSystem.formatQualityTarget(targetForm, profile.quality || 'standard')
+                : { bodyChars: 200, mediaCoverage: 0.75, shots: 3 };
+            const imageRoles = allMedia.filter(isImage).map(asset => String(asset.role || 'illustration'));
+            return {
+                graph: graph || {},
+                scenes: chapters,
+                edges,
+                choices: edges.filter(edge => edge.kind === 'choice'),
+                conditionalEdges: edges.filter(edge => Boolean(edge.condition)),
+                variables: (graph && Array.isArray(graph.variables)) ? graph.variables : [],
+                media: allMedia,
+                images: allMedia.filter(isImage),
+                audios: allMedia.filter(isAudio),
+                imageRoles,
+                prose,
+                totalChars: prose.chars,
+                sceneCount: chapters.length,
+                target,
+                profile: profile || {},
+                values: (profile && profile.values) || {},
+            };
+        }
+
+        // ==================== 度量实现 ====================
+
+        const METRICS = {
+            body: (ctx) => ({
+                ok: ctx.totalChars > 0 && ctx.totalChars >= ctx.target.bodyChars * 0.6,
+                warn: ctx.totalChars > 0 && ctx.totalChars < ctx.target.bodyChars,
+                detail: `${ctx.totalChars} / ${ctx.target.bodyChars} 字`,
+                repair: `补正文到 ${ctx.target.bodyChars} 字，优先补场景动作与转折。`,
+            }),
+            titles: (ctx) => {
+                const complete = ctx.scenes.filter(scene => String(scene.title || '').trim() && String(scene.content || '').trim()).length;
+                return {
+                    ok: ctx.sceneCount > 0 && complete === ctx.sceneCount,
+                    warn: complete > 0 && complete < ctx.sceneCount,
+                    detail: `${complete}/${ctx.sceneCount} 场景有标题和正文`,
+                    repair: '给缺标题或缺正文的场景补齐。',
+                };
+            },
+            mainline: (ctx) => {
+                let chain = [];
+                if (typeof FormatSystem !== 'undefined') chain = FormatSystem.mainlineScenes(ctx.graph);
+                return {
+                    ok: chain.length >= 2,
+                    warn: chain.length === 1,
+                    detail: `${chain.length} 个连续主线场景`,
+                    repair: '补一条从入口到结局的连续主线，至少两个场景。',
+                };
+            },
+            rhythm: (ctx) => {
+                const avg = ctx.prose.avgSentenceChars || 0;
+                return {
+                    ok: ctx.totalChars > 0 && avg >= 6 && avg <= 45,
+                    warn: ctx.totalChars > 0 && avg > 45 && avg <= 60,
+                    detail: `${avg} 字/句`,
+                    repair: '拆长句，把平均句长压到 45 字以内。',
+                };
+            },
+            dialogue: (ctx) => {
+                const ratio = ctx.prose.dialogueRatio || 0;
+                return {
+                    ok: ratio >= 0.15,
+                    warn: ratio >= 0.05,
+                    detail: `${Math.round(ratio * 100)}% 引号对白`,
+                    repair: '提高引号对白比例：把旁白改成人物直接说话。',
+                };
+            },
+            image: (ctx) => {
+                const scenes = ctx.scenes.filter(scene => (scene.media || []).some(asset => asset.kind === 'image')).length;
+                const need = Math.ceil(ctx.sceneCount * ctx.target.mediaCoverage);
+                const configured = ctx.values.imageQuality || 0;
+                const coverage = ctx.sceneCount > 0 ? scenes / ctx.sceneCount : 0;
+                return {
+                    ok: ctx.images.length > 0 && scenes >= need && configured >= 50,
+                    warn: ctx.images.length > 0,
+                    detail: `${scenes}/${ctx.sceneCount} 场景有插图 · 目标 ${need} · 输出质量 ${configured}%`,
+                    repair: coverage < ctx.target.mediaCoverage
+                        ? `为缺图场景补插图，目标覆盖 ${Math.round(ctx.target.mediaCoverage * 100)}%。`
+                        : '提高「插图输出质量」到 50% 以上，当前太低会影响成图。',
+                };
+            },
+            caption: (ctx) => {
+                const withInfo = ctx.images.filter(asset => asset.prompt || asset.model || (asset.metadata && asset.metadata.alt)).length;
+                return {
+                    ok: ctx.images.length > 0 && withInfo >= Math.ceil(ctx.images.length * 0.5),
+                    warn: withInfo > 0,
+                    detail: `${withInfo}/${ctx.images.length} 张图有提示词/模型/替代文本`,
+                    repair: '给插图补 prompt、模型或替代文本，保证可复现和无障碍。',
+                };
+            },
+            cover: (ctx) => ({
+                ok: ctx.imageRoles.includes('cover'),
+                warn: false,
+                detail: ctx.imageRoles.includes('cover') ? '有封面图' : '没有封面图',
+                repair: '加一张 role=cover 的封面图。',
+            }),
+            layout: (ctx) => {
+                const withLayout = ctx.scenes.filter(scene => Boolean(scene.layout)).length;
+                return {
+                    ok: ctx.sceneCount > 0 && withLayout >= Math.ceil(ctx.sceneCount * 0.5),
+                    warn: withLayout > 0,
+                    detail: `${withLayout}/${ctx.sceneCount} 场景指定版式`,
+                    repair: '给场景标 image-top / image-full / split 等版式。',
+                };
+            },
+            choice: (ctx) => {
+                const maxPerScene = ctx.choices.length === 0 ? 0 : Math.max.apply(null, Array.from(
+                    ctx.choices.reduce((map, edge) => {
+                        map.set(edge.from, (map.get(edge.from) || 0) + 1);
+                        return map;
+                    }, new Map()).values()
+                ));
+                return {
+                    ok: ctx.choices.length > 0 && ctx.choices.length / Math.max(1, ctx.sceneCount) >= 0.25 && maxPerScene <= 5,
+                    warn: ctx.choices.length > 0,
+                    detail: `${ctx.choices.length} 选择 / ${ctx.sceneCount} 场景 · 单场景最多 ${maxPerScene}`,
+                    repair: '每 4 个场景至少 1 个选择，单场景选项不超过 5 个。',
+                };
+            },
+            ending: (ctx) => {
+                let endings = [];
+                if (typeof FormatSystem !== 'undefined') endings = FormatSystem.endingScenes(ctx.graph);
+                return {
+                    ok: endings.length >= 2,
+                    warn: endings.length === 1,
+                    detail: `${endings.length} 个结局场景`,
+                    repair: '补至少两个可到达结局，形成分支闭环。',
+                };
+            },
+            variable: (ctx) => {
+                let unused = [];
+                if (typeof FormatSystem !== 'undefined') unused = FormatSystem.unusedVariables(ctx.graph);
+                return {
+                    ok: ctx.variables.length > 0 && unused.length === 0,
+                    warn: ctx.variables.length > 0,
+                    detail: `${ctx.variables.length} 个变量 · ${unused.length} 个未使用`,
+                    repair: '让声明的变量参与条件或结果，别只声明不用。',
+                };
+            },
+            condition: (ctx) => ({
+                ok: ctx.conditionalEdges.length > 0,
+                warn: false,
+                detail: `${ctx.conditionalEdges.length} 条条件边`,
+                repair: '给至少一条选择边加 condition，让状态真正分流。',
+            }),
+            save: (ctx) => {
+                const slots = Number(ctx.values.saveSlots || 6);
+                return {
+                    ok: ctx.values.allowBack !== false && slots >= 3,
+                    warn: slots >= 1,
+                    detail: `${slots} 个存档位 · ${ctx.values.allowBack === false ? '禁止回退' : '允许回退'}`,
+                    repair: '开启回退并提供至少 3 个存档位。',
+                };
+            },
+            background: (ctx) => {
+                const scenes = ctx.scenes.filter(scene => (scene.media || []).some(asset => asset.kind === 'image' && roleIn(['background', 'illustration'])(asset))).length;
+                const need = Math.ceil(ctx.sceneCount * Math.max(0.5, ctx.target.mediaCoverage - 0.1));
+                return {
+                    ok: scenes >= need,
+                    warn: scenes > 0,
+                    detail: `${scenes}/${ctx.sceneCount} 场景有背景 · 目标 ${need}`,
+                    repair: '给场景补背景图，优先 16:9 舞台构图。',
+                };
+            },
+            standing: (ctx) => {
+                const scenes = ctx.scenes.filter(scene => (scene.media || []).some(asset => asset.kind === 'image' && asset.role === 'standing')).length;
+                const need = Math.ceil(ctx.sceneCount * 0.4);
+                return {
+                    ok: scenes >= need,
+                    warn: scenes > 0,
+                    detail: `${scenes}/${ctx.sceneCount} 场景有立绘 · 目标 ${need}`,
+                    repair: '给出场场景补角色立绘，保持同一角色造型一致。',
+                };
+            },
+            bgm: (ctx) => {
+                const count = countBy(ctx.audios, asset => asset.role === 'bgm');
+                return {
+                    ok: count > 0,
+                    warn: false,
+                    detail: `${count} 条 BGM`,
+                    repair: '补 BGM，并标注每个场景的情绪。',
+                };
+            },
+            voice: (ctx) => {
+                const count = countBy(ctx.audios, asset => roleIn(['voice', 'voiceover'])(asset));
+                const need = Math.ceil(ctx.sceneCount * 0.3);
+                return {
+                    ok: count >= need,
+                    warn: count > 0,
+                    detail: `${count}/${need} 条语音`,
+                    repair: '先给主线和关键对白配音。',
+                };
+            },
+            cg: (ctx) => {
+                const count = countBy(ctx.images, asset => roleIn(['cg', 'special'])(asset));
+                return {
+                    ok: count >= 1,
+                    warn: false,
+                    detail: `${count} 张 CG`,
+                    repair: '在剧情高点插一张 CG，形成记忆点。',
+                };
+            },
+            shots: (ctx) => ({
+                ok: ctx.sceneCount >= ctx.target.shots,
+                warn: ctx.sceneCount > 0,
+                detail: `${ctx.sceneCount} 镜 / 目标 ${ctx.target.shots}`,
+                repair: `拆镜到 ${ctx.target.shots} 个，长场景拆成 2–3 镜。`,
+            }),
+            visual: (ctx) => {
+                const scenes = ctx.scenes.filter(scene => (scene.media || []).some(asset => asset.kind === 'video' || (asset.kind === 'image' && roleIn(['illustration', 'background', 'cg', 'clip'])(asset)))).length;
+                const need = Math.ceil(ctx.sceneCount * ctx.target.mediaCoverage);
+                return {
+                    ok: scenes >= need,
+                    warn: scenes > 0,
+                    detail: `${scenes}/${ctx.sceneCount} 镜有画面 · 目标 ${need}`,
+                    repair: '给缺画面的镜头补图或短片。',
+                };
+            },
+            subtitle: (ctx) => {
+                const seconds = Number(ctx.values.secondsPerShot || 8);
+                const perSecond = ctx.totalChars / Math.max(1, ctx.sceneCount * seconds);
+                return {
+                    ok: perSecond > 0 && perSecond <= 8,
+                    warn: perSecond > 0 && perSecond <= 11,
+                    detail: `${perSecond.toFixed(1)} 字/秒`,
+                    repair: '降低单镜台词量或延长单镜时长，控制在 10 字/秒以内。',
+                };
+            },
+            audio: (ctx) => {
+                const withAudio = ctx.scenes.filter(scene => (scene.media || []).some(asset => asset.kind === 'audio')).length;
+                const mix = ctx.values.audioMix || 'stereo';
+                return {
+                    ok: withAudio >= Math.ceil(ctx.sceneCount * 0.5) && Boolean(ctx.values.audioMix),
+                    warn: withAudio > 0,
+                    detail: `${withAudio}/${ctx.sceneCount} 镜有声 · 混音 ${mix}`,
+                    repair: '补 BGM 或配音，别让视频只有字幕；并在渲染设置里确认混音方案。',
+                };
+            },
+            motion: (ctx) => {
+                const strength = Number(ctx.values.motionStrength || 0);
+                const encoderConfigured = Boolean(ctx.values.renderer);
+                return {
+                    ok: strength >= 30 && encoderConfigured,
+                    warn: strength > 0 || encoderConfigured,
+                    detail: `镜头运动 ${strength}% · 合成器 ${ctx.values.renderer || '未设置'}`,
+                    repair: !encoderConfigured
+                        ? '在「视频 → 渲染与合成」里选合成器（FFmpeg / WebCodecs / 云端）。'
+                        : '提高镜头运动强度，让分镜有推拉或摇移。',
+                };
+            },
+            assets: (ctx) => {
+                const withAsset = ctx.scenes.filter(scene => (scene.media || []).length > 0).length;
+                return {
+                    ok: withAsset >= Math.ceil(ctx.sceneCount * ctx.target.mediaCoverage),
+                    warn: withAsset > 0,
+                    detail: `${withAsset}/${ctx.sceneCount} 场景有资产`,
+                    repair: '给场景补图、音频或视频资产。',
+                };
+            },
+            quest: (ctx) => {
+                const declared = ctx.variables.filter(variable => /quest|task|任务|目标/.test(String(variable.name || variable.id || ''))).length;
+                return {
+                    ok: declared > 0,
+                    warn: false,
+                    detail: `${declared} 个任务/目标变量`,
+                    repair: '声明一个 quest/task 变量，让玩家知道当前目标。',
+                };
+            },
+            engine: (ctx) => ({
+                ok: Boolean(ctx.values.engine),
+                warn: false,
+                detail: `目标引擎 ${ctx.values.engine || '未设置'}`,
+                repair: '在形态设置里选目标引擎（Godot / Unity / Web）。',
+            }),
+        };
+
+        // ==================== 要素规格 ====================
+
+        const ELEMENT_SPECS = {
+            text: {
+                required: [
+                    { id: 'body', label: '正文体量', weight: 3, metric: 'body' },
+                    { id: 'titles', label: '章节标题与正文', weight: 2, metric: 'titles' },
+                    { id: 'mainline', label: '主线连贯', weight: 2, metric: 'mainline' },
+                    { id: 'rhythm', label: '句子节奏', weight: 1, metric: 'rhythm' },
+                ],
+                optional: [
+                    { id: 'dialogue', label: '人物对白', weight: 1, metric: 'dialogue' },
+                    { id: 'cover', label: '封面图', weight: 1, metric: 'cover' },
+                ],
+            },
+            illustrated: {
+                required: [
+                    { id: 'body', label: '正文体量', weight: 2, metric: 'body' },
+                    { id: 'image', label: '插图覆盖', weight: 3, metric: 'image' },
+                    { id: 'caption', label: '图注与提示词', weight: 2, metric: 'caption' },
+                ],
+                optional: [
+                    { id: 'layout', label: '图文版式', weight: 1, metric: 'layout' },
+                    { id: 'cover', label: '封面图', weight: 1, metric: 'cover' },
+                    { id: 'dialogue', label: '人物对白', weight: 1, metric: 'dialogue' },
+                ],
+            },
+            interactive: {
+                required: [
+                    { id: 'choice', label: '选择出口', weight: 3, metric: 'choice' },
+                    { id: 'ending', label: '可到达结局', weight: 2, metric: 'ending' },
+                    { id: 'variable', label: '状态变量', weight: 2, metric: 'variable' },
+                    { id: 'save', label: '存档与回退', weight: 1, metric: 'save' },
+                ],
+                optional: [
+                    { id: 'condition', label: '条件分支', weight: 2, metric: 'condition' },
+                    { id: 'body', label: '正文体量', weight: 1, metric: 'body' },
+                ],
+            },
+            galgame: {
+                required: [
+                    { id: 'dialogue', label: '对白密度', weight: 2, metric: 'dialogue' },
+                    { id: 'background', label: '背景覆盖', weight: 3, metric: 'background' },
+                    { id: 'standing', label: '立绘覆盖', weight: 2, metric: 'standing' },
+                    { id: 'bgm', label: 'BGM', weight: 1, metric: 'bgm' },
+                ],
+                optional: [
+                    { id: 'voice', label: '语音覆盖', weight: 2, metric: 'voice' },
+                    { id: 'cg', label: 'CG 节点', weight: 1, metric: 'cg' },
+                    { id: 'choice', label: '剧情分支', weight: 1, metric: 'choice' },
+                ],
+            },
+            video: {
+                required: [
+                    { id: 'shots', label: '分镜数量', weight: 3, metric: 'shots' },
+                    { id: 'visual', label: '镜头画面', weight: 3, metric: 'visual' },
+                    { id: 'subtitle', label: '字幕节奏', weight: 2, metric: 'subtitle' },
+                    { id: 'audio', label: '声音设计', weight: 1, metric: 'audio' },
+                ],
+                optional: [
+                    { id: 'motion', label: '镜头运动', weight: 1, metric: 'motion' },
+                    { id: 'body', label: '旁白体量', weight: 1, metric: 'body' },
+                ],
+            },
+            game: {
+                required: [
+                    { id: 'choice', label: '可玩选择', weight: 3, metric: 'choice' },
+                    { id: 'variable', label: '状态系统', weight: 2, metric: 'variable' },
+                    { id: 'ending', label: '结局闭环', weight: 2, metric: 'ending' },
+                    { id: 'assets', label: '场景资产', weight: 2, metric: 'assets' },
+                ],
+                optional: [
+                    { id: 'quest', label: '任务目标', weight: 2, metric: 'quest' },
+                    { id: 'engine', label: '目标引擎', weight: 1, metric: 'engine' },
+                    { id: 'shots', label: '场景规模', weight: 1, metric: 'shots' },
+                ],
+            },
+        };
+
+        // ==================== 评估 ====================
+
+        function statusOf(element, result) {
+            if (result.ok) return 'pass';
+            if (result.warn) return 'warn';
+            return element.kind === 'optional' ? 'skip' : 'fail';
+        }
+
+        function evaluate(form, graph, media, profile) {
+            const spec = ELEMENT_SPECS[form];
+            if (!spec) return null;
+            const ctx = collectContext(graph, media, profile, form);
+            const elements = [];
+            for (const kind of ['required', 'optional']) {
+                for (const raw of spec[kind]) {
+                    const measure = METRICS[raw.metric];
+                    const result = measure ? measure(ctx) : { ok: false, warn: false, detail: '未实现', repair: '' };
+                    elements.push(Object.assign({}, raw, {
+                        kind,
+                        status: statusOf(Object.assign({ kind }, raw), result),
+                        detail: result.detail,
+                        repair: result.repair,
+                    }));
+                }
+            }
+            const total = elements.reduce((sum, item) => sum + (item.kind === 'required' ? item.weight : 0), 0);
+            const earned = elements.reduce((sum, item) => sum + (item.kind === 'required'
+                ? item.weight * (item.status === 'pass' ? 1 : item.status === 'warn' ? 0.5 : 0) : 0), 0);
+            const score = Math.round((earned / Math.max(1, total)) * 100);
+            const failed = elements.filter(item => item.kind === 'required' && item.status !== 'pass');
+            return {
+                form,
+                label: LABELS[form] || form,
+                icon: ICONS[form] || '',
+                score,
+                ready: failed.length === 0,
+                status: failed.length === 0 ? 'ready' : score >= 60 ? 'partial' : 'empty',
+                elements,
+                gaps: failed.map(item => ({
+                    id: item.id, label: item.label, form,
+                    severity: item.status === 'fail' ? 'error' : 'warn',
+                    detail: item.detail, repair: item.repair,
+                })),
+                optionalReady: elements.filter(item => item.kind === 'optional' && item.status === 'pass').length,
+                optionalTotal: elements.filter(item => item.kind === 'optional').length,
+            };
+        }
+
+        /** 跨形态对齐矩阵：同一份内容在六种形态下各缺什么 */
+        function alignmentMatrix(graph, media, profiles) {
+            const profileMap = profiles || {};
+            return ORDER.map(form => {
+                const report = evaluate(form, graph, media, profileMap[form]);
+                return {
+                    form,
+                    label: report.label,
+                    icon: report.icon,
+                    score: report.score,
+                    status: report.status,
+                    ready: report.ready,
+                    missing: report.gaps.map(gap => gap.label),
+                    optional: `${report.optionalReady}/${report.optionalTotal}`,
+                };
+            });
+        }
+
+        /** 按缺口归并成一份可执行的补齐清单 */
+        function repairPlan(reports, limit) {
+            const seen = new Set();
+            const plans = [];
+            for (const report of reports || []) {
+                for (const gap of report.gaps || []) {
+                    const key = `${gap.id}:${gap.repair}`;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    plans.push(Object.assign({}, gap, {
+                        formName: report.label,
+                        priority: gap.severity === 'error' ? 1 : 2,
+                        affectedForms: [report.form],
+                    }));
+                }
+            }
+            plans.sort((a, b) => a.priority - b.priority);
+            return typeof limit === 'number' ? plans.slice(0, limit) : plans;
+        }
+
+        return {
+            ORDER,
+            LABELS,
+            ICONS,
+            ELEMENT_SPECS,
+            collectContext,
+            evaluate,
+            alignmentMatrix,
+            repairPlan,
+        };
+    })();
+
+
+    // ║  模块 30：角色卡规范 / 自定义函数 / 接口契约                       ║
+    // ║  CharacterCards — chara_card_v2 兼容层 + 函数调用 + 持久化           ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module CharacterCards
+     * 参考 SillyTavern chara_card_v2 规范，保留兼容性字段，同时增加：
+     *   - nc_profile：外观 / 声音 / 职能 / 绑定 Agent
+     *   - functions：可注册的触发器函数（注入提示词、写变量、发事件、调用工具）
+     *   - interface：对外暴露的稳定调用契约，供工作流与状态机使用
+     *
+     * 这个模块不依赖 DOM 之外的东西，可在 Node 沙箱中直接测试。
+     */
+
+    const CharacterCards = (() => {
+        const STORAGE_KEY = 'novel_creator_character_cards_v1';
+        const SPEC_NAME = 'chara_card_v2';
+        const SPEC_VERSION = '2.0';
+
+        const TRIGGERS = [
+            { value: 'onEnter', label: '进入场景', description: '场景开始时注入角色状态' },
+            { value: 'preGenerate', label: '生成前', description: '调用模型前补充约束' },
+            { value: 'postGenerate', label: '生成后', description: '生成结束后抽取变量或校验' },
+            { value: 'onChoice', label: '选择时', description: '玩家做出选择时修改状态' },
+            { value: 'onSave', label: '存档时', description: '保存时快照角色状态' },
+        ];
+
+        const ACTIONS = [
+            { value: 'injectPrompt', label: '注入提示词', payload: 'text: string' },
+            { value: 'setVariable', label: '设置变量', payload: 'name: string, value: any' },
+            { value: 'emitEvent', label: '发出事件', payload: 'event: string, data?: object' },
+            { value: 'callTool', label: '调用工具', payload: 'tool: string, args?: object' },
+        ];
+
+        const ROLE_OPTIONS = [
+            { value: 'protagonist', label: '主角' },
+            { value: 'supporting', label: '配角' },
+            { value: 'antagonist', label: '对手' },
+            { value: 'narrator', label: '旁白' },
+            { value: 'agent', label: 'Agent 绑定' },
+        ];
+
+        /** 对外接口契约：调用方只依赖这里定义的形状 */
+        const INTERFACE = {
+            version: '1.0',
+            methods: [
+                { name: 'normalizeCard', input: 'raw: object', output: 'card: object', description: '把任意输入补成完整角色卡' },
+                { name: 'validateCard', input: 'card: object', output: '{ok, errors, warnings}', description: '规范与函数契约校验' },
+                { name: 'buildCardContext', input: 'card: object, options?: object', output: '{system, snippet, variables, functions}', description: '生成可注入 Agent 的上下文' },
+                { name: 'applyFunction', input: 'card: object, trigger: string, context: object', output: 'context: object', description: '执行某个触发器的全部函数' },
+                { name: 'bindToAgent', input: 'card: object, agentKey: string', output: 'card: object', description: '绑定到工作流 Agent' },
+                { name: 'exportCard / importCard', input: 'card | json', output: 'json | card', description: '导入导出（含扩展字段）' },
+            ],
+            events: TRIGGERS.map(trigger => trigger.value),
+            actions: ACTIONS.map(action => action.value),
+        };
+
+        function str(value, fallback) {
+            return typeof value === 'string' ? value : (fallback === undefined ? '' : fallback);
+        }
+
+        function arr(value) {
+            return Array.isArray(value) ? value.slice() : [];
+        }
+
+        function record(value) {
+            return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        }
+
+        function normalizeFunction(raw, index) {
+            const source = record(raw);
+            const id = str(source.id, `fn-${index + 1}`);
+            return {
+                id,
+                name: str(source.name, id),
+                trigger: TRIGGERS.some(item => item.value === source.trigger) ? source.trigger : 'onEnter',
+                action: ACTIONS.some(item => item.value === source.action) ? source.action : 'injectPrompt',
+                payload: record(source.payload),
+                enabled: source.enabled !== false,
+                note: str(source.note, ''),
+            };
+        }
+
+        function defaultCard(name) {
+            const title = str(name, '新角色') || '新角色';
+            return {
+                spec: SPEC_NAME,
+                spec_version: SPEC_VERSION,
+                name: title,
+                description: '',
+                personality: '',
+                scenario: '',
+                first_mes: '',
+                mes_example: '',
+                creator_notes: '',
+                system_prompt: '',
+                post_history_instructions: '',
+                alternate_greetings: [],
+                character_book: { entries: [] },
+                tags: ['novel-creator'],
+                creator: '',
+                character_version: '1.0',
+                extensions: {},
+                nc_profile: {
+                    role: 'supporting',
+                    appearance: '',
+                    voice: { model: '', timbre: '', speed: 1, volume: 0.9 },
+                    visual: { artStyle: '', refImage: '', standing: '' },
+                    bindings: [],
+                    functions: [],
+                    interface: { version: INTERFACE.version },
+                },
+            };
+        }
+
+        function normalizeCard(raw) {
+            const source = record(raw);
+            const base = defaultCard(source.name);
+            const profile = record(source.nc_profile);
+            const baseProfile = base.nc_profile;
+            const functions = arr(profile.functions).map(normalizeFunction);
+            const seen = new Set();
+            const uniqueFunctions = functions.filter(fn => {
+                if (seen.has(fn.id)) return false;
+                seen.add(fn.id);
+                return true;
+            });
+            return Object.assign(base, {
+                spec: str(source.spec, SPEC_NAME),
+                spec_version: str(source.spec_version, SPEC_VERSION),
+                name: str(source.name, base.name) || base.name,
+                description: str(source.description),
+                personality: str(source.personality),
+                scenario: str(source.scenario),
+                first_mes: str(source.first_mes),
+                mes_example: str(source.mes_example),
+                creator_notes: str(source.creator_notes),
+                system_prompt: str(source.system_prompt),
+                post_history_instructions: str(source.post_history_instructions),
+                alternate_greetings: arr(source.alternate_greetings).filter(item => typeof item === 'string'),
+                character_book: record(source.character_book).entries ? source.character_book : base.character_book,
+                tags: arr(source.tags).filter(item => typeof item === 'string'),
+                creator: str(source.creator),
+                character_version: str(source.character_version, '1.0'),
+                extensions: record(source.extensions),
+                nc_profile: Object.assign(baseProfile, {
+                    role: ROLE_OPTIONS.some(item => item.value === profile.role) ? profile.role : baseProfile.role,
+                    appearance: str(profile.appearance),
+                    voice: Object.assign(baseProfile.voice, record(profile.voice)),
+                    visual: Object.assign(baseProfile.visual, record(profile.visual)),
+                    bindings: arr(profile.bindings).filter(item => typeof item === 'string'),
+                    functions: uniqueFunctions,
+                    interface: Object.assign(baseProfile.interface, record(profile.interface)),
+                }),
+            });
+        }
+
+        function validateCard(raw) {
+            const card = normalizeCard(raw);
+            const errors = [];
+            const warnings = [];
+            if (card.spec !== SPEC_NAME) errors.push(`spec 应为 "${SPEC_NAME}"，实际为 "${card.spec}"`);
+            if (typeof card.spec_version !== 'string') errors.push('spec_version 应为字符串');
+            if (!card.name.trim()) errors.push('name 不能为空');
+            if (card.description.length < 20) warnings.push('description 少于 20 字，角色动机可能不够明确');
+            if (!card.first_mes.trim()) warnings.push('first_mes 为空，首次出场会缺少台词');
+
+            const seen = new Set();
+            for (const fn of card.nc_profile.functions) {
+                if (seen.has(fn.id)) errors.push(`函数 id 重复: ${fn.id}`);
+                seen.add(fn.id);
+                if (!fn.name.trim()) errors.push(`函数 ${fn.id} 缺少 name`);
+                if (fn.action === 'setVariable' && !str(fn.payload.name).trim()) errors.push(`函数 ${fn.id} 需要 payload.name`);
+                if (fn.action === 'injectPrompt' && !str(fn.payload.text).trim()) errors.push(`函数 ${fn.id} 需要 payload.text`);
+                if (fn.action === 'callTool' && !str(fn.payload.tool).trim()) errors.push(`函数 ${fn.id} 需要 payload.tool`);
+                if (fn.action === 'emitEvent' && !str(fn.payload.event).trim()) errors.push(`函数 ${fn.id} 需要 payload.event`);
+            }
+            return { ok: errors.length === 0, errors, warnings, card };
+        }
+
+        /**
+         * 按指定触发器收集注入片段，供工作流在生成前拼接提示词。
+         * 返回纯文本；没有匹配函数时返回空串。
+         */
+        function injectionFor(raw, trigger, prefix) {
+            const card = normalizeCard(raw);
+            const ctx = applyFunction(card, trigger, { prompt: '', variables: {}, events: [], toolCalls: [] });
+            if (!ctx.prompt) return '';
+            const label = prefix === undefined ? `【${card.name}·${trigger}补充】` : String(prefix);
+            return `${label}\n${ctx.prompt}`;
+        }
+
+        /** 生成可注入 Agent 的上下文；不修改原卡 */
+        function buildCardContext(raw, options) {
+            const card = normalizeCard(raw);
+            const opts = options || {};
+            const maxChars = opts.maxChars === undefined ? 1200 : Math.max(100, Number(opts.maxChars) || 1200);
+            const parts = [];
+            parts.push(`【角色】${card.name}（${card.nc_profile.role}）`);
+            if (card.description) parts.push(`设定：${card.description}`);
+            if (card.personality) parts.push(`性格：${card.personality}`);
+            if (card.nc_profile.appearance) parts.push(`外貌：${card.nc_profile.appearance}`);
+            if (card.scenario) parts.push(`场景：${card.scenario}`);
+            if (card.system_prompt) parts.push(`约束：${card.system_prompt}`);
+            let snippet = parts.join('\n');
+            if (snippet.length > maxChars) snippet = snippet.slice(0, maxChars) + '…';
+            const variables = {};
+            for (const fn of card.nc_profile.functions) {
+                if (fn.action === 'setVariable' && fn.payload.name) variables[fn.payload.name] = fn.payload.value;
+            }
+            const functions = card.nc_profile.functions.map(fn => ({
+                id: fn.id,
+                trigger: fn.trigger,
+                action: fn.action,
+            }));
+            return {
+                cardId: card.name,
+                system: card.system_prompt,
+                snippet,
+                variables,
+                functions,
+                bindings: card.nc_profile.bindings.slice(),
+            };
+        }
+
+        /** 执行某个触发器的函数；context 会被就地更新并返回 */
+        function applyFunction(raw, trigger, context) {
+            const card = normalizeCard(raw);
+            const ctx = context && typeof context === 'object' ? context : {};
+            ctx.prompt = typeof ctx.prompt === 'string' ? ctx.prompt : '';
+            ctx.variables = record(ctx.variables);
+            ctx.events = Array.isArray(ctx.events) ? ctx.events : [];
+            ctx.toolCalls = Array.isArray(ctx.toolCalls) ? ctx.toolCalls : [];
+            for (const fn of card.nc_profile.functions) {
+                if (!fn.enabled || fn.trigger !== trigger) continue;
+                if (fn.action === 'injectPrompt') {
+                    ctx.prompt += (ctx.prompt ? '\n' : '') + str(fn.payload.text);
+                } else if (fn.action === 'setVariable' && fn.payload.name) {
+                    ctx.variables[fn.payload.name] = fn.payload.value;
+                } else if (fn.action === 'emitEvent') {
+                    ctx.events.push({ event: fn.payload.event, data: fn.payload.data || {}, card: card.name });
+                } else if (fn.action === 'callTool') {
+                    ctx.toolCalls.push({ tool: fn.payload.tool, args: fn.payload.args || {}, card: card.name });
+                }
+            }
+            return ctx;
+        }
+
+        function bindToAgent(raw, agentKey) {
+            const card = normalizeCard(raw);
+            if (agentKey && !card.nc_profile.bindings.includes(agentKey)) {
+                card.nc_profile.bindings.push(agentKey);
+            }
+            return card;
+        }
+
+        function exportCard(raw) {
+            return JSON.stringify(normalizeCard(raw), null, 2);
+        }
+
+        function importCard(json) {
+            const parsed = typeof json === 'string' ? JSON.parse(json) : json;
+            return normalizeCard(parsed);
+        }
+
+        function loadCards() {
+            try {
+                if (typeof localStorage === 'undefined') return [];
+                const raw = localStorage.getItem(STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed.map(normalizeCard) : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function saveCards(cards) {
+            try {
+                if (typeof localStorage === 'undefined') return false;
+                const list = (Array.isArray(cards) ? cards : []).map(normalizeCard);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function cardsForRole(cards, role) {
+            return (Array.isArray(cards) ? cards : []).filter(card => normalizeCard(card).nc_profile.role === role);
+        }
+
+        function cardsForAgent(cards, agentKey) {
+            return (Array.isArray(cards) ? cards : []).filter(card => normalizeCard(card).nc_profile.bindings.includes(agentKey));
+        }
+
+        return {
+            STORAGE_KEY,
+            SPEC_NAME,
+            SPEC_VERSION,
+            TRIGGERS,
+            ACTIONS,
+            ROLE_OPTIONS,
+            INTERFACE,
+            defaultCard,
+            normalizeCard,
+            validateCard,
+            buildCardContext,
+            injectionFor,
+            applyFunction,
+            bindToAgent,
+            exportCard,
+            importCard,
+            loadCards,
+            saveCards,
+            cardsForRole,
+            cardsForAgent,
+        };
+    })();
+
+
     // ║  模块 08：互动映射管理器                                          ║
     // ║  MappingManager — 互动结果 <-> 章节号的持久化映射                 ║
     // ╚══════════════════════════════════════════════════════════════════╝
@@ -4096,6 +6389,534 @@
 
 
     // ╔══════════════════════════════════════════════════════════════════╗
+
+    // ║  模块 27：统一资源目录与多模型路由                                 ║
+    // ║  ResourceHub — 供应商目录 / 部署归一化 / 回退 / 冷却 / 并发池 / 记账 ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module ResourceHub
+     * 把文本、图像、音频、视频统一成“部署（deployment）”，节点只描述能力，
+     * 供应商差异收敛在目录与协议适配器里。
+     *
+     * 路由策略（确定性）：
+     *   优先级 → 当前并发 → 成功率 → 最近延迟
+     * 失败按指数退避进入冷却；一次请求内自动尝试下一个部署。
+     */
+
+    const ResourceHub = (() => {
+        const KIND_LABELS = { text: '文本', image: '图像', audio: '音频', video: '视频' };
+        const KINDS = ['text', 'image', 'audio', 'video'];
+
+        const TEXT_PRESETS = [
+            { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', path: '/chat/completions', models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini'], note: '官方 OpenAI；也适用于任何兼容端点', requiresKey: true },
+            { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', path: '/chat/completions', models: ['deepseek-chat', 'deepseek-reasoner'], note: '中文长文性价比高', requiresKey: true },
+            { id: 'moonshot', name: 'Moonshot', baseUrl: 'https://api.moonshot.cn/v1', path: '/chat/completions', models: ['kimi-k2-0711-preview', 'moonshot-v1-128k'], note: '长上下文', requiresKey: true },
+            { id: 'glm', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', path: '/chat/completions', models: ['glm-4.5', 'glm-4-plus', 'glm-4-flash'], note: '国内直连', requiresKey: true },
+            { id: 'siliconflow', name: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', path: '/chat/completions', models: ['deepseek-ai/DeepSeek-V3', 'Qwen/Qwen2.5-72B-Instruct'], note: '聚合多家开源模型', requiresKey: true },
+            { id: 'qwen', name: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', path: '/chat/completions', models: ['qwen-max', 'qwen-plus', 'qwen-turbo'], note: '阿里云 DashScope 兼容模式', requiresKey: true },
+            { id: 'minimax', name: 'MiniMax', baseUrl: 'https://api.minimax.chat/v1', path: '/text/chatcompletion_v2', models: ['MiniMax-Text-01', 'abab6.5s-chat'], note: '文本与多模态同一账号', requiresKey: true },
+            { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', path: '/chat/completions', models: ['anthropic/claude-sonnet-4', 'google/gemini-2.5-pro', 'deepseek/deepseek-chat'], note: '一个 Key 路由多家模型', requiresKey: true },
+            { id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', path: '/chat/completions', models: ['llama-3.3-70b-versatile', 'mixtral-8x7b-32768'], note: '低延迟推理', requiresKey: true },
+            { id: 'mistral', name: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', path: '/chat/completions', models: ['mistral-large-latest', 'mistral-small-latest'], note: '欧洲合规', requiresKey: true },
+            { id: 'ollama', name: 'Ollama', baseUrl: 'http://localhost:11434/v1', path: '/chat/completions', models: ['qwen2.5:14b', 'llama3.1:8b'], note: '本地模型，无需 Key', requiresKey: false },
+            { id: 'lmstudio', name: 'LM Studio', baseUrl: 'http://localhost:1234/v1', path: '/chat/completions', models: ['local-model'], note: '本地 OpenAI 兼容服务', requiresKey: false },
+            { id: 'pollinations', name: 'Pollinations', baseUrl: 'https://text.pollinations.ai', path: '/openai', models: ['openai', 'mistral'], note: '免 Key 公共端点，稳定性有限', requiresKey: false },
+            { id: 'custom', name: '自定义兼容端点', baseUrl: 'https://example.com/v1', path: '/chat/completions', models: ['your-model'], note: '任何 OpenAI 兼容服务', requiresKey: true },
+        ];
+
+        const IMAGE_PRESETS = [
+            { id: 'openai-image', name: 'OpenAI 图像', baseUrl: 'https://api.openai.com/v1', path: '/images/generations', models: ['gpt-image-1', 'dall-e-3'], note: 'gpt-image-1 支持编辑与透明', requiresKey: true },
+            { id: 'siliconflow-image', name: 'SiliconFlow 图像', baseUrl: 'https://api.siliconflow.cn/v1', path: '/images/generations', models: ['black-forest-labs/FLUX.1-schnell', 'Kwai-Kolors/Kolors'], note: 'FLUX / Kolors', requiresKey: true },
+            { id: 'ark-image', name: '火山方舟图像', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', path: '/images/generations', models: ['doubao-seedream-3-0-t2i'], note: '豆包 Seedream', requiresKey: true },
+            { id: 'minimax-image', name: 'MiniMax 图像', baseUrl: 'https://api.minimax.chat/v1', path: '/image_generation', models: ['image-01'], note: '与文本共用 Key', requiresKey: true },
+            { id: 'pollinations-image', name: 'Pollinations 图像', baseUrl: 'https://image.pollinations.ai', path: '/prompt', models: ['flux', 'turbo'], note: '免 Key，适合草稿', requiresKey: false },
+            { id: 'comfyui', name: 'ComfyUI', baseUrl: 'http://localhost:8188', path: '/prompt', models: ['workflow'], note: '本地工作流，节点参数最灵活', requiresKey: false },
+            { id: 'sdwebui', name: 'SD WebUI', baseUrl: 'http://localhost:7860', path: '/sdapi/v1/txt2img', models: ['sd-xl'], note: '本地 Stable Diffusion', requiresKey: false },
+            { id: 'stability', name: 'Stability AI', baseUrl: 'https://api.stability.ai/v2beta', path: '/stable-image/generate/core', models: ['sd3.5-large', 'sd3.5-medium'], note: '官方 Stable Diffusion', requiresKey: true },
+        ];
+
+        const AUDIO_PRESETS = [
+            { id: 'openai-tts', name: 'OpenAI TTS', baseUrl: 'https://api.openai.com/v1', path: '/audio/speech', models: ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'], note: '多语言语音', requiresKey: true },
+            { id: 'elevenlabs', name: 'ElevenLabs', baseUrl: 'https://api.elevenlabs.io/v1', path: '/text-to-speech', models: ['eleven_multilingual_v2', 'eleven_turbo_v2_5'], note: '角色音色克隆', requiresKey: true },
+            { id: 'minimax-speech', name: 'MiniMax 语音', baseUrl: 'https://api.minimax.chat/v1', path: '/t2a_v2', models: ['speech-02-hd', 'speech-02-turbo'], note: '中文角色音色丰富', requiresKey: true },
+            { id: 'siliconflow-audio', name: 'SiliconFlow 语音', baseUrl: 'https://api.siliconflow.cn/v1', path: '/audio/speech', models: ['FunAudioLLM/CosyVoice2-0.5B'], note: '开源 CosyVoice', requiresKey: true },
+            { id: 'azure-speech', name: 'Azure 语音', baseUrl: 'https://eastasia.tts.speech.microsoft.com', path: '/cognitiveservices/v1', models: ['zh-CN-XiaoxiaoNeural'], note: '企业级 TTS', requiresKey: true },
+            { id: 'fish-audio', name: 'Fish Audio', baseUrl: 'https://api.fish.audio/v1', path: '/tts', models: ['fish-speech-1.5'], note: '声音克隆', requiresKey: true },
+        ];
+
+        const VIDEO_PRESETS = [
+            { id: 'minimax-video', name: 'MiniMax 海螺', baseUrl: 'https://api.minimax.chat/v1', path: '/video_generation', models: ['video-01', 'T2V-01'], note: '文生视频 / 图生视频', requiresKey: true },
+            { id: 'ark-video', name: '火山方舟视频', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', path: '/contents/generations/tasks', models: ['doubao-seedance-1-0-pro'], note: 'Seedance', requiresKey: true },
+            { id: 'runway', name: 'Runway', baseUrl: 'https://api.dev.runwayml.com/v1', path: '/image_to_video', models: ['gen4_turbo'], note: '镜头运动控制强', requiresKey: true },
+            { id: 'kling', name: '可灵 Kling', baseUrl: 'https://api.klingai.com/v1', path: '/videos/text2video', models: ['kling-v2'], note: '国内视频生成', requiresKey: true },
+            { id: 'luma', name: 'Luma', baseUrl: 'https://api.lumalabs.ai/dream-machine/v1', path: '/generations', models: ['ray-2'], note: 'Dream Machine', requiresKey: true },
+            { id: 'pika', name: 'Pika', baseUrl: 'https://api.pika.art/v1', path: '/generate', models: ['pika-2.0'], note: '短视频风格化', requiresKey: true },
+        ];
+
+        const DEFAULT_ROUTER = {
+            cooldownBaseMs: 30000,
+            cooldownMaxMs: 600000,
+            defaultConcurrency: 2,
+            defaultTimeoutMs: 120000,
+        };
+
+        function num(value, fallback) {
+            const parsed = typeof value === 'number' ? value : Number(value);
+            return Number.isFinite(parsed) ? parsed : fallback;
+        }
+
+        function str(value, fallback) {
+            return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
+        }
+
+        function joinUrl(baseUrl, path) {
+            if (!path) return String(baseUrl || '');
+            if (/^https?:\/\//i.test(path)) return path;
+            const base = String(baseUrl || '').replace(/\/+$/, '');
+            const suffix = String(path).startsWith('/') ? path : `/${path}`;
+            return `${base}${suffix}`;
+        }
+
+        function normalizeDeployment(raw, index) {
+            const source = raw && typeof raw === 'object' ? raw : {};
+            const kind = KINDS.includes(source.kind) ? source.kind : (KINDS.includes(source.type) ? source.type : 'text');
+            return {
+                id: str(source.id, `${kind}-${index === undefined ? 0 : index}`),
+                kind,
+                provider: str(source.provider, str(source.source, 'custom')),
+                name: str(source.name, str(source.provider, str(source.source, '自定义'))),
+                baseUrl: str(source.baseUrl, str(source.apiUrl, '')),
+                path: str(source.path, kind === 'text' ? '/chat/completions' : ''),
+                model: str(source.model, ''),
+                apiKey: str(source.apiKey, str(source.key, '')),
+                protocol: str(source.protocol, kind === 'text' ? 'openai-chat' : kind),
+                priority: num(source.priority, index === undefined ? 100 : index),
+                concurrency: Math.max(1, Math.round(num(source.concurrency, DEFAULT_ROUTER.defaultConcurrency))),
+                rpm: Math.max(0, Math.round(num(source.rpm, 0))),
+                timeoutMs: Math.max(1000, Math.round(num(source.timeoutMs, DEFAULT_ROUTER.defaultTimeoutMs))),
+                enabled: source.enabled !== false,
+                tags: Array.isArray(source.tags) ? source.tags.slice() : [],
+                note: str(source.note, ''),
+            };
+        }
+
+        function catalog() {
+            return {
+                text: TEXT_PRESETS.map((preset) => Object.assign({ kind: 'text' }, preset)),
+                image: IMAGE_PRESETS.map((preset) => Object.assign({ kind: 'image' }, preset)),
+                audio: AUDIO_PRESETS.map((preset) => Object.assign({ kind: 'audio' }, preset)),
+                video: VIDEO_PRESETS.map((preset) => Object.assign({ kind: 'video' }, preset)),
+            };
+        }
+
+        function presetById(kind, id) {
+            const group = catalog()[kind] || [];
+            return group.find((preset) => preset.id === id) || null;
+        }
+
+        /**
+         * 把旧版 CONFIG.apiConfigs 归一化成部署列表。
+         * 旧配置字段：{ type, source, apiUrl, key, model, timeout, mode }
+         */
+        function deploymentsFromApiConfigs(apiConfigs) {
+            const list = [];
+            if (!apiConfigs || typeof apiConfigs !== 'object') return list;
+            let index = 0;
+            for (const [id, config] of Object.entries(apiConfigs)) {
+                if (!config || typeof config !== 'object') continue;
+                const kind = KINDS.includes(config.type) ? config.type : 'text';
+                const preset = presetById(kind, config.source);
+                list.push(normalizeDeployment({
+                    id,
+                    kind,
+                    provider: config.source || 'custom',
+                    name: config.name || (preset ? preset.name : id),
+                    baseUrl: config.apiUrl || (preset ? preset.baseUrl : ''),
+                    path: config.path || (preset ? preset.path : ''),
+                    model: config.model || (preset ? preset.models[0] : ''),
+                    apiKey: config.key || config.apiKey || '',
+                    priority: config.priority === undefined ? index : config.priority,
+                    concurrency: config.concurrency,
+                    rpm: config.rpm,
+                    timeoutMs: config.timeout,
+                    enabled: config.enabled !== false,
+                    tags: config.tags,
+                    note: config.note || '',
+                }, index));
+                index += 1;
+            }
+            return list;
+        }
+
+        function mergeDeployments(deployments, overrides) {
+            const map = new Map();
+            for (const deployment of deployments || []) {
+                map.set(deployment.id, normalizeDeployment(deployment));
+            }
+            for (const override of overrides || []) {
+                if (!override || !override.id) continue;
+                const current = map.get(override.id);
+                if (current) {
+                    map.set(override.id, normalizeDeployment(Object.assign({}, current, override)));
+                } else {
+                    map.set(override.id, normalizeDeployment(override));
+                }
+            }
+            return Array.from(map.values());
+        }
+
+        function buildHeaders(deployment) {
+            const headers = { 'Content-Type': 'application/json' };
+            if (deployment.apiKey) headers.Authorization = `Bearer ${deployment.apiKey}`;
+            if (deployment.provider === 'openrouter') {
+                headers['HTTP-Referer'] = 'https://github.com/nosay137/novel-creator';
+                headers['X-Title'] = 'Novel Creator Studio';
+            }
+            return headers;
+        }
+
+        function buildChatRequest(deployment, message, overrides) {
+            const extra = overrides || {};
+            const body = Object.assign({
+                model: deployment.model,
+                messages: [{ role: 'user', content: String(message || '') }],
+            }, extra);
+            return {
+                url: joinUrl(deployment.baseUrl, deployment.path || '/chat/completions'),
+                headers: buildHeaders(deployment),
+                body,
+            };
+        }
+
+        async function callChat(deployment, message, options) {
+            const opts = options || {};
+            const fetchImpl = opts.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+            if (typeof fetchImpl !== 'function') throw new Error('当前环境没有 fetch');
+            const request = buildChatRequest(deployment, message, opts.overrides);
+            const response = await fetchImpl(request.url, {
+                method: 'POST',
+                headers: request.headers,
+                body: JSON.stringify(request.body),
+                signal: opts.signal,
+            });
+            if (!response.ok) {
+                const text = await response.text();
+                throw new Error(`HTTP ${response.status}: ${String(text || '').slice(0, 300)}`);
+            }
+            const data = await response.json();
+            const text = data && data.choices && data.choices[0]
+                ? (data.choices[0].message ? data.choices[0].message.content : data.choices[0].text)
+                : (data && data.output ? data.output.text : '');
+            if (!text) throw new Error('响应中没有可用文本');
+            return String(text);
+        }
+
+        async function probeDeployment(deployment, options) {
+            const opts = options || {};
+            if (deployment.kind !== 'text') {
+                return { ok: true, skipped: true, latencyMs: 0, message: `${KIND_LABELS[deployment.kind]}供应商请用生成节点实测` };
+            }
+            const fetchImpl = opts.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+            if (typeof fetchImpl !== 'function') return { ok: false, latencyMs: 0, message: '当前环境没有 fetch' };
+            const started = Date.now();
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), deployment.timeoutMs || 10000) : null;
+            try {
+                const request = buildChatRequest(deployment, 'ping', { max_tokens: 1 });
+                const response = await fetchImpl(request.url, {
+                    method: 'POST',
+                    headers: request.headers,
+                    body: JSON.stringify(request.body),
+                    signal: controller ? controller.signal : undefined,
+                });
+                const latencyMs = Date.now() - started;
+                if (response.status >= 500) {
+                    return { ok: false, status: response.status, latencyMs, message: `HTTP ${response.status}` };
+                }
+                return { ok: true, status: response.status, latencyMs, message: `端点可达 · ${latencyMs}ms` };
+            } catch (error) {
+                return { ok: false, latencyMs: Date.now() - started, message: error && error.message ? error.message : String(error) };
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        }
+
+        function abortError() {
+            const error = new Error('请求已中断');
+            error.name = 'AbortError';
+            return error;
+        }
+
+        class ModelRouter {
+            constructor(options) {
+                const opts = options || {};
+                this.deployments = (opts.deployments || []).map((item, index) => normalizeDeployment(item, index));
+                this.defaults = Object.assign({}, DEFAULT_ROUTER, opts.defaults || {});
+                this._now = typeof opts.now === 'function' ? opts.now : () => Date.now();
+                this._sleep = typeof opts.sleep === 'function' ? opts.sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+                this._stats = new Map();
+            }
+
+            _statsFor(id) {
+                if (!this._stats.has(id)) {
+                    this._stats.set(id, {
+                        active: 0,
+                        queue: [],
+                        calls: 0,
+                        ok: 0,
+                        fail: 0,
+                        consecutiveFailures: 0,
+                        cooldownUntil: 0,
+                        lastError: '',
+                        lastLatencyMs: 0,
+                        latencies: [],
+                        requestTimes: [],
+                    });
+                }
+                return this._stats.get(id);
+            }
+
+            list() {
+                return this.deployments.slice();
+            }
+
+            add(deployment) {
+                const normalized = normalizeDeployment(deployment, this.deployments.length);
+                this.deployments.push(normalized);
+                return normalized;
+            }
+
+            remove(id) {
+                const index = this.deployments.findIndex((item) => item.id === id);
+                if (index >= 0) this.deployments.splice(index, 1);
+                this._stats.delete(id);
+                return index >= 0;
+            }
+
+            setEnabled(id, enabled) {
+                const deployment = this.deployments.find((item) => item.id === id);
+                if (!deployment) return false;
+                deployment.enabled = Boolean(enabled);
+                return true;
+            }
+
+            setPriority(id, priority) {
+                const deployment = this.deployments.find((item) => item.id === id);
+                if (!deployment) return false;
+                deployment.priority = num(priority, deployment.priority);
+                return true;
+            }
+
+            cooldownRemaining(deployment) {
+                const stats = this._statsFor(deployment.id);
+                return Math.max(0, stats.cooldownUntil - this._now());
+            }
+
+            candidates(request) {
+                const req = request || {};
+                const kind = req.kind || 'text';
+                const model = req.model ? String(req.model).toLowerCase() : '';
+                const tags = Array.isArray(req.tags) ? req.tags : [];
+                const exclude = new Set(req.exclude || []);
+                return this.deployments
+                    .filter((deployment) => deployment.enabled && deployment.kind === kind && !exclude.has(deployment.id))
+                    .filter((deployment) => {
+                        if (!model) return true;
+                        return deployment.model.toLowerCase() === model || deployment.model.toLowerCase().includes(model);
+                    })
+                    .filter((deployment) => {
+                        if (tags.length === 0) return true;
+                        return tags.every((tag) => deployment.tags.includes(tag));
+                    })
+                    .filter((deployment) => this.cooldownRemaining(deployment) === 0)
+                    .sort((a, b) => {
+                        if (a.priority !== b.priority) return a.priority - b.priority;
+                        const sa = this._statsFor(a.id);
+                        const sb = this._statsFor(b.id);
+                        if (sa.active !== sb.active) return sa.active - sb.active;
+                        const ra = sa.ok / Math.max(1, sa.ok + sa.fail);
+                        const rb = sb.ok / Math.max(1, sb.ok + sb.fail);
+                        if (ra !== rb) return rb - ra;
+                        return a.id.localeCompare(b.id);
+                    });
+            }
+
+            async _acquire(deployment, signal) {
+                const stats = this._statsFor(deployment.id);
+                if (signal && signal.aborted) throw abortError();
+
+                if (deployment.rpm > 0) {
+                    while (true) {
+                        const now = this._now();
+                        stats.requestTimes = stats.requestTimes.filter((time) => now - time < 60000);
+                        if (stats.requestTimes.length < deployment.rpm) break;
+                        const wait = Math.max(50, 60000 - (now - stats.requestTimes[0]));
+                        await this._sleep(wait);
+                    }
+                }
+
+                const takeSlot = () => {
+                    stats.active += 1;
+                    stats.requestTimes.push(this._now());
+                    let released = false;
+                    return () => {
+                        if (released) return;
+                        released = true;
+                        stats.active = Math.max(0, stats.active - 1);
+                        const next = stats.queue.shift();
+                        if (next) next();
+                    };
+                };
+
+                if (stats.active < deployment.concurrency) return takeSlot();
+
+                return new Promise((resolve, reject) => {
+                    let settled = false;
+                    const waiter = () => {
+                        if (settled) return;
+                        settled = true;
+                        resolve(takeSlot());
+                    };
+                    stats.queue.push(waiter);
+                    if (signal) {
+                        const onAbort = () => {
+                            if (settled) return;
+                            settled = true;
+                            const index = stats.queue.indexOf(waiter);
+                            if (index >= 0) stats.queue.splice(index, 1);
+                            reject(abortError());
+                        };
+                        signal.addEventListener('abort', onAbort, { once: true });
+                    }
+                });
+            }
+
+            recordSuccess(deployment, latencyMs) {
+                const stats = this._statsFor(deployment.id);
+                stats.calls += 1;
+                stats.ok += 1;
+                stats.consecutiveFailures = 0;
+                stats.cooldownUntil = 0;
+                stats.lastError = '';
+                stats.lastLatencyMs = latencyMs;
+                stats.latencies.push(latencyMs);
+                if (stats.latencies.length > 30) stats.latencies.shift();
+            }
+
+            recordFailure(deployment, error, latencyMs) {
+                const stats = this._statsFor(deployment.id);
+                stats.calls += 1;
+                stats.fail += 1;
+                stats.consecutiveFailures += 1;
+                stats.lastLatencyMs = latencyMs;
+                stats.lastError = error && error.message ? error.message : String(error);
+                const exponent = Math.min(8, stats.consecutiveFailures - 1);
+                const backoff = Math.min(this.defaults.cooldownMaxMs, this.defaults.cooldownBaseMs * Math.pow(2, exponent));
+                stats.cooldownUntil = this._now() + backoff;
+            }
+
+            /**
+             * 依次尝试候选部署。handler(deployment, ctx) 返回结果。
+             * 返回 { value, deployment, attempts }；全部失败时抛出带 attempts 的错误。
+             */
+            async run(request, handler, options) {
+                const opts = options || {};
+                const candidates = opts.candidates || this.candidates(request);
+                if (candidates.length === 0) {
+                    const error = new Error(`没有可用的${KIND_LABELS[(request && request.kind) || 'text']}部署`);
+                    error.attempts = [];
+                    throw error;
+                }
+                const attempts = [];
+                for (const deployment of candidates) {
+                    if (opts.signal && opts.signal.aborted) throw abortError();
+                    const release = await this._acquire(deployment, opts.signal);
+                    const started = this._now();
+                    try {
+                        const value = await handler(deployment, { signal: opts.signal, attempt: attempts.length + 1 });
+                        this.recordSuccess(deployment, this._now() - started);
+                        return { value, deployment, attempts };
+                    } catch (error) {
+                        if (error && error.name === 'AbortError') throw error;
+                        this.recordFailure(deployment, error, this._now() - started);
+                        attempts.push({ id: deployment.id, provider: deployment.provider, error: error && error.message ? error.message : String(error) });
+                    } finally {
+                        release();
+                    }
+                }
+                const error = new Error(`全部 ${attempts.length} 个部署失败：${attempts.map((item) => item.id).join(' → ')}`);
+                error.attempts = attempts;
+                throw error;
+            }
+
+            async chat(message, options) {
+                const opts = options || {};
+                return this.run(Object.assign({ kind: 'text' }, opts.request || {}), (deployment, ctx) => callChat(deployment, message, {
+                    fetchImpl: opts.fetchImpl,
+                    overrides: opts.overrides,
+                    signal: ctx.signal,
+                }), opts);
+            }
+
+            snapshot() {
+                return this.deployments.map((deployment) => {
+                    const stats = this._statsFor(deployment.id);
+                    const sorted = stats.latencies.slice().sort((a, b) => a - b);
+                    const p50 = sorted.length === 0 ? 0 : sorted[Math.floor(sorted.length / 2)];
+                    return {
+                        id: deployment.id,
+                        name: deployment.name,
+                        kind: deployment.kind,
+                        provider: deployment.provider,
+                        model: deployment.model,
+                        baseUrl: deployment.baseUrl,
+                        enabled: deployment.enabled,
+                        priority: deployment.priority,
+                        concurrency: deployment.concurrency,
+                        active: stats.active,
+                        queued: stats.queue.length,
+                        calls: stats.calls,
+                        ok: stats.ok,
+                        fail: stats.fail,
+                        successRate: stats.calls === 0 ? null : Math.round((stats.ok / stats.calls) * 100),
+                        consecutiveFailures: stats.consecutiveFailures,
+                        cooldownMs: this.cooldownRemaining(deployment),
+                        lastLatencyMs: stats.lastLatencyMs,
+                        p50LatencyMs: p50,
+                        lastError: stats.lastError,
+                    };
+                });
+            }
+
+            resetStats() {
+                this._stats.clear();
+            }
+        }
+
+        function createRouter(apiConfigs, overrides) {
+            return new ModelRouter({ deployments: mergeDeployments(deploymentsFromApiConfigs(apiConfigs), overrides) });
+        }
+
+        return {
+            KIND_LABELS,
+            KINDS,
+            DEFAULT_ROUTER,
+            catalog,
+            presetById,
+            normalizeDeployment,
+            deploymentsFromApiConfigs,
+            mergeDeployments,
+            buildHeaders,
+            buildChatRequest,
+            callChat,
+            probeDeployment,
+            ModelRouter,
+            createRouter,
+            joinUrl,
+        };
+    })();
+
 
     // ║  模块 13：前置检测                                               ║
     // ║  PreCheck — 运行前环境验证（状态书 / 配置 / API 连通性）          ║
@@ -7312,6 +10133,170 @@
         .nc-label--muted { color:#aaa; display:block; }
         /* 橙黄色警告提示（未检测到角色卡） */
         .nc-text--warning-tip { color:#ffaa00; font-size:13px; margin-top:4px; }
+
+        /* ══════════════════════════════════════════════════════════════
+           专业工作室 / StudioPanel
+           ══════════════════════════════════════════════════════════════ */
+        .nc-studio-overlay { z-index:100300; display:flex; align-items:center; justify-content:center; padding:20px; animation:nc-fade-in .2s ease both; }
+        .nc-studio {
+            width:min(1280px, 96vw);
+            max-height:92vh;
+            display:flex;
+            flex-direction:column;
+            background:linear-gradient(160deg,#151926 0%,#0d1020 100%);
+            border:1px solid rgba(102,126,234,.45);
+            border-radius:14px;
+            box-shadow:0 30px 90px rgba(0,0,0,.65);
+            color:#e6e9f2;
+            overflow:hidden;
+        }
+        .nc-studio-head { display:flex; align-items:center; gap:16px; padding:14px 18px; border-bottom:1px solid rgba(255,255,255,.1); flex-wrap:wrap; }
+        .nc-studio-title { display:flex; align-items:center; gap:10px; margin-right:auto; }
+        .nc-studio-mark { font-size:26px; }
+        .nc-studio-title-main { font-size:16px; font-weight:700; letter-spacing:.5px; }
+        .nc-studio-title-sub { font-size:11px; color:#8b93a7; margin-top:2px; }
+        .nc-studio-tabs { display:flex; gap:6px; background:rgba(0,0,0,.25); padding:4px; border-radius:9px; overflow-x:auto; max-width:100%; scrollbar-width:thin; }
+        .nc-studio-tabs::-webkit-scrollbar { height:5px; }
+        .nc-studio-tabs::-webkit-scrollbar-thumb { background:rgba(255,255,255,.2); border-radius:3px; }
+        .nc-studio-tab { padding:7px 14px; border:0; border-radius:6px; background:transparent; color:#9aa3b8; font-size:12px; cursor:pointer; transition:.15s; }
+        .nc-studio-tab:hover { color:#fff; background:rgba(255,255,255,.07); }
+        .nc-studio-tab.active { color:#fff; background:linear-gradient(135deg,#667eea,#764ba2); box-shadow:0 2px 10px rgba(102,126,234,.35); }
+        .nc-studio-close { border:0; background:rgba(255,255,255,.08); color:#ccc; width:30px; height:30px; border-radius:7px; cursor:pointer; }
+        .nc-studio-close:hover { background:#e74c3c; color:#fff; }
+        .nc-studio-body { flex:1; min-height:0; overflow-y:auto; padding:16px 18px; }
+        .nc-studio-body::-webkit-scrollbar, .nc-studio-table-wrap::-webkit-scrollbar, .nc-studio-catalog::-webkit-scrollbar { width:8px; height:8px; }
+        .nc-studio-body::-webkit-scrollbar-thumb, .nc-studio-table-wrap::-webkit-scrollbar-thumb, .nc-studio-catalog::-webkit-scrollbar-thumb { background:rgba(255,255,255,.18); border-radius:4px; }
+        .nc-studio-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 18px; border-top:1px solid rgba(255,255,255,.1); font-size:11px; color:#8b93a7; }
+        .nc-studio-toast { color:#7ee2b8; min-height:14px; }
+        .nc-studio-toast--bad { color:#ff8080; }
+
+        .nc-studio-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; }
+        .nc-studio-col { display:flex; flex-direction:column; gap:14px; min-width:0; }
+        .nc-studio-card { background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.09); border-radius:10px; padding:14px; }
+        .nc-studio-card-title { font-size:13px; font-weight:700; color:#cfd6ff; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+        .nc-studio-hint { font-size:11px; color:#8b93a7; font-style:normal; }
+        .nc-studio-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .nc-studio-fields { display:flex; flex-direction:column; gap:10px; }
+        .nc-studio-field { display:flex; flex-direction:column; gap:5px; font-size:12px; color:#c7cede; }
+        .nc-studio-field > span b { color:#7ee2b8; }
+        .nc-studio-field > span i { color:#8b93a7; font-size:10px; }
+        .nc-studio-field input[type="text"], .nc-studio-field input[type="password"], .nc-studio-field input[type="number"], .nc-studio-field select, .nc-studio-field textarea,
+        .nc-studio-input:is(textarea) {
+            background:#1b2032; color:#e6e9f2; border:1px solid rgba(255,255,255,.14); border-radius:6px; padding:6px 8px; font-size:12px; width:100%; box-sizing:border-box; font-family:inherit;
+        }
+        .nc-studio-field textarea { resize:vertical; line-height:1.5; }
+        #nc-workflow-text { font-family:ui-monospace,Consolas,monospace; font-size:11px; line-height:1.5; resize:vertical; min-height:320px; }
+        .nc-studio-field--inline { flex-direction:row; align-items:center; gap:8px; }
+        .nc-studio-field--inline input { width:90px; }
+        .nc-studio-field--toggle { flex-direction:row; align-items:center; justify-content:space-between; }
+        .nc-studio-range { display:flex; align-items:center; gap:10px; }
+        .nc-studio-range input[type="range"] { flex:1; min-width:120px; accent-color:#667eea; }
+        .nc-studio-range output { min-width:48px; text-align:right; font-family:monospace; color:#7ee2b8; font-size:11px; }
+        .nc-studio-check-row { display:flex; gap:12px; flex-wrap:wrap; }
+        .nc-studio-check { display:flex; align-items:center; gap:4px; font-size:11px; color:#c7cede; cursor:pointer; }
+        .nc-studio-select, .nc-studio-input, .nc-studio-num {
+            background:#1b2032; color:#e6e9f2; border:1px solid rgba(255,255,255,.14); border-radius:6px; padding:6px 8px; font-size:12px;
+        }
+        .nc-studio-select { flex:1; min-width:160px; }
+        .nc-studio-input { flex:1; min-width:220px; }
+        .nc-studio-num { width:70px; }
+        .nc-studio-chips { display:flex; flex-wrap:wrap; gap:8px; }
+        .nc-studio-chip { display:flex; align-items:center; gap:6px; padding:7px 10px; border-radius:8px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.04); color:#c7cede; cursor:pointer; font-size:12px; }
+        .nc-studio-chip:hover { border-color:#667eea; }
+        .nc-studio-chip.active { border-color:#8b9dff; background:linear-gradient(135deg,rgba(102,126,234,.35),rgba(118,75,162,.28)); color:#fff; }
+        .nc-studio-chip-icon { font-size:15px; }
+        .nc-studio-mini { font-size:10px; padding:1px 5px; border-radius:8px; background:rgba(255,255,255,.1); }
+        .nc-studio-mini--ok { background:rgba(16,185,129,.25); color:#7ee2b8; }
+        .nc-studio-mini--warn { background:rgba(243,156,18,.25); color:#ffc977; }
+        .nc-studio-mini--bad { background:rgba(231,76,60,.25); color:#ff9a9a; }
+        .nc-studio-quality-row { display:flex; gap:6px; }
+        .nc-studio-quality { flex:1; padding:7px; border:1px solid rgba(255,255,255,.12); border-radius:7px; background:rgba(255,255,255,.04); color:#b8c0d4; cursor:pointer; font-size:12px; }
+        .nc-studio-quality.active { background:linear-gradient(135deg,#10b981,#0ea5e9); color:#fff; border-color:transparent; }
+        .nc-studio-meta { margin-top:9px; font-size:11px; color:#8b93a7; }
+        .nc-studio-empty { padding:14px; text-align:center; color:#8b93a7; font-size:12px; border:1px dashed rgba(255,255,255,.12); border-radius:8px; }
+        .nc-studio-ok { color:#7ee2b8; font-size:12px; padding:6px 0; }
+
+        .nc-studio-score { display:flex; align-items:center; gap:14px; margin-bottom:10px; }
+        .nc-studio-score-num { font-size:38px; font-weight:800; color:#7ee2b8; line-height:1; }
+        .nc-studio-score-grade { font-size:14px; font-weight:700; }
+        .nc-studio-dims { display:flex; flex-direction:column; gap:8px; margin:10px 0; }
+        .nc-studio-dim-head { display:flex; justify-content:space-between; font-size:11px; color:#c7cede; }
+        .nc-studio-dim-head b { color:#8b9dff; }
+        .nc-studio-bar { height:5px; background:rgba(255,255,255,.1); border-radius:3px; overflow:hidden; margin-top:3px; }
+        .nc-studio-bar i { display:block; height:100%; background:linear-gradient(90deg,#667eea,#7ee2b8); }
+        .nc-studio-dim-detail { font-size:10px; color:#8b93a7; margin-top:2px; }
+        .nc-studio-findings { display:flex; flex-direction:column; gap:6px; }
+        .nc-studio-finding { display:flex; align-items:flex-start; gap:8px; padding:7px 9px; border-radius:6px; font-size:11px; background:rgba(255,255,255,.04); border-left:3px solid #64748b; }
+        .nc-studio-finding b { flex:none; font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(255,255,255,.1); }
+        .nc-studio-finding--error { border-left-color:#ef4444; }
+        .nc-studio-finding--warn { border-left-color:#f59e0b; }
+        .nc-studio-finding--info { border-left-color:#38bdf8; }
+        .nc-studio-finding small { display:block; color:#8b93a7; margin-top:2px; }
+        .nc-studio-gate { margin-top:10px; padding:9px 11px; border-radius:7px; font-size:12px; font-weight:700; }
+        .nc-studio-gate.pass { background:rgba(16,185,129,.15); color:#7ee2b8; }
+        .nc-studio-gate.blocked { background:rgba(231,76,60,.15); color:#ff9a9a; }
+        .nc-studio-gate .nc-studio-hint { display:block; margin-top:5px; font-weight:400; line-height:1.6; }
+
+        .nc-studio-table-wrap { overflow:auto; max-height:420px; border:1px solid rgba(255,255,255,.08); border-radius:8px; }
+        .nc-studio-table { width:100%; border-collapse:collapse; font-size:11px; }
+        .nc-studio-table th, .nc-studio-table td { padding:6px 8px; text-align:left; border-bottom:1px solid rgba(255,255,255,.07); vertical-align:top; }
+        .nc-studio-table th { position:sticky; top:0; background:#1b2032; color:#9aa3b8; font-weight:600; z-index:1; }
+        .nc-studio-table tr:hover td { background:rgba(255,255,255,.03); }
+        .nc-studio-model { font-family:monospace; max-width:170px; word-break:break-all; }
+        .nc-studio-badge { display:inline-block; padding:1px 6px; border-radius:8px; background:rgba(255,255,255,.1); color:#aab2c4; font-size:10px; white-space:nowrap; }
+        .nc-studio-badge--ok { background:rgba(16,185,129,.22); color:#7ee2b8; }
+        .nc-studio-badge--bad { background:rgba(231,76,60,.22); color:#ff9a9a; }
+        .nc-studio-pre { white-space:pre-wrap; word-break:break-all; font-family:monospace; font-size:11px; background:#0b0e18; border:1px solid rgba(255,255,255,.08); border-radius:7px; padding:10px; max-height:220px; overflow:auto; color:#c7cede; }
+        .nc-studio-catalog { max-height:520px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+        .nc-studio-catalog-title { font-size:11px; font-weight:700; color:#8b9dff; margin-bottom:4px; }
+        .nc-studio-catalog-item { display:flex; align-items:baseline; gap:6px; font-size:10px; padding:3px 0; border-bottom:1px solid rgba(255,255,255,.05); flex-wrap:wrap; }
+        .nc-studio-catalog-item b { color:#d4d9e8; min-width:110px; }
+        .nc-studio-catalog-item span { color:#8b93a7; flex:1; }
+        .nc-studio-catalog-item code { color:#7ee2b8; font-size:10px; }
+
+        .nc-studio-p { font-size:12px; line-height:1.7; color:#b8c0d4; margin:0 0 10px; }
+        .nc-studio-list { margin:0; padding-left:18px; font-size:12px; line-height:1.9; color:#b8c0d4; }
+        .nc-studio-list b { color:#cfd6ff; }
+        .nc-studio-health { display:flex; align-items:center; gap:12px; padding:12px; border-radius:8px; background:rgba(255,255,255,.04); margin-bottom:12px; }
+        .nc-studio-health-dot { width:12px; height:12px; border-radius:50%; box-shadow:0 0 12px currentColor; flex:none; }
+        .nc-studio-health--pass .nc-studio-health-dot { background:#10b981; color:#10b981; }
+        .nc-studio-health--warn .nc-studio-health-dot { background:#f59e0b; color:#f59e0b; }
+        .nc-studio-health--fail .nc-studio-health-dot { background:#ef4444; color:#ef4444; }
+        .nc-studio-health-title { font-weight:700; font-size:14px; }
+        .nc-studio-checks { display:flex; flex-direction:column; gap:6px; }
+        .nc-studio-check-item { display:flex; align-items:flex-start; gap:9px; padding:7px 9px; border-radius:6px; background:rgba(255,255,255,.035); font-size:12px; }
+        .nc-studio-check-dot { width:8px; height:8px; border-radius:50%; background:#64748b; margin-top:5px; flex:none; }
+        .nc-studio-check-item--pass .nc-studio-check-dot { background:#10b981; }
+        .nc-studio-check-item--warn .nc-studio-check-dot { background:#f59e0b; }
+        .nc-studio-check-item--fail .nc-studio-check-dot { background:#ef4444; }
+        .nc-studio-gate-row { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,.06); font-size:12px; }
+        .nc-studio-gate-row > span:first-child { flex:1; }
+        .nc-studio-repairs { margin:0; padding-left:20px; font-size:11px; line-height:1.7; color:#b8c0d4; }
+        .nc-studio-repairs li { margin-bottom:8px; }
+        .nc-studio-repairs b { color:#cfd6ff; display:block; }
+        .nc-studio-repairs span { color:#8b93a7; }
+
+        /* ── Galgame 画布专业工具 ───────────────────────────── */
+        .nc-gal-pro-tools { display:flex; align-items:center; gap:4px; flex-wrap:wrap; padding:3px 6px; border-radius:7px; background:rgba(0,0,0,.2); }
+        .nc-gal-minimap {
+            position:absolute;
+            right:12px;
+            bottom:12px;
+            width:190px;
+            height:120px;
+            border-radius:7px;
+            border:1px solid rgba(255,255,255,.22);
+            box-shadow:0 8px 24px rgba(0,0,0,.5);
+            cursor:crosshair;
+            z-index:5;
+        }
+
+        @media (max-width: 900px) {
+            .nc-studio-grid { grid-template-columns:1fr; }
+            .nc-studio-head { gap:8px; }
+            .nc-studio-tabs { order:3; width:100%; justify-content:space-between; }
+            .nc-gal-minimap { width:140px; height:90px; }
+        }
     `;
         document.head.appendChild(style);
     }
@@ -8614,12 +11599,31 @@
                 UI.showGalgameEditor();
             });
             // 找到放置的位置，例如在 `#nc-interactive-player-btn` 旁边
+            const studioBtn = document.createElement('button');
+            studioBtn.id = 'nc-studio-btn';
+            studioBtn.className = 'nc-btn nc-btn-primary nc-btn-sm';
+            studioBtn.textContent = '🧪 专业工作室';
+            studioBtn.title = '六形态规格 / 质量门禁 / 统一资源路由 / 体检';
+            studioBtn.addEventListener('click', () => {
+                if (typeof StudioPanel === 'undefined') {
+                    Notify.error('专业工作室模块未加载');
+                    return;
+                }
+                if (!window.NCStudio) window.NCStudio = new StudioPanel();
+                window.NCStudio.open();
+            });
+
             const toolbarCenter = panel.querySelector('.nc-panel-footer > div:nth-child(2)'); // 中间按钮组
             if (toolbarCenter) {
                 toolbarCenter.appendChild(galBtn);
+                toolbarCenter.appendChild(studioBtn);
             } else {
                 // 降级：直接添加到尾部
-                panel.querySelector('.nc-panel-footer').appendChild(galBtn);
+                const footer = panel.querySelector('.nc-panel-footer');
+                if (footer) {
+                    footer.appendChild(galBtn);
+                    footer.appendChild(studioBtn);
+                }
             }
         },
 
@@ -11555,6 +14559,19 @@
                 <input type="checkbox" id="nc-gal-show-guides" checked> 显示指示线
             </label>
             <button id="nc-gal-auto-layout" class="nc-btn nc-btn-xs nc-btn--green">🔄 自动布局</button>
+            <span class="nc-gal-pro-tools">
+                <button id="nc-gal-align-left" class="nc-btn nc-btn-xs nc-btn-secondary" title="左对齐选中节点（至少2个）">⇤ 左对齐</button>
+                <button id="nc-gal-align-center" class="nc-btn nc-btn-xs nc-btn-secondary" title="水平居中对齐">⇔ 居中</button>
+                <button id="nc-gal-align-top" class="nc-btn nc-btn-xs nc-btn-secondary" title="顶对齐选中节点">⇡ 顶对齐</button>
+                <button id="nc-gal-distribute-x" class="nc-btn nc-btn-xs nc-btn-secondary" title="水平等距分布（至少3个）">↔ 水平等距</button>
+                <button id="nc-gal-distribute-y" class="nc-btn nc-btn-xs nc-btn-secondary" title="垂直等距分布">↕ 垂直等距</button>
+                <button id="nc-gal-fit-view" class="nc-btn nc-btn-xs nc-btn--teal" title="一键装下全部节点（快捷键 0）">⊞ 适应视口</button>
+                <button id="nc-gal-duplicate" class="nc-btn nc-btn-xs nc-btn--teal" title="原地复制选中节点（Ctrl+D）">⧉ 复制节点</button>
+                <button id="nc-gal-validate" class="nc-btn nc-btn-xs nc-btn--orange" title="检查自环、重复目标、断边与死路">✓ 连线体检</button>
+                <label class="nc-checkbox-label--xs">
+                    <input type="checkbox" id="nc-gal-show-minimap" checked> 小地图
+                </label>
+            </span>
             <button id="nc-gal-new" class="nc-btn nc-btn-xs nc-btn--green">🆕 新建</button>
             <button id="nc-gal-save" class="nc-btn nc-btn-xs nc-btn--purple">💾 保存</button>
             <button id="nc-gal-load" class="nc-btn nc-btn-xs nc-btn--purple">📂 加载</button>
@@ -12241,6 +15258,15 @@
             const exportBtn = overlay.querySelector('#nc-gal-export');
             const importBtn = overlay.querySelector('#nc-gal-import');
             const autoLayoutBtn = overlay.querySelector('#nc-gal-auto-layout');
+            const alignLeftBtn = overlay.querySelector('#nc-gal-align-left');
+            const alignCenterBtn = overlay.querySelector('#nc-gal-align-center');
+            const alignTopBtn = overlay.querySelector('#nc-gal-align-top');
+            const distributeXBtn = overlay.querySelector('#nc-gal-distribute-x');
+            const distributeYBtn = overlay.querySelector('#nc-gal-distribute-y');
+            const fitViewBtn = overlay.querySelector('#nc-gal-fit-view');
+            const duplicateBtn = overlay.querySelector('#nc-gal-duplicate');
+            const validateBtn = overlay.querySelector('#nc-gal-validate');
+            const minimapToggle = overlay.querySelector('#nc-gal-show-minimap');
             const packageBtn = overlay.querySelector('#nc-gal-package');
             const closeBtn = overlay.querySelector('#nc-gal-close');
 
@@ -12533,6 +15559,45 @@
                 });
             } else {
                 console.warn('[GalgameToolbar] 未找到 #nc-gal-auto-layout 按钮');
+            }
+
+            // ===== 专业画布工具 =====
+            const bindGalTool = (element, action, args) => {
+                if (!element) return;
+                element.addEventListener('click', () => {
+                    if (!editor || typeof editor[action] !== 'function') {
+                        Notify.error(`${action} 不可用`);
+                        return;
+                    }
+                    editor[action].apply(editor, args || []);
+                });
+            };
+            bindGalTool(alignLeftBtn, 'alignSelected', ['left']);
+            bindGalTool(alignCenterBtn, 'alignSelected', ['center']);
+            bindGalTool(alignTopBtn, 'alignSelected', ['top']);
+            bindGalTool(distributeXBtn, 'distributeSelected', ['x']);
+            bindGalTool(distributeYBtn, 'distributeSelected', ['y']);
+            bindGalTool(fitViewBtn, 'fitView');
+            bindGalTool(duplicateBtn, 'duplicateSelected');
+            if (validateBtn) {
+                validateBtn.addEventListener('click', () => {
+                    if (!editor || typeof editor.validateConnections !== 'function') return;
+                    const report = editor.validateConnections();
+                    const errors = report.issues.filter(issue => issue.severity === 'error');
+                    const warns = report.issues.filter(issue => issue.severity === 'warn');
+                    if (report.ok && warns.length === 0) {
+                        Notify.success('连线体检通过：没有自环、断边或死路');
+                    } else if (report.ok) {
+                        Notify.warning(`没有致命错误，但有 ${warns.length} 条提醒：${warns[0].message}`);
+                    } else {
+                        Notify.error(`发现 ${errors.length} 个致命问题：${errors[0].message}`);
+                    }
+                });
+            }
+            if (minimapToggle) {
+                minimapToggle.addEventListener('change', () => {
+                    if (editor && typeof editor.toggleMinimap === 'function') editor.toggleMinimap(minimapToggle.checked);
+                });
             }
 
             // 打包按钮
@@ -20873,6 +23938,310 @@ ${JSON.stringify(structuredInput, null, 2)}
     window.AgentWorkshop = AgentWorkshop;
 
 
+    // ║  模块 25：画布专业工具                                            ║
+    // ║  CanvasTools — 多选/对齐/分布/视口/连线校验/历史栈（纯函数，可测试） ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module CanvasTools
+     * 无限画布的可复用几何与交互内核。
+     * 不依赖 DOM，GalgameEditor 与后续工作流画布都复用它，便于单元测试。
+     */
+
+    const CanvasTools = (() => {
+        const DEFAULT_NODE_WIDTH = 120;
+        const DEFAULT_NODE_HEIGHT = 70;
+
+        function num(value, fallback = 0) {
+            return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+        }
+
+        function rectOf(node, width = DEFAULT_NODE_WIDTH, height = DEFAULT_NODE_HEIGHT) {
+            return {
+                id: node.id,
+                x: num(node.x),
+                y: num(node.y),
+                width,
+                height,
+            };
+        }
+
+        function boundsOf(nodes, width = DEFAULT_NODE_WIDTH, height = DEFAULT_NODE_HEIGHT) {
+            if (!Array.isArray(nodes) || nodes.length === 0) {
+                return { x: 0, y: 0, width: 0, height: 0 };
+            }
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const node of nodes) {
+                const rect = rectOf(node, width, height);
+                minX = Math.min(minX, rect.x);
+                minY = Math.min(minY, rect.y);
+                maxX = Math.max(maxX, rect.x + width);
+                maxY = Math.max(maxY, rect.y + height);
+            }
+            return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+        }
+
+        function centerOf(rect) {
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }
+
+        /**
+         * 对齐选中节点。返回需要移动的节点坐标，不直接改原对象。
+         * mode: left | center | right | top | middle | bottom
+         */
+        function alignNodes(nodes, mode, width = DEFAULT_NODE_WIDTH, height = DEFAULT_NODE_HEIGHT) {
+            if (!Array.isArray(nodes) || nodes.length < 2) return [];
+            const rects = nodes.map((node) => rectOf(node, width, height));
+            const minX = Math.min(...rects.map((rect) => rect.x));
+            const maxX = Math.max(...rects.map((rect) => rect.x + rect.width));
+            const minY = Math.min(...rects.map((rect) => rect.y));
+            const maxY = Math.max(...rects.map((rect) => rect.y + rect.height));
+            const centerX = (minX + maxX) / 2;
+            const centerY = (minY + maxY) / 2;
+
+            const moves = [];
+            for (const rect of rects) {
+                let x = rect.x;
+                let y = rect.y;
+                switch (mode) {
+                    case 'left': x = minX; break;
+                    case 'center': x = centerX - width / 2; break;
+                    case 'right': x = maxX - width; break;
+                    case 'top': y = minY; break;
+                    case 'middle': y = centerY - height / 2; break;
+                    case 'bottom': y = maxY - height; break;
+                    default: return [];
+                }
+                if (x !== rect.x || y !== rect.y) moves.push({ id: rect.id, x, y });
+            }
+            return moves;
+        }
+
+        /**
+         * 等距分布。axis: 'x' | 'y'
+         * 保持首尾节点不动，中间节点按中心点等距排列。
+         */
+        function distributeNodes(nodes, axis = 'x', width = DEFAULT_NODE_WIDTH, height = DEFAULT_NODE_HEIGHT) {
+            if (!Array.isArray(nodes) || nodes.length < 3) return [];
+            const horizontal = axis !== 'y';
+            const sorted = nodes
+                .map((node) => rectOf(node, width, height))
+                .sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
+            const first = sorted[0];
+            const last = sorted[sorted.length - 1];
+            const start = horizontal ? first.x + width / 2 : first.y + height / 2;
+            const end = horizontal ? last.x + width / 2 : last.y + height / 2;
+            const step = (end - start) / (sorted.length - 1);
+            const moves = [];
+            sorted.forEach((rect, index) => {
+                if (index === 0 || index === sorted.length - 1) return;
+                const center = start + step * index;
+                const x = horizontal ? center - width / 2 : rect.x;
+                const y = horizontal ? rect.y : center - height / 2;
+                if (x !== rect.x || y !== rect.y) moves.push({ id: rect.id, x, y });
+            });
+            return moves;
+        }
+
+        function rectsIntersect(a, b) {
+            return !(
+                a.x + a.width < b.x ||
+                b.x + b.width < a.x ||
+                a.y + a.height < b.y ||
+                b.y + b.height < a.y
+            );
+        }
+
+        function nodesInRect(nodes, rect, width = DEFAULT_NODE_WIDTH, height = DEFAULT_NODE_HEIGHT, mode = 'contain') {
+            if (!Array.isArray(nodes) || !rect) return [];
+            return nodes
+                .filter((node) => {
+                    const nodeRect = rectOf(node, width, height);
+                    return mode === 'intersect' ? rectsIntersect(nodeRect, rect) : (
+                        nodeRect.x >= rect.x &&
+                        nodeRect.y >= rect.y &&
+                        nodeRect.x + nodeRect.width <= rect.x + rect.width &&
+                        nodeRect.y + nodeRect.height <= rect.y + rect.height
+                    );
+                })
+                .map((node) => node.id);
+        }
+
+        /**
+         * 计算“全部节点装进视口”的缩放与偏移。
+         * 返回 { scale, offsetX, offsetY }，可直接写回编辑器。
+         */
+        function fitView(bounds, canvasWidth, canvasHeight, padding = 60, minScale = 0.2, maxScale = 2.5) {
+            const w = Math.max(1, num(canvasWidth, 800));
+            const h = Math.max(1, num(canvasHeight, 600));
+            if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+                return { scale: 1, offsetX: w / 2, offsetY: h / 2 };
+            }
+            const usableW = Math.max(1, w - padding * 2);
+            const usableH = Math.max(1, h - padding * 2);
+            const scale = Math.min(maxScale, Math.max(minScale, Math.min(usableW / bounds.width, usableH / bounds.height)));
+            const offsetX = (w - bounds.width * scale) / 2 - bounds.x * scale;
+            const offsetY = (h - bounds.height * scale) / 2 - bounds.y * scale;
+            return { scale, offsetX, offsetY };
+        }
+
+        function snapToGrid(value, grid = 50) {
+            if (!grid || grid <= 0) return value;
+            return Math.round(value / grid) * grid;
+        }
+
+        function edgeTargets(node) {
+            const targets = [];
+            if (node && node.resultMap && typeof node.resultMap === 'object') {
+                for (const [key, target] of Object.entries(node.resultMap)) {
+                    if (target === null || target === undefined || target === '' || target === 0) continue;
+                    targets.push({ key, target: Number(target) || target });
+                }
+            }
+            return targets;
+        }
+
+        /**
+         * 连线校验：自环、重复目标、目标不存在、死路。
+         * 返回 { ok, issues }，issues: [{ code, severity, nodeId, message }]
+         */
+        function validateConnections(nodes, width = DEFAULT_NODE_WIDTH, height = DEFAULT_NODE_HEIGHT) {
+            const issues = [];
+            if (!Array.isArray(nodes)) return { ok: true, issues };
+            const byId = new Map(nodes.map((node) => [node.id, node]));
+            for (const node of nodes) {
+                const targets = edgeTargets(node);
+                const seen = new Map();
+                for (const edge of targets) {
+                    if (edge.target === node.id) {
+                        issues.push({
+                            code: 'SELF_LOOP',
+                            severity: 'error',
+                            nodeId: node.id,
+                            message: `节点 ${node.id} 的结果「${edge.key}」指向自己`,
+                        });
+                    }
+                    if (seen.has(edge.target)) {
+                        issues.push({
+                            code: 'DUPLICATE_TARGET',
+                            severity: 'warn',
+                            nodeId: node.id,
+                            message: `节点 ${node.id} 的「${seen.get(edge.target)}」与「${edge.key}」指向同一节点 ${edge.target}`,
+                        });
+                    } else {
+                        seen.set(edge.target, edge.key);
+                    }
+                    if (!byId.has(edge.target)) {
+                        issues.push({
+                            code: 'MISSING_TARGET',
+                            severity: 'error',
+                            nodeId: node.id,
+                            message: `节点 ${node.id} 的「${edge.key}」指向不存在的节点 ${edge.target}`,
+                        });
+                    }
+                }
+                if (targets.length === 0 && node.type !== 'end') {
+                    issues.push({
+                        code: 'NO_EXIT',
+                        severity: 'warn',
+                        nodeId: node.id,
+                        message: `节点 ${node.id} 没有出口，剧情会在这里停住`,
+                    });
+                }
+            }
+            return {
+                ok: issues.every((issue) => issue.severity !== 'error'),
+                issues,
+            };
+        }
+
+        /**
+         * 可撤销历史栈。支持按 key 合并连续操作（例如拖拽）。
+         */
+        class HistoryStack {
+            constructor(limit = 100) {
+                this.limit = limit;
+                this.items = [];
+                this.cursor = 0;
+            }
+
+            get canUndo() { return this.cursor > 0; }
+            get canRedo() { return this.cursor < this.items.length; }
+            get size() { return this.items.length; }
+
+            push(action) {
+                if (this.cursor < this.items.length) this.items.length = this.cursor;
+                this.items.push(action);
+                if (this.items.length > this.limit) {
+                    this.items.shift();
+                }
+                this.cursor = this.items.length;
+                return action;
+            }
+
+            undo() {
+                if (!this.canUndo) return null;
+                this.cursor -= 1;
+                return this.items[this.cursor];
+            }
+
+            redo() {
+                if (!this.canRedo) return null;
+                const action = this.items[this.cursor];
+                this.cursor += 1;
+                return action;
+            }
+
+            clear() {
+                this.items = [];
+                this.cursor = 0;
+            }
+        }
+
+        class SelectionModel {
+            constructor(ids = []) {
+                this.ids = new Set(ids);
+            }
+
+            get size() { return this.ids.size; }
+            get empty() { return this.ids.size === 0; }
+            has(id) { return this.ids.has(id); }
+            list() { return Array.from(this.ids); }
+
+            add(id) { this.ids.add(id); return this; }
+            remove(id) { this.ids.delete(id); return this; }
+            toggle(id) {
+                if (this.ids.has(id)) this.ids.delete(id); else this.ids.add(id);
+                return this;
+            }
+            clear() { this.ids.clear(); return this; }
+            selectAll(ids) { this.ids = new Set(ids); return this; }
+            set(ids) { this.ids = new Set(ids); return this; }
+        }
+
+        return {
+            DEFAULT_NODE_WIDTH,
+            DEFAULT_NODE_HEIGHT,
+            rectOf,
+            boundsOf,
+            centerOf,
+            alignNodes,
+            distributeNodes,
+            rectsIntersect,
+            nodesInRect,
+            fitView,
+            snapToGrid,
+            edgeTargets,
+            validateConnections,
+            HistoryStack,
+            SelectionModel,
+        };
+    })();
+
+
     // ║  模块 21：Galgame 编辑器与播放器                                  ║
     // ║  GalgameEditor / GalgamePlayer — 视觉小说制作与播放               ║
     // ╚══════════════════════════════════════════════════════════════════╝
@@ -20937,6 +24306,17 @@ ${JSON.stringify(structuredInput, null, 2)}
             this.dotSize = 8;
 
             this.showGuides = true;
+
+            // ===== 专业画布能力 =====
+            this.showMinimap = true;
+            this.minimap = null;
+            this.minimapSize = { width: 190, height: 120 };
+            this.connectionReport = null;
+            this.connectionDirty = true;
+            this.gridSize = 50;
+            this.snapToGridEnabled = false;
+            this._lastNudgeAt = 0;
+            this._lastNudgeIds = '';
 
             // 类型颜色映射
             this.typeColors = {
@@ -21261,7 +24641,18 @@ ${JSON.stringify(structuredInput, null, 2)}
             this._requestRender();
         }
 
+        _isTextInput(target) {
+            if (!target || !target.tagName) return false;
+            const tag = target.tagName.toUpperCase();
+            return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true;
+        }
+
         _onKeyDown(e) {
+            // 模式切换会重建编辑器；已卸载的旧实例不能再抢快捷键
+            if (!document.body.contains(this.canvas)) return;
+            // 在属性面板里输入时，不能抢走快捷键
+            if (this._isTextInput(e.target)) return;
+
             if (e.ctrlKey || e.metaKey) {
                 if (e.key === 'a') {
                     e.preventDefault();
@@ -21278,10 +24669,36 @@ ${JSON.stringify(structuredInput, null, 2)}
                 } else if (e.key === 'v') {
                     e.preventDefault();
                     this.paste();
+                } else if (e.key === 'd') {
+                    e.preventDefault();
+                    this.duplicateSelected();
                 }
-            } else if (e.key === 'Delete' || e.key === 'Del') {
+                return;
+            }
+
+            if (e.key === 'Delete' || e.key === 'Del' || e.key === 'Backspace') {
                 e.preventDefault();
                 this.deleteSelected();
+                return;
+            }
+
+            const nudge = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+            if (nudge) {
+                e.preventDefault();
+                const step = e.shiftKey ? 10 : 1;
+                this.nudgeSelected(nudge[0] * step, nudge[1] * step);
+                return;
+            }
+
+            if (e.key === '+' || e.key === '=') {
+                e.preventDefault();
+                this.zoomBy(1.2);
+            } else if (e.key === '-' || e.key === '_') {
+                e.preventDefault();
+                this.zoomBy(1 / 1.2);
+            } else if (e.key === '0') {
+                e.preventDefault();
+                this.fitView();
             }
         }
 
@@ -21454,6 +24871,9 @@ ${JSON.stringify(structuredInput, null, 2)}
                 const node = this.getNodeById(id);
                 if (node) {
                     const copy = JSON.parse(JSON.stringify(node));
+                    copy._sourceId = node.id;
+                    copy._sourceX = node.x;
+                    copy._sourceY = node.y;
                     delete copy.id;
                     delete copy.x;
                     delete copy.y;
@@ -21484,8 +24904,8 @@ ${JSON.stringify(structuredInput, null, 2)}
                 newNodes.push(newNode);
             } else {
                 const first = this.copiedNodes[0];
-                const offsetX = viewCenterX - first.x;
-                const offsetY = viewCenterY - first.y;
+                const offsetX = viewCenterX - (first._sourceX || 0);
+                const offsetY = viewCenterY - (first._sourceY || 0);
                 for (const copy of this.copiedNodes) {
                     const newNode = {
                         ...copy,
@@ -21498,10 +24918,24 @@ ${JSON.stringify(structuredInput, null, 2)}
                 }
             }
 
+            // 复制出的边要跟着改指向新节点，否则会悄悄连回旧节点
+            const idMap = new Map();
+            this.copiedNodes.forEach((copy, index) => {
+                if (newNodes[index]) idMap.set(copy._sourceId, newNodes[index].id);
+            });
             for (const node of newNodes) {
+                delete node._sourceId;
+                delete node._sourceX;
+                delete node._sourceY;
+                if (node.resultMap) {
+                    for (const [key, target] of Object.entries(node.resultMap)) {
+                        if (idMap.has(target)) node.resultMap[key] = idMap.get(target);
+                    }
+                }
                 this.nodes.push(node);
                 this._recordAction({ type: 'add', node: JSON.parse(JSON.stringify(node)) });
             }
+            this.connectionDirty = true;
             this.selectedNodes.clear();
             for (const node of newNodes) {
                 this.selectedNodes.add(node.id);
@@ -21510,6 +24944,280 @@ ${JSON.stringify(structuredInput, null, 2)}
             if (this.callbacks.onNodeSelect) this.callbacks.onNodeSelect(this.selectedNode);
             this._requestRender();
             if (this.callbacks.onNodesChange) this.callbacks.onNodesChange();
+        }
+
+        // ==================== 专业画布工具 ====================
+
+        _selectedNodes() {
+            return this.nodes.filter(node => this.selectedNodes.has(node.id));
+        }
+
+        /** 应用一组坐标变更，并记入撤销栈（用于对齐/分布/微移） */
+        _applyMoves(moves, label) {
+            if (!Array.isArray(moves) || moves.length === 0) return false;
+            const entries = [];
+            for (const move of moves) {
+                const node = this.getNodeById(move.id);
+                if (!node) continue;
+                entries.push({ id: move.id, oldX: node.x, oldY: node.y, newX: move.x, newY: move.y });
+                node.x = move.x;
+                node.y = move.y;
+            }
+            if (entries.length === 0) return false;
+            const action = { type: 'moveMultiple', nodes: entries };
+            if (label) action.label = label;
+            this._recordAction(action);
+            this._requestRender();
+            if (this.callbacks.onNodesChange) this.callbacks.onNodesChange();
+            return true;
+        }
+
+        /** 六向对齐选中节点：left | center | right | top | middle | bottom */
+        alignSelected(mode) {
+            const nodes = this._selectedNodes();
+            if (nodes.length < 2) {
+                if (typeof Notify !== 'undefined' && Notify.info) Notify.info('先选中至少两个节点');
+                return false;
+            }
+            const moves = CanvasTools.alignNodes(nodes, mode, this.nodeWidth, this.nodeHeight);
+            const ok = this._applyMoves(moves, `align:${mode}`);
+            if (ok && typeof Notify !== 'undefined' && Notify.success) Notify.success(`已按${mode}对齐 ${nodes.length} 个节点`);
+            return ok;
+        }
+
+        /** 等距分布：axis = 'x' | 'y' */
+        distributeSelected(axis) {
+            const nodes = this._selectedNodes();
+            if (nodes.length < 3) {
+                if (typeof Notify !== 'undefined' && Notify.info) Notify.info('先选中至少三个节点');
+                return false;
+            }
+            const moves = CanvasTools.distributeNodes(nodes, axis, this.nodeWidth, this.nodeHeight);
+            const ok = this._applyMoves(moves, `distribute:${axis}`);
+            if (ok && typeof Notify !== 'undefined' && Notify.success) Notify.success(`已按${axis === 'x' ? '水平' : '垂直'}等距分布`);
+            return ok;
+        }
+
+        /** 方向键微移；连续操作合并为一条撤销记录 */
+        nudgeSelected(dx, dy) {
+            if (this.selectedNodes.size === 0) return false;
+            const now = Date.now();
+            const ids = Array.from(this.selectedNodes).sort((a, b) => a - b).join(',');
+            const last = this.undoStack[this.undoStack.length - 1];
+            if (last && last.type === 'moveMultiple' && last._nudge && last._nudgeIds === ids && now - this._lastNudgeAt < 700) {
+                for (const entry of last.nodes) {
+                    entry.newX += dx;
+                    entry.newY += dy;
+                }
+                for (const id of this.selectedNodes) {
+                    const node = this.getNodeById(id);
+                    if (node) {
+                        node.x += dx;
+                        node.y += dy;
+                    }
+                }
+                this._lastNudgeAt = now;
+                this._requestRender();
+                return true;
+            }
+            const moves = [];
+            for (const id of this.selectedNodes) {
+                const node = this.getNodeById(id);
+                if (!node) continue;
+                let x = node.x + dx;
+                let y = node.y + dy;
+                if (this.snapToGridEnabled) {
+                    x = CanvasTools.snapToGrid(x, this.gridSize);
+                    y = CanvasTools.snapToGrid(y, this.gridSize);
+                }
+                moves.push({ id, x, y });
+            }
+            const ok = this._applyMoves(moves, 'nudge');
+            if (ok) {
+                const action = this.undoStack[this.undoStack.length - 1];
+                action._nudge = true;
+                action._nudgeIds = ids;
+                this._lastNudgeAt = now;
+            }
+            return ok;
+        }
+
+        /** 原地复制选中节点；内部连线重指向副本，外部连线保持不变 */
+        duplicateSelected() {
+            const selected = this._selectedNodes();
+            if (selected.length === 0) return false;
+            let maxId = this.nodes.reduce((max, node) => Math.max(max, Number(node.id) || 0), 0);
+            const idMap = new Map();
+            const clones = [];
+            for (const node of selected) {
+                const clone = JSON.parse(JSON.stringify(node));
+                const newId = ++maxId;
+                idMap.set(node.id, newId);
+                clone.id = newId;
+                clone.x = node.x + 30;
+                clone.y = node.y + 30;
+                delete clone._targets;
+                clones.push(clone);
+            }
+            for (const clone of clones) {
+                if (!clone.resultMap) continue;
+                for (const [key, target] of Object.entries(clone.resultMap)) {
+                    if (idMap.has(target)) clone.resultMap[key] = idMap.get(target);
+                }
+            }
+            for (const clone of clones) {
+                this.nodes.push(clone);
+                this._recordAction({ type: 'add', node: JSON.parse(JSON.stringify(clone)) });
+            }
+            this.selectedNodes.clear();
+            for (const clone of clones) this.selectedNodes.add(clone.id);
+            this.selectedNode = clones[0];
+            this.connectionDirty = true;
+            if (this.callbacks.onNodeSelect) this.callbacks.onNodeSelect(this.selectedNode);
+            this._requestRender();
+            if (this.callbacks.onNodesChange) this.callbacks.onNodesChange();
+            if (typeof Notify !== 'undefined' && Notify.success) Notify.success(`已复制 ${clones.length} 个节点`);
+            return true;
+        }
+
+        /** 以视口中心为锚点缩放 */
+        zoomBy(factor) {
+            const current = this.scale;
+            const next = Math.min(5, Math.max(0.2, current * factor));
+            if (next === current) return false;
+            const centerX = this.canvas.width / 2;
+            const centerY = this.canvas.height / 2;
+            const worldX = (centerX - this.offsetX) / current;
+            const worldY = (centerY - this.offsetY) / current;
+            this.scale = next;
+            this.offsetX = centerX - worldX * next;
+            this.offsetY = centerY - worldY * next;
+            this._requestRender();
+            return true;
+        }
+
+        /** 一键把所有节点装进视口 */
+        fitView() {
+            const bounds = CanvasTools.boundsOf(this.nodes, this.nodeWidth, this.nodeHeight);
+            const view = CanvasTools.fitView(bounds, this.canvas.width, this.canvas.height, 80, 0.2, 2);
+            this.scale = view.scale;
+            this.offsetX = view.offsetX;
+            this.offsetY = view.offsetY;
+            this._requestRender();
+            return view;
+        }
+
+        /** 连线体检：自环 / 重复目标 / 死链 / 死路 */
+        validateConnections() {
+            this.connectionReport = CanvasTools.validateConnections(this.nodes, this.nodeWidth, this.nodeHeight);
+            this.connectionDirty = false;
+            this._requestRender();
+            return this.connectionReport;
+        }
+
+        toggleMinimap(force) {
+            this.showMinimap = typeof force === 'boolean' ? force : !this.showMinimap;
+            this._requestRender();
+            return this.showMinimap;
+        }
+
+        _ensureMinimap() {
+            if (this.minimap && this.minimap.isConnected) return this.minimap;
+            const parent = this.canvas.parentElement;
+            if (!parent) return null;
+            const mm = document.createElement('canvas');
+            mm.className = 'nc-gal-minimap';
+            mm.width = this.minimapSize.width;
+            mm.height = this.minimapSize.height;
+            mm.title = '小地图 · 点击跳转';
+            mm.addEventListener('mousedown', (event) => {
+                event.stopPropagation();
+                const transform = this._minimapTransform;
+                if (!transform) return;
+                const rect = mm.getBoundingClientRect();
+                const worldX = (event.clientX - rect.left - transform.x) / transform.scale;
+                const worldY = (event.clientY - rect.top - transform.y) / transform.scale;
+                this.offsetX = this.canvas.width / 2 - worldX * this.scale;
+                this.offsetY = this.canvas.height / 2 - worldY * this.scale;
+                this._requestRender();
+            });
+            parent.appendChild(mm);
+            this.minimap = mm;
+            return mm;
+        }
+
+        _drawMinimap() {
+            if (!this.showMinimap) {
+                if (this.minimap) this.minimap.style.display = 'none';
+                return;
+            }
+            const mm = this._ensureMinimap();
+            if (!mm) return;
+            mm.style.display = 'block';
+            const ctx = mm.getContext('2d');
+            const w = mm.width;
+            const h = mm.height;
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = 'rgba(10,15,30,0.9)';
+            ctx.fillRect(0, 0, w, h);
+            ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+
+            if (this.nodes.length === 0) {
+                ctx.fillStyle = '#64748b';
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('暂无节点', w / 2, h / 2 + 4);
+                ctx.textAlign = 'left';
+                this._minimapTransform = null;
+                return;
+            }
+
+            const bounds = CanvasTools.boundsOf(this.nodes, this.nodeWidth, this.nodeHeight);
+            const pad = 10;
+            const scale = Math.min(
+                (w - pad * 2) / Math.max(1, bounds.width),
+                (h - pad * 2) / Math.max(1, bounds.height),
+                4
+            );
+            const x = pad + ((w - pad * 2) - bounds.width * scale) / 2 - bounds.x * scale;
+            const y = pad + ((h - pad * 2) - bounds.height * scale) / 2 - bounds.y * scale;
+            this._minimapTransform = { scale, x, y };
+
+            for (const node of this.nodes) {
+                ctx.fillStyle = this.typeColors[node.type] || this.typeColors.default;
+                ctx.fillRect(node.x * scale + x, node.y * scale + y, Math.max(2, this.nodeWidth * scale), Math.max(2, this.nodeHeight * scale));
+            }
+
+            const viewLeft = -this.offsetX / this.scale;
+            const viewTop = -this.offsetY / this.scale;
+            const viewW = this.canvas.width / this.scale;
+            const viewH = this.canvas.height / this.scale;
+            ctx.strokeStyle = '#f8fafc';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(viewLeft * scale + x, viewTop * scale + y, viewW * scale, viewH * scale);
+        }
+
+        /** 从 resultMap 重建渲染用连线，避免“配置里有边、画布上看不到” */
+        _refreshTargets() {
+            const ids = new Set(this.nodes.map(node => node.id));
+            for (const node of this.nodes) {
+                const targets = [];
+                if (node.resultMap && typeof node.resultMap === 'object') {
+                    for (const [key, value] of Object.entries(node.resultMap)) {
+                        if (value === null || value === undefined || value === '' || value === 0) continue;
+                        const id = Number(value);
+                        if (!ids.has(id)) continue;
+                        targets.push({
+                            id,
+                            key,
+                            conditional: key !== 'default' && key !== '默认' && !/^默认/.test(key),
+                        });
+                    }
+                }
+                node._targets = targets;
+            }
         }
 
         // ==================== 节点管理 ====================
@@ -21535,13 +25243,12 @@ ${JSON.stringify(structuredInput, null, 2)}
             for (const n of this.nodes) {
                 if (n.id === nodeId) continue;
                 if (n.resultMap) {
+                    const seen = new Set();
                     for (const [key, target] of Object.entries(n.resultMap)) {
-                        if (target === nodeId) {
+                        if (target === nodeId && !seen.has(key)) {
+                            seen.add(key);
                             references.push({ nodeId: n.id, key, oldTarget: target });
                         }
-                    }
-                    if (n.resultMap.default === nodeId) {
-                        references.push({ nodeId: n.id, key: 'default', oldTarget: nodeId });
                     }
                 }
             }
@@ -21577,6 +25284,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     oldProps[key] = node[key];
                 }
                 Object.assign(node, updates);
+                if (Object.prototype.hasOwnProperty.call(updates, 'resultMap')) this.connectionDirty = true;
                 this._recordAction({ type: 'update', nodeId, oldProps, newProps: updates });
                 this._requestRender();
                 if (this.callbacks.onNodeSelect && this.selectedNode && this.selectedNode.id === nodeId) {
@@ -21587,7 +25295,7 @@ ${JSON.stringify(structuredInput, null, 2)}
         }
 
         setNodes(nodes) {
-            this.nodes = nodes.map(n => ({
+            this.nodes = (nodes || []).map(n => ({
                 ...n,
                 // 确保新字段存在
                 script: n.script || '',
@@ -21595,11 +25303,18 @@ ${JSON.stringify(structuredInput, null, 2)}
                 onEnterScript: n.onEnterScript || '',
                 path: n.path || '',
                 type: n.type || 'normal',
+                resultMap: n.resultMap && typeof n.resultMap === 'object'
+                    ? JSON.parse(JSON.stringify(n.resultMap))
+                    : {},
                 x: n.x,
                 y: n.y
             }));
             this.selectedNode = null;
             this.selectedNodes.clear();
+            this.undoStack = [];
+            this.redoStack = [];
+            this.connectionDirty = true;
+            this._refreshTargets();
             this._requestRender();
         }
 
@@ -21617,6 +25332,10 @@ ${JSON.stringify(structuredInput, null, 2)}
                 onEnterScript: n.onEnterScript,  // 新增
                 path: n.path,                    // 新增
                 type: n.type || 'normal',
+                // 关键：边数据必须一起持久化，否则保存/导出后分支全丢
+                resultMap: n.resultMap && typeof n.resultMap === 'object'
+                    ? JSON.parse(JSON.stringify(n.resultMap))
+                    : {},
                 x: n.x,
                 y: n.y
             }));
@@ -21720,6 +25439,13 @@ ${JSON.stringify(structuredInput, null, 2)}
             const w = this.canvas.width;
             const h = this.canvas.height;
 
+            this._refreshTargets();
+            if (this.connectionDirty) {
+                // 同步计算，避免在 render() 内再次 requestRender 造成死循环
+                this.connectionReport = CanvasTools.validateConnections(this.nodes, this.nodeWidth, this.nodeHeight);
+                this.connectionDirty = false;
+            }
+
             ctx.clearRect(0, 0, w, h);
             ctx.save();
             ctx.translate(this.offsetX, this.offsetY);
@@ -21820,6 +25546,29 @@ ${JSON.stringify(structuredInput, null, 2)}
                 this._drawNode(ctx, node);
             }
 
+            // 连线问题标记：错误节点右上角红点，警告节点右上角黄点
+            if (this.connectionReport && this.connectionReport.issues.length > 0) {
+                const issuesByNode = new Map();
+                for (const issue of this.connectionReport.issues) {
+                    if (issue.nodeId === undefined || issue.nodeId === null) continue;
+                    const current = issuesByNode.get(issue.nodeId);
+                    if (!current || issue.severity === 'error') issuesByNode.set(issue.nodeId, issue.severity);
+                }
+                for (const [nodeId, severity] of issuesByNode) {
+                    const node = this.getNodeById(nodeId);
+                    if (!node) continue;
+                    ctx.save();
+                    ctx.fillStyle = severity === 'error' ? '#ef4444' : '#f59e0b';
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 1.5 / this.scale;
+                    ctx.beginPath();
+                    ctx.arc(node.x + this.nodeWidth, node.y, 6 / this.scale, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
+
             // 绘制对齐线（节点间对齐线和网格边界吸附线）
             ctx.save();
             ctx.strokeStyle = '#00ff00';
@@ -21851,6 +25600,9 @@ ${JSON.stringify(structuredInput, null, 2)}
             }
 
             ctx.restore();
+
+            // 小地图画在屏幕坐标系里（不跟随缩放平移）
+            this._drawMinimap();
         }
 
         _drawNode(ctx, node) {
@@ -25359,7 +29111,11 @@ ${JSON.stringify(structuredInput, null, 2)}
 
                 const snapshot = await Snapshot.create();
                 const title = chapter.title || `第${chapter.num}章`;
-                const saveSuccess = Storage.saveChapter({ title, content: finalContent }, chapter.num, snapshot);
+                const chapterDataToSave = { title, content: finalContent };
+                if (typeof FormatSystem !== 'undefined' && FormatSystem.snapshotForChapter) {
+                    chapterDataToSave.formatProfile = FormatSystem.snapshotForChapter();
+                }
+                const saveSuccess = Storage.saveChapter(chapterDataToSave, chapter.num, snapshot);
                 if (saveSuccess) {
                     UI.updateProgress(`📚 第${chapter.num}章已保存`);
                     UI.updateCurrentChapterNum();
@@ -26613,6 +30369,11 @@ ${JSON.stringify(structuredInput, null, 2)}
 
                     const chapterData = { title, content: cleanContent };
 
+                    // 把当前六形态规格快照写进章节，确保以后回看时能还原当时的创作参数
+                    if (typeof FormatSystem !== 'undefined' && FormatSystem.snapshotForChapter) {
+                        chapterData.formatProfile = FormatSystem.snapshotForChapter();
+                    }
+
                     // 判断是否为互动章节
                     const hasInteractive = agents.includes(interactiveAgentKey);
                     if (hasInteractive) {
@@ -26728,6 +30489,26 @@ ${JSON.stringify(structuredInput, null, 2)}
             // 函数开头检查中断
             if (WORKFLOW_STATE.shouldStop) {
                 throw new UserInterruptError();
+            }
+
+            // 把工作室里的六形态规格与角色卡函数注入到生成前提示词。
+            // 这里只做纯字符串拼装，不改旧版任何 API 分支，失败时静默降级。
+            if (typeof window !== 'undefined' && window.NovelCreator && typeof window.NovelCreator.buildGenerationContext === 'function') {
+                try {
+                    const activeFormat = WORKFLOW_STATE.activeFormat || 'text';
+                    const boundCards = (typeof CharacterCards !== 'undefined' && CharacterCards.loadCards)
+                        ? CharacterCards.cardsForAgent(CharacterCards.loadCards(), agentKey)
+                        : [];
+                    const injected = window.NovelCreator.buildGenerationContext(activeFormat, {
+                        cards: boundCards,
+                        trigger: 'preGenerate',
+                    });
+                    if (injected) {
+                        message = `${injected}\n\n------\n\n${message}`;
+                    }
+                } catch (_) {
+                    // 注入失败不应阻断原本的生成流程
+                }
             }
 
             const agent = CONFIG.AGENTS[agentKey];
@@ -32868,6 +36649,2174 @@ ${JSON.stringify(structuredInput, null, 2)}
     // ╔══════════════════════════════════════════════════════════════════╗
 
 
+    // ║  模块 31：工作流规范（串行 / 并行 / map-reduce / 复用）             ║
+    // ║  WorkflowSpec — DAG 校验 / 拓扑排程 / 模板实例化 / 断点续跑           ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module WorkflowSpec
+     * 给旧版单体 workflow.js 提供一层可验证、可复用、可排程的规范描述。
+     * 不改动旧执行器；设计好的 spec 可通过 toLegacyOrder() 投影成旧版 Agent 顺序。
+     *
+     * 参考主流方案：GitHub Actions / Temporal 的 DAG 阶段模型，
+     * map-reduce 并行扇出，模板化复用与 checkpoint 续跑。
+     */
+
+    const WorkflowSpec = (() => {
+        const MODES = [
+            { value: 'serial', label: '串行', description: '按依赖顺序逐个执行' },
+            { value: 'parallel', label: '并行', description: '同一层阶段同时执行' },
+            { value: 'map', label: '映射扇出', description: '对 items 逐个并发执行' },
+            { value: 'reduce', label: '归并', description: '汇总 map 阶段的结果' },
+            { value: 'switch', label: '条件分支', description: '按 cases 选择一条分支' },
+            { value: 'reuse', label: '复用模板', description: '引用已保存的阶段模板' },
+        ];
+
+        function str(value, fallback) {
+            return typeof value === 'string' && value.trim() ? value.trim() : (fallback === undefined ? '' : fallback);
+        }
+
+        function record(value) {
+            return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        }
+
+        function num(value, fallback, min, max) {
+            const parsed = typeof value === 'number' ? value : Number(value);
+            if (!Number.isFinite(parsed)) return fallback;
+            return Math.min(max, Math.max(min, parsed));
+        }
+
+        function normalizeStage(raw, index) {
+            const source = record(raw);
+            return {
+                id: str(source.id, `stage-${index + 1}`),
+                name: str(source.name, str(source.id, `阶段 ${index + 1}`)),
+                mode: MODES.some(item => item.value === source.mode) ? source.mode : 'serial',
+                agent: str(source.agent),
+                model: str(source.model),
+                dependsOn: (() => {
+                    const deps = Array.isArray(source.dependsOn) ? source.dependsOn.filter(item => typeof item === 'string') : [];
+                    // reduce 天然依赖它汇总的 map 阶段，补进依赖图才能正确排程
+                    if (source.mode === 'reduce' && source.from && !deps.includes(source.from)) deps.push(source.from);
+                    return deps;
+                })(),
+                inputs: Array.isArray(source.inputs) ? source.inputs.slice() : [],
+                outputs: Array.isArray(source.outputs) ? source.outputs.slice() : [],
+                items: source.items === undefined ? null : source.items,
+                from: str(source.from),
+                cases: record(source.cases),
+                template: str(source.template),
+                bindings: record(source.bindings),
+                retries: num(source.retries, 0, 0, 5),
+                timeoutMs: num(source.timeoutMs, 120000, 1000, 3600000),
+                onError: ['abort', 'skip', 'fallback'].includes(source.onError) ? source.onError : 'abort',
+                enabled: source.enabled !== false,
+                note: str(source.note, ''),
+            };
+        }
+
+        function normalizeSpec(raw) {
+            const source = record(raw);
+            const stages = (Array.isArray(source.stages) ? source.stages : []).map(normalizeStage);
+            return {
+                id: str(source.id, 'workflow'),
+                name: str(source.name, '未命名工作流'),
+                version: str(source.version, '1.0'),
+                entry: str(source.entry),
+                defaults: Object.assign({
+                    concurrency: 2,
+                    timeoutMs: 120000,
+                    onError: 'abort',
+                }, record(source.defaults)),
+                stages,
+                templates: Array.isArray(source.templates) ? source.templates.map(record) : [],
+                checkpoints: Array.isArray(source.checkpoints) ? source.checkpoints.slice() : [],
+            };
+        }
+
+        function graphOf(stages) {
+            const ids = new Set(stages.map(stage => stage.id));
+            const incoming = new Map();
+            const outgoing = new Map();
+            for (const stage of stages) {
+                incoming.set(stage.id, []);
+                outgoing.set(stage.id, []);
+            }
+            for (const stage of stages) {
+                for (const dep of stage.dependsOn) {
+                    if (!ids.has(dep)) continue;
+                    incoming.get(stage.id).push(dep);
+                    outgoing.get(dep).push(stage.id);
+                }
+            }
+            return { ids, incoming, outgoing };
+        }
+
+        /** 校验结构；返回 errors / warnings / 拓扑层级 */
+        function validateSpec(raw) {
+            const spec = normalizeSpec(raw);
+            const errors = [];
+            const warnings = [];
+            const seen = new Set();
+            for (const stage of spec.stages) {
+                if (seen.has(stage.id)) errors.push(`阶段 id 重复: ${stage.id}`);
+                seen.add(stage.id);
+            }
+            const templateIds = new Set(spec.templates.map(template => template.id));
+            for (const stage of spec.stages) {
+                for (const dep of stage.dependsOn) {
+                    if (!seen.has(dep)) errors.push(`阶段 ${stage.id} 依赖不存在的 ${dep}`);
+                }
+                if (stage.mode === 'map' && (stage.items === null || stage.items === undefined)) {
+                    errors.push(`map 阶段 ${stage.id} 缺少 items`);
+                }
+                if (stage.mode === 'reduce') {
+                    if (!stage.from) errors.push(`reduce 阶段 ${stage.id} 缺少 from`);
+                    else if (!seen.has(stage.from)) errors.push(`reduce 阶段 ${stage.id} 指向不存在的 ${stage.from}`);
+                    else if (spec.stages.find(item => item.id === stage.from).mode !== 'map') {
+                        warnings.push(`reduce 阶段 ${stage.id} 的 from 不是 map 阶段`);
+                    }
+                }
+                if (stage.mode === 'switch' && Object.keys(stage.cases).length === 0) {
+                    errors.push(`switch 阶段 ${stage.id} 缺少 cases`);
+                }
+                if (stage.mode === 'reuse') {
+                    if (!stage.template) errors.push(`reuse 阶段 ${stage.id} 缺少 template`);
+                    else if (!templateIds.has(stage.template)) errors.push(`reuse 阶段 ${stage.id} 引用不存在的模板 ${stage.template}`);
+                }
+                if (stage.enabled === false) warnings.push(`阶段 ${stage.id} 已停用，排程时会跳过`);
+            }
+            if (spec.stages.length === 0) errors.push('工作流没有任何阶段');
+
+            const graph = graphOf(spec.stages);
+            const indegree = new Map();
+            for (const stage of spec.stages) indegree.set(stage.id, graph.incoming.get(stage.id).length);
+            const queue = spec.stages.filter(stage => indegree.get(stage.id) === 0).map(stage => stage.id);
+            const levels = [];
+            const visited = new Set();
+            while (queue.length > 0) {
+                const level = queue.splice(0, queue.length);
+                levels.push(level);
+                for (const id of level) {
+                    visited.add(id);
+                    for (const next of graph.outgoing.get(id) || []) {
+                        indegree.set(next, indegree.get(next) - 1);
+                        if (indegree.get(next) === 0) queue.push(next);
+                    }
+                }
+            }
+            if (visited.size !== spec.stages.length) errors.push('工作流存在环形依赖');
+            return { ok: errors.length === 0, errors, warnings, levels, spec };
+        }
+
+        /** 生成可执行的拓扑计划（不执行任何真实任务） */
+        function buildPlan(raw) {
+            const validation = validateSpec(raw);
+            if (!validation.ok) {
+                return { ok: false, errors: validation.errors, levels: [], order: [], estimatedMs: 0 };
+            }
+            const spec = validation.spec;
+            const levels = validation.levels.map(level => level.filter(id => {
+                const stage = spec.stages.find(item => item.id === id);
+                return stage.enabled !== false;
+            })).filter(level => level.length > 0);
+            const order = [];
+            for (const level of levels) {
+                const parallel = level.length > 1;
+                for (const id of level) {
+                    const stage = spec.stages.find(item => item.id === id);
+                    order.push({
+                        id: stage.id,
+                        name: stage.name,
+                        mode: stage.mode,
+                        agent: stage.agent,
+                        parallel,
+                        dependsOn: stage.dependsOn.slice(),
+                        retries: stage.retries,
+                        timeoutMs: stage.timeoutMs,
+                    });
+                }
+            }
+            const estimatedMs = order.reduce((sum, step) => sum + step.timeoutMs * (1 + step.retries), 0);
+            return {
+                ok: true,
+                specId: spec.id,
+                levels,
+                order,
+                estimatedMs,
+                parallelGroups: levels.filter(level => level.length > 1).length,
+                sequentialOnly: levels.every(level => level.length === 1),
+            };
+        }
+
+        /** 把一组阶段保存成可复用模板 */
+        function createTemplate(raw, stageIds, name) {
+            const spec = normalizeSpec(raw);
+            const ids = Array.isArray(stageIds) ? stageIds : [];
+            const stages = spec.stages
+                .filter(stage => ids.includes(stage.id))
+                .map(stage => Object.assign({}, stage, {
+                    dependsOn: stage.dependsOn.filter(dep => ids.includes(dep)),
+                }));
+            return {
+                id: `tpl-${Date.now().toString(36)}`,
+                name: str(name, '复用模板'),
+                createdAt: Date.now(),
+                stages,
+                bindings: [],
+            };
+        }
+
+        /** 实例化模板并接到当前 spec 上 */
+        function instantiateTemplate(template, bindings) {
+            const source = record(template);
+            const map = record(bindings);
+            const prefix = `${str(source.id, 'tpl')}`;
+            return (Array.isArray(source.stages) ? source.stages : []).map(raw => {
+                const stage = normalizeStage(raw);
+                return Object.assign({}, stage, {
+                    id: `${prefix}:${stage.id}`,
+                    name: `${source.name || '模板'} · ${stage.name}`,
+                    agent: map[stage.id] && map[stage.id].agent ? map[stage.id].agent : stage.agent,
+                    model: map[stage.id] && map[stage.id].model ? map[stage.id].model : stage.model,
+                    dependsOn: stage.dependsOn.map(dep => `${prefix}:${dep}`),
+                });
+            });
+        }
+
+        /** 展开 spec 中的 reuse 阶段，得到纯 DAG */
+        function expandSpec(raw) {
+            const spec = normalizeSpec(raw);
+            const templates = new Map(spec.templates.map(template => [template.id, template]));
+            const expanded = [];
+            for (const stage of spec.stages) {
+                if (stage.mode !== 'reuse' || !templates.has(stage.template)) {
+                    expanded.push(stage);
+                    continue;
+                }
+                const instances = instantiateTemplate(templates.get(stage.template), stage.bindings);
+                for (const instance of instances) {
+                    expanded.push(Object.assign({}, instance, {
+                        dependsOn: stage.dependsOn.concat(instance.dependsOn.filter(dep => !stage.dependsOn.includes(dep))),
+                    }));
+                }
+            }
+            // reuse 阶段后继的依赖重指到模板的最后一个实例
+            const replaced = new Map();
+            for (const stage of spec.stages) {
+                if (stage.mode === 'reuse') {
+                    const instances = templates.has(stage.template) ? instantiateTemplate(templates.get(stage.template), stage.bindings) : [];
+                    replaced.set(stage.id, instances.length > 0 ? instances[instances.length - 1].id : null);
+                }
+            }
+            for (const stage of expanded) {
+                stage.dependsOn = stage.dependsOn.map(dep => replaced.has(dep) && replaced.get(dep) ? replaced.get(dep) : dep);
+            }
+            return Object.assign({}, spec, { stages: expanded });
+        }
+
+        /** 投影成旧版 workflow.js 能用的 Agent 顺序（尽力而为，不保证并行） */
+        function toLegacyOrder(raw) {
+            const plan = buildPlan(raw);
+            if (!plan.ok) return { ok: false, errors: plan.errors, agents: [] };
+            return {
+                ok: true,
+                agents: plan.order.filter(step => step.agent).map(step => step.agent),
+                levels: plan.levels,
+            };
+        }
+
+        /** 断点计算：给定已完成阶段，返回下一步与剩余阶段 */
+        function checkpoint(raw, completedIds) {
+            const plan = buildPlan(raw);
+            if (!plan.ok) return { ok: false, errors: plan.errors, done: false, next: [], remaining: [] };
+            const done = new Set(Array.isArray(completedIds) ? completedIds : []);
+            const remaining = plan.order.filter(step => !done.has(step.id));
+            const next = remaining.filter(step => step.dependsOn.every(dep => done.has(dep)));
+            return {
+                ok: true,
+                done: remaining.length === 0,
+                next: next.map(step => step.id),
+                remaining: remaining.map(step => step.id),
+                progress: Math.round((done.size / Math.max(1, plan.order.length)) * 100),
+            };
+        }
+
+        const EXAMPLE_SPEC = {
+            id: 'novel-studio-example',
+            name: '六章连续创作（示例）',
+            version: '1.0',
+            defaults: { concurrency: 2, timeoutMs: 120000, onError: 'fallback' },
+            stages: [
+                { id: 'outline', name: '大纲', mode: 'serial', agent: 'outline', outputs: ['outline'] },
+                { id: 'characters', name: '角色设定', mode: 'parallel', agent: 'character', dependsOn: ['outline'] },
+                { id: 'world', name: '世界观', mode: 'parallel', agent: 'world', dependsOn: ['outline'] },
+                {
+                    id: 'chapters', name: '分章生成', mode: 'map', dependsOn: ['characters', 'world'],
+                    items: [1, 2, 3, 4, 5, 6], bindings: { agent: 'draft' },
+                },
+                { id: 'polish', name: '统稿', mode: 'reduce', from: 'chapters', agent: 'finalChapter' },
+                { id: 'gate', name: '质量门禁', mode: 'serial', agent: 'audit', dependsOn: ['polish'] },
+            ],
+            templates: [],
+        };
+
+        return {
+            MODES,
+            normalizeStage,
+            normalizeSpec,
+            validateSpec,
+            buildPlan,
+            createTemplate,
+            instantiateTemplate,
+            expandSpec,
+            toLegacyOrder,
+            checkpoint,
+            EXAMPLE_SPEC,
+        };
+    })();
+
+
+    // ║  模块 32：脱离酒馆的轻量状态机                                     ║
+    // ║  StateMachine — XState 风格 state/on/guard/action + 异步 runner     ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module StateMachine
+     * 小说创作流程的状态机内核：不依赖 SillyTavern / TavernHelper / DOM。
+     *
+     * 设计取舍：
+     *   - 配置形状贴近 XState（states / on / guard / actions / context），但实现只有几百行
+     *   - 事件驱动，异步副作用交给 runner；actor 本身保持同步、可测试、可序列化
+     *   - 内置小说创作机（idle → preflight → planning → generating → reviewing → saving → done）
+     */
+
+    const StateMachine = (() => {
+        const TERMINAL_STATES = ['done', 'aborted'];
+
+        function isFunction(value) { return typeof value === 'function'; }
+
+        function createMachine(config) {
+            const source = config && typeof config === 'object' ? config : {};
+            const states = source.states && typeof source.states === 'object' ? source.states : {};
+            if (!states[source.initial || 'idle']) {
+                states[source.initial || 'idle'] = { on: {} };
+            }
+            return {
+                id: source.id || 'machine',
+                initial: source.initial || 'idle',
+                context: source.context && typeof source.context === 'object' ? source.context : {},
+                states,
+                meta: source.meta || {},
+            };
+        }
+
+        function interpret(machine, options) {
+            const opts = options || {};
+            const definition = machine || createMachine({});
+            let value = definition.initial;
+            let context = Object.assign({}, definition.context);
+            let status = 'ready';
+            const listeners = new Set();
+            const history = [];
+
+            function snapshot() {
+                return {
+                    value,
+                    status,
+                    context: JSON.parse(JSON.stringify(context)),
+                    history: history.slice(),
+                    matches: (state) => value === state,
+                    can: (event) => Boolean((definition.states[value].on || {})[event]),
+                };
+            }
+
+            function notify(previous, event) {
+                const snap = snapshot();
+                history.push({ from: previous, to: value, event: event && event.type, at: opts.now ? opts.now() : Date.now() });
+                if (history.length > 100) history.shift();
+                for (const listener of listeners) {
+                    try { listener(snap, { from: previous, event }); } catch (error) {
+                        if (opts.onListenerError) opts.onListenerError(error);
+                    }
+                }
+            }
+
+            function runActions(actions, event) {
+                if (!actions) return;
+                const list = Array.isArray(actions) ? actions : [actions];
+                for (const action of list) {
+                    try {
+                        if (isFunction(action)) action(context, event);
+                        else if (action && action.type === 'assign' && isFunction(action.assign)) {
+                            context = Object.assign({}, context, action.assign(context, event));
+                        }
+                    } catch (error) {
+                        if (opts.onActionError) opts.onActionError(error);
+                    }
+                }
+            }
+
+            function send(event) {
+                const type = typeof event === 'string' ? event : event && event.type;
+                if (!type) return snapshot();
+                const state = definition.states[value] || {};
+                const on = state.on || {};
+                const transition = on[type] || on['*'];
+                const previous = value;
+                if (!transition) {
+                    notify(previous, { type });
+                    return snapshot();
+                }
+                const branches = Array.isArray(transition) ? transition : [transition];
+                let chosen = null;
+                for (const branch of branches) {
+                    if (branch.guard && !branch.guard(context, event)) continue;
+                    chosen = branch;
+                    break;
+                }
+                if (!chosen) {
+                    notify(previous, { type });
+                    return snapshot();
+                }
+                const target = typeof chosen === 'string' ? chosen : (chosen.target || chosen.targetState);
+                if (target && definition.states[target]) {
+                    runActions(state.exit, { type });
+                    value = target;
+                    runActions(definition.states[target].entry, { type });
+                }
+                runActions(typeof chosen === 'string' ? null : chosen.actions, { type });
+                if (TERMINAL_STATES.includes(value)) status = 'done';
+                notify(previous, { type });
+                return snapshot();
+            }
+
+            const actor = {
+                id: definition.id,
+                getSnapshot: snapshot,
+                get value() { return value; },
+                get status() { return status; },
+                get context() { return context; },
+                send,
+                start() {
+                    status = 'running';
+                    runActions(definition.states[value].entry, { type: 'START' });
+                    notify(value, { type: 'START' });
+                    return actor;
+                },
+                pause() {
+                    if (status !== 'running') return actor;
+                    status = 'paused';
+                    notify(value, { type: 'PAUSE' });
+                    return actor;
+                },
+                resume() {
+                    if (status !== 'paused') return actor;
+                    status = 'running';
+                    notify(value, { type: 'RESUME' });
+                    return actor;
+                },
+                stop() {
+                    status = 'stopped';
+                    notify(value, { type: 'STOP' });
+                    return actor;
+                },
+                subscribe(listener) {
+                    if (!isFunction(listener)) return () => {};
+                    listeners.add(listener);
+                    listener(snapshot(), { from: null, event: { type: 'SUBSCRIBE' } });
+                    return () => listeners.delete(listener);
+                },
+                isIn(state) { return value === state; },
+                get availableEvents() { return Object.keys((definition.states[value] && definition.states[value].on) || {}); },
+                get stateNames() { return Object.keys(definition.states); },
+                /** 仅供 restore() 使用：受控地把快照写回实例 */
+                _restore(data) {
+                    if (data.context && typeof data.context === 'object') context = JSON.parse(JSON.stringify(data.context));
+                    if (data.value && definition.states[data.value]) value = data.value;
+                    if (typeof data.status === 'string') status = data.status;
+                    history.length = 0;
+                    if (Array.isArray(data.history)) history.push(...data.history.slice(-30));
+                    return actor;
+                },
+                serialize() {
+                    return { id: definition.id, value, status, context: JSON.parse(JSON.stringify(context)), history: history.slice(-30) };
+                },
+            };
+            return actor;
+        }
+
+        /** 异步驱动器：按当前状态调用 handler，把返回的事件送回 actor */
+        function createRunner(actor, handlers, options) {
+            const opts = options || {};
+            const map = handlers || {};
+            let cancelled = false;
+            return {
+                cancel() { cancelled = true; },
+                async run(initialEvent) {
+                    if (initialEvent) actor.send(initialEvent);
+                    if (actor.status === 'ready') actor.start();
+                    let steps = 0;
+                    const maxSteps = opts.maxSteps || 200;
+                    while (steps < maxSteps && !cancelled && actor.status === 'running') {
+                        steps += 1;
+                        const state = actor.value;
+                        if (TERMINAL_STATES.includes(state)) break;
+                        const handler = map[state];
+                        try {
+                            const result = handler ? await handler(actor.context, actor.getSnapshot(), actor) : null;
+                            const event = typeof result === 'string' ? { type: result } : result;
+                            if (event && event.type) actor.send(event);
+                            else if (!handler) break; // 没有 handler 的状态等待外部事件
+                        } catch (error) {
+                            actor.send({ type: 'FAIL', error: error && error.message ? error.message : String(error) });
+                        }
+                        if (actor.status === 'paused') break;
+                    }
+                    return actor.getSnapshot();
+                },
+            };
+        }
+
+        function restore(machine, serialized) {
+            const actor = interpret(machine);
+            if (!serialized || typeof serialized !== 'object') return actor;
+            actor._restore(serialized);
+            return actor;
+        }
+
+        function buildNovelMachine(options) {
+            const opts = options || {};
+            const log = (message) => (context) => {
+                context.log = Array.isArray(context.log) ? context.log : [];
+                context.log.push(message);
+                if (context.log.length > 50) context.log.shift();
+            };
+            return createMachine({
+                id: 'novel-workflow',
+                initial: 'idle',
+                context: {
+                    chapter: 0,
+                    progress: 0,
+                    attempt: 0,
+                    log: [],
+                    ...(opts.context || {}),
+                },
+                states: {
+                    idle: {
+                        entry: log('就绪'),
+                        on: { START: { target: 'preflight', actions: log('开始预检') } },
+                    },
+                    preflight: {
+                        on: {
+                            OK: { target: 'planning', actions: log('预检通过') },
+                            FAIL: { target: 'error', actions: log('预检失败') },
+                            ABORT: 'aborted',
+                        },
+                    },
+                    planning: {
+                        entry: log('生成执行计划'),
+                        on: {
+                            READY: { target: 'generating', actions: log('进入生成') },
+                            FAIL: 'error',
+                            ABORT: 'aborted',
+                        },
+                    },
+                    generating: {
+                        on: {
+                            CHUNK_DONE: { target: 'reviewing', actions: log('一段生成完成') },
+                            DONE: { target: 'saving', actions: log('全部生成完成') },
+                            PAUSE: { target: 'paused', actions: log('暂停') },
+                            FAIL: { target: 'error', actions: log('生成失败') },
+                            ABORT: 'aborted',
+                        },
+                    },
+                    reviewing: {
+                        on: {
+                            PASS: { target: 'generating', actions: log('审校通过，继续') },
+                            NEED_REPAIR: { target: 'generating', actions: log('需要修补，重新生成') },
+                            DONE: { target: 'saving', actions: log('审校完成') },
+                            FAIL: 'error',
+                            ABORT: 'aborted',
+                        },
+                    },
+                    saving: {
+                        on: {
+                            SAVED: { target: 'done', actions: log('章节已保存') },
+                            FAIL: 'error',
+                        },
+                    },
+                    paused: {
+                        on: {
+                            RESUME: { target: 'generating', actions: log('恢复生成') },
+                            ABORT: 'aborted',
+                        },
+                    },
+                    error: {
+                        on: {
+                            RETRY: { target: 'planning', actions: log('重试') },
+                            ABORT: 'aborted',
+                        },
+                    },
+                    done: {
+                        on: { RESET: { target: 'idle', actions: log('重置') } },
+                    },
+                    aborted: {
+                        on: { RESET: 'idle' },
+                    },
+                },
+            });
+        }
+
+        return {
+            TERMINAL_STATES,
+            createMachine,
+            interpret,
+            createRunner,
+            restore,
+            buildNovelMachine,
+        };
+    })();
+
+
+    // ║  模块 33：专业工作室面板                                           ║
+    // ║  StudioPanel — 六形态 / 要素 / 角色卡 / 资源 / 画布 / 工作流 / 状态机 / 体检 ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module StudioPanel
+     * 不替代旧版主面板，而是在它之上提供一层“规格与质量”控制台：
+     *   - 六形态：逐形态初始属性、质量档位、发布门禁、当前章节审计
+     *   - 要素：六形态构成要素对齐矩阵与补齐清单
+     *   - 角色卡：chara_card_v2 兼容卡、自定义函数、接口契约
+     *   - 资源：统一供应商目录、部署优先级、并发/冷却、连通性探测
+     *   - 画布：Galgame 画布入口与专业工具说明
+     *   - 工作流：串行 / 并行 / map-reduce / 复用模板的 DAG 规范校验
+     *   - 状态机：脱离酒馆的轻量流程机与可视化控制
+     *   - 体检：配置/API/存储/门禁的一屏诊断
+     */
+
+    const STUDIO_RESOURCE_KEY = 'novel_creator_resource_overrides_v1';
+
+    class StudioPanel {
+        constructor() {
+            this.root = null;
+            this.tab = 'formats';
+            this.format = 'text';
+            this.chapterNum = '';
+            this.profiles = FormatSystem.loadProfiles();
+            this.audit = null;
+            this.gate = null;
+            this.overrides = this._loadOverrides();
+            this.deployments = [];
+            this.router = null;
+            this.probeResults = {};
+            this.routeResult = '';
+
+            // 要素对齐
+            this.elementForm = 'text';
+            this.elementReports = null;
+            this.elementMatrix = null;
+
+            // 角色卡
+            this.cards = (typeof CharacterCards !== 'undefined') ? CharacterCards.loadCards() : [];
+            this.cardDraft = this.cards.length > 0 ? CharacterCards.normalizeCard(this.cards[0]) : CharacterCards.defaultCard('新角色');
+
+            // 工作流规范
+            this.workflowText = JSON.stringify((typeof WorkflowSpec !== 'undefined') ? WorkflowSpec.EXAMPLE_SPEC : {}, null, 2);
+            this.workflowValidation = null;
+            this.workflowPlan = null;
+            this.workflowReplay = null;
+
+            // 状态机
+            this.machine = (typeof StateMachine !== 'undefined')
+                ? StateMachine.interpret(StateMachine.buildNovelMachine())
+                : null;
+            this.machineEvents = [];
+            this.machineRunner = null;
+            this.machineAuto = false;
+            if (this.machine) {
+                this.machine.subscribe((snapshot, meta) => {
+                    this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
+                    if (this.machineEvents.length > 60) this.machineEvents.shift();
+                    if (this.root && this.tab === 'machine') this._render();
+                });
+            }
+
+            this.toast = '';
+            this._toastTimer = null;
+            this._bound = false;
+            this._rebuildDeployments();
+
+            // 键盘：Esc 关闭面板（输入焦点时不劫持）
+            this._onGlobalKeyDown = (event) => {
+                if (event.key !== 'Escape') return;
+                if (event.target && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName || '')) return;
+                if (this.root && document.body.contains(this.root)) this.close();
+            };
+            if (typeof window !== 'undefined') window.addEventListener('keydown', this._onGlobalKeyDown);
+        }
+
+        // ==================== 生命周期 ====================
+
+        open() {
+            if (this.root && document.body.contains(this.root)) {
+                this._render();
+                return this;
+            }
+            this.profiles = FormatSystem.loadProfiles();
+            this._rebuildDeployments();
+            if (!WORKFLOW_STATE.activeFormat) WORKFLOW_STATE.activeFormat = this.format;
+            const overlay = document.createElement('div');
+            overlay.id = 'nc-studio-overlay';
+            overlay.className = 'nc-overlay nc-font nc-studio-overlay';
+            overlay.innerHTML = `
+                <div class="nc-studio" role="dialog" aria-label="专业工作室">
+                    <header class="nc-studio-head">
+                        <div class="nc-studio-title">
+                            <span class="nc-studio-mark">🧪</span>
+                            <div>
+                                <div class="nc-studio-title-main">专业工作室</div>
+                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 工作流 · 状态机 · 体检</div>
+                            </div>
+                        </div>
+                        <nav class="nc-studio-tabs">
+                            ${this._tabButton('formats', '六形态')}
+                            ${this._tabButton('elements', '形态要素')}
+                            ${this._tabButton('cards', '角色卡')}
+                            ${this._tabButton('resources', '资源与路由')}
+                            ${this._tabButton('canvas', '画布')}
+                            ${this._tabButton('workflow', '工作流')}
+                            ${this._tabButton('machine', '状态机')}
+                            ${this._tabButton('health', '体检')}
+                        </nav>
+                        <button class="nc-studio-close" data-action="close" title="关闭">✕</button>
+                    </header>
+                    <div class="nc-studio-body" id="nc-studio-body"></div>
+                    <footer class="nc-studio-foot">
+                        <span class="nc-studio-toast" id="nc-studio-toast"></span>
+                        <span class="nc-studio-foot-hint">设置只存本机 localStorage，不写入项目文件</span>
+                    </footer>
+                </div>
+            `;
+            document.body.appendChild(overlay);
+            this.root = overlay;
+            if (!this._bound) {
+                overlay.addEventListener('click', (event) => this._onClick(event));
+                overlay.addEventListener('input', (event) => this._onInput(event));
+                overlay.addEventListener('change', (event) => this._onChange(event));
+                overlay.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape') this.close();
+                });
+                this._bound = true;
+            }
+            this._render();
+            return this;
+        }
+
+        close() {
+            if (this.root && this.root.parentNode) this.root.parentNode.removeChild(this.root);
+            this.root = null;
+            if (this._toastTimer) clearTimeout(this._toastTimer);
+        }
+
+        // ==================== 渲染骨架 ====================
+
+        _tabButton(id, label) {
+            return `<button class="nc-studio-tab ${this.tab === id ? 'active' : ''}" data-action="tab" data-tab="${id}">${label}</button>`;
+        }
+
+        _render() {
+            if (!this.root) return;
+            const scrollPosition = this.root.querySelector('#nc-studio-body').scrollTop;
+            const body = this.root.querySelector('#nc-studio-body');
+            if (!body) return;
+            if (this.tab === 'formats') body.innerHTML = this._renderFormats();
+            else if (this.tab === 'elements') body.innerHTML = this._renderElements();
+            else if (this.tab === 'cards') body.innerHTML = this._renderCards();
+            else if (this.tab === 'resources') body.innerHTML = this._renderResources();
+            else if (this.tab === 'canvas') body.innerHTML = this._renderCanvas();
+            else if (this.tab === 'workflow') body.innerHTML = this._renderWorkflow();
+            else if (this.tab === 'machine') body.innerHTML = this._renderMachine();
+            else body.innerHTML = this._renderHealth();
+            const tabs = this.root.querySelectorAll('.nc-studio-tab');
+            for (const tab of tabs) {
+                tab.classList.toggle('active', tab.getAttribute('data-tab') === this.tab);
+            }
+            const toast = this.root.querySelector('#nc-studio-toast');
+            if (toast) toast.textContent = this.toast;
+            body.scrollTop = scrollPosition;
+        }
+
+        _notify(message, tone) {
+            this.toast = message;
+            const toast = this.root ? this.root.querySelector('#nc-studio-toast') : null;
+            if (toast) {
+                toast.textContent = message;
+                toast.className = `nc-studio-toast nc-studio-toast--${tone || 'ok'}`;
+            }
+            if (this._toastTimer) clearTimeout(this._toastTimer);
+            this._toastTimer = setTimeout(() => {
+                if (this.root) {
+                    const el = this.root.querySelector('#nc-studio-toast');
+                    if (el) el.textContent = '';
+                }
+            }, 5000);
+        }
+
+        // ==================== 六形态 ====================
+
+        _profile() {
+            return this.profiles[this.format];
+        }
+
+        _renderFormats() {
+            const profile = this._profile();
+            const spec = FormatSystem.FORMAT_PROFILE_SPECS[this.format];
+            const chapters = this._chapters();
+            const audit = this.audit ? this.audit[this.format] : null;
+            const gateItem = this.gate ? this.gate.items.find((item) => item.format === this.format) : null;
+
+            const chips = FormatSystem.FORMAT_IDS.map((id) => {
+                const item = this.profiles[id];
+                const report = this.audit ? this.audit[id] : null;
+                const badge = report ? `<span class="nc-studio-mini nc-studio-mini--${report.grade === 'A' ? 'ok' : report.grade === 'D' ? 'bad' : 'warn'}">${report.score}</span>` : '';
+                return `<button class="nc-studio-chip ${id === this.format ? 'active' : ''}" data-action="format" data-format="${id}">
+                    <span class="nc-studio-chip-icon">${FormatSystem.FORMAT_ICONS[id]}</span>
+                    <span class="nc-studio-chip-label">${FormatSystem.FORMAT_LABELS[id]}</span>
+                    ${badge}
+                </button>`;
+            }).join('');
+
+            const qualityButtons = FormatSystem.QUALITY_LEVELS.map((quality) =>
+                `<button class="nc-studio-quality ${profile.quality === quality ? 'active' : ''}" data-action="quality" data-quality="${quality}">${FormatSystem.QUALITY_LABELS[quality]}</button>`
+            ).join('');
+
+            const groups = spec.groups.map((group) => `
+                <div class="nc-studio-card">
+                    <div class="nc-studio-card-title">${group.title}</div>
+                    <div class="nc-studio-fields">
+                        ${group.fields.map((field) => this._fieldHTML(field, profile.values[field.key])).join('')}
+                    </div>
+                </div>
+            `).join('');
+
+            const gateStatuses = FormatSystem.GATE_STATUSES.map((status) => {
+                const checked = profile.gate.allowedStatuses.includes(status);
+                return `<label class="nc-studio-check"><input type="checkbox" data-gate-status="${status}" ${checked ? 'checked' : ''}> ${FormatSystem.AUDIT_STATUS_LABELS[status]}</label>`;
+            }).join('');
+
+            const chapterOptions = chapters.map((chapter) =>
+                `<option value="${chapter.num}" ${String(this.chapterNum) === String(chapter.num) ? 'selected' : ''}>第 ${chapter.num} 章 · ${this._esc(chapter.title || '')}</option>`
+            ).join('');
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">形态 <span class="nc-studio-hint">选中后用于下一次生成</span></div>
+                            <div class="nc-studio-chips">${chips}</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">质量档位 <span class="nc-studio-hint">切换会同步一整套初始属性</span></div>
+                            <div class="nc-studio-quality-row">${qualityButtons}</div>
+                            <div class="nc-studio-meta">${FormatSystem.describeProfile(profile)}</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">通用规格</div>
+                            <div class="nc-studio-fields">
+                                <label class="nc-studio-field">
+                                    <span>精细度 <b>${profile.detail}</b></span>
+                                    <input type="range" min="0" max="100" step="1" value="${profile.detail}" data-profile="detail">
+                                </label>
+                                <label class="nc-studio-field nc-studio-field--inline">
+                                    <span>画布</span>
+                                    <input type="number" min="320" max="7680" value="${profile.width}" data-profile="width"> ×
+                                    <input type="number" min="240" max="4320" value="${profile.height}" data-profile="height">
+                                </label>
+                                <label class="nc-studio-field">
+                                    <span>发布最低分 <b>${profile.gate.minScore}</b></span>
+                                    <input type="range" min="0" max="100" step="1" value="${profile.gate.minScore}" data-gate="minScore">
+                                </label>
+                                <div class="nc-studio-field">
+                                    <span>允许状态</span>
+                                    <div class="nc-studio-check-row">${gateStatuses}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">审计</div>
+                            <div class="nc-studio-row">
+                                <select class="nc-studio-select" data-chapter>
+                                    <option value="">全部章节（${chapters.length}）</option>
+                                    ${chapterOptions}
+                                </select>
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="audit">运行审计</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="preview-prompt">预览注入提示词</button>
+                            </div>
+                            ${this._renderAudit(audit, gateItem)}
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        ${groups}
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">保存</div>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="save">保存为默认</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="reset-profiles">恢复出厂</button>
+                                <span class="nc-studio-hint">新章节保存时会带上当前规格快照</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        _fieldHTML(field, value) {
+            const label = `<span>${this._esc(field.label)}${field.unit ? ` <i>${this._esc(field.unit)}</i>` : ''}</span>`;
+            if (field.type === 'toggle') {
+                return `<label class="nc-studio-field nc-studio-field--toggle">${label}
+                    <input type="checkbox" data-field="${field.key}" ${value ? 'checked' : ''}>
+                </label>`;
+            }
+            if (field.type === 'select') {
+                const options = (field.options || []).map((option) =>
+                    `<option value="${this._esc(option.value)}" ${String(value) === String(option.value) ? 'selected' : ''}>${this._esc(option.label)}</option>`
+                ).join('');
+                return `<label class="nc-studio-field">${label}<select data-field="${field.key}">${options}</select></label>`;
+            }
+            const min = field.min === undefined ? '' : `min="${field.min}"`;
+            const max = field.max === undefined ? '' : `max="${field.max}"`;
+            const step = field.step === undefined ? '' : `step="${field.step}"`;
+            const display = typeof value === 'number' ? Number(value.toFixed(4)) : value;
+            return `<label class="nc-studio-field">${label}
+                <div class="nc-studio-range">
+                    <input type="range" ${min} ${max} ${step} value="${display}" data-field="${field.key}" data-field-type="range">
+                    <output>${display}</output>
+                </div>
+                ${field.hint ? `<small class="nc-studio-hint">${this._esc(field.hint)}</small>` : ''}
+            </label>`;
+        }
+
+        _renderAudit(audit, gateItem) {
+            if (!audit) {
+                return `<div class="nc-studio-empty">还没有审计结果。先运行一次，看看这一形态离“能发布”差多少。</div>`;
+            }
+            const bars = audit.dimensions.map((dimension) => `
+                <div class="nc-studio-dim">
+                    <div class="nc-studio-dim-head"><span>${this._esc(dimension.label)}</span><b>${dimension.score}</b></div>
+                    <div class="nc-studio-bar"><i style="width:${dimension.score}%"></i></div>
+                    <div class="nc-studio-dim-detail">${this._esc(dimension.detail)}</div>
+                </div>
+            `).join('');
+            const findings = audit.findings.length === 0
+                ? '<div class="nc-studio-ok">没有发现突出问题</div>'
+                : audit.findings.map((finding) => `
+                    <div class="nc-studio-finding nc-studio-finding--${finding.severity}">
+                        <b>${finding.severity === 'error' ? '失败' : finding.severity === 'warn' ? '警告' : '提示'}</b>
+                        <span>${this._esc(finding.message)}</span>
+                        ${finding.hint ? `<small>${this._esc(finding.hint)}</small>` : ''}
+                    </div>
+                `).join('');
+            const gate = gateItem
+                ? `<div class="nc-studio-gate ${gateItem.passed ? 'pass' : 'blocked'}">
+                        ${gateItem.passed ? '✓ 已通过发布门禁' : `✕ 门禁未通过 · ${gateItem.threshold}`}
+                        ${gateItem.passed ? '' : `<div class="nc-studio-hint">${gateItem.reasons.slice(0, 4).map((reason) => this._esc(reason.repair)).join('<br>')}</div>`}
+                    </div>`
+                : '';
+            return `
+                <div class="nc-studio-score">
+                    <div class="nc-studio-score-num">${audit.score}</div>
+                    <div>
+                        <div class="nc-studio-score-grade">${audit.grade} · ${FormatSystem.GRADE_LABELS[audit.grade]}</div>
+                        <div class="nc-studio-hint">${FormatSystem.AUDIT_STATUS_LABELS[audit.status]} · ${audit.checks.filter((check) => check.status === 'pass').length}/${audit.checks.length} 项通过</div>
+                    </div>
+                </div>
+                ${gate}
+                <div class="nc-studio-dims">${bars}</div>
+                <div class="nc-studio-findings">${findings}</div>
+            `;
+        }
+
+        // ==================== 形态要素 ====================
+
+        _currentGraph() {
+            const chapters = this._chapters();
+            return FormatSystem.chaptersToGraph(chapters, { title: '旧版章节投影' });
+        }
+
+        _runElementAlignment() {
+            const graph = this._currentGraph();
+            const profiles = this.profiles;
+            this.elementReports = {};
+            for (const id of FormElements.ORDER) {
+                this.elementReports[id] = FormElements.evaluate(id, graph, [], profiles[id]);
+            }
+            this.elementMatrix = FormElements.alignmentMatrix(graph, [], profiles);
+            this._notify('六形态要素已重新对齐', 'ok');
+        }
+
+        _renderElements() {
+            if (!this.elementMatrix) {
+                const graph = this._currentGraph();
+                this.elementReports = {};
+                for (const id of FormElements.ORDER) {
+                    this.elementReports[id] = FormElements.evaluate(id, graph, [], this.profiles[id]);
+                }
+                this.elementMatrix = FormElements.alignmentMatrix(graph, [], this.profiles);
+            }
+            const chips = FormElements.ORDER.map(id => `
+                <button class="nc-studio-chip ${id === this.elementForm ? 'active' : ''}" data-action="element-form" data-format="${id}">
+                    <span class="nc-studio-chip-icon">${FormElements.ICONS[id] || ''}</span>
+                    <span class="nc-studio-chip-label">${this._esc(FormElements.LABELS[id] || id)}</span>
+                    <span class="nc-studio-mini nc-studio-mini--${this.elementMatrix.find(item => item.form === id).ready ? 'ok' : 'warn'}">${this.elementMatrix.find(item => item.form === id).score}</span>
+                </button>
+            `).join('');
+
+            const matrixRows = this.elementMatrix.map(row => `
+                <tr>
+                    <td>${row.icon} ${this._esc(row.label)}</td>
+                    <td><span class="nc-studio-badge nc-studio-badge--${row.ready ? 'ok' : 'bad'}">${row.ready ? '要素齐备' : row.status}</span></td>
+                    <td>${row.score}</td>
+                    <td>${row.missing.length ? this._esc(row.missing.join('、')) : '—'}</td>
+                    <td>${row.optional}</td>
+                </tr>
+            `).join('');
+
+            const report = this.elementReports[this.elementForm];
+            const elements = report.elements.map(item => {
+                const tone = item.status === 'pass' ? 'ok' : item.status === 'warn' ? 'warn' : item.status === 'skip' ? '' : 'bad';
+                return `<div class="nc-studio-check-item nc-studio-check-item--${item.status === 'pass' ? 'pass' : item.status === 'warn' ? 'warn' : 'fail'}">
+                    <span class="nc-studio-check-dot"></span>
+                    <div style="flex:1">
+                        <div><b>${this._esc(item.label)}</b> <span class="nc-studio-badge nc-studio-badge--${tone}">${item.kind === 'required' ? '必备' : '加分'}</span></div>
+                        <div class="nc-studio-hint">${this._esc(item.detail)}</div>
+                        ${item.status !== 'pass' && item.repair ? `<div class="nc-studio-hint">→ ${this._esc(item.repair)}</div>` : ''}
+                    </div>
+                </div>`;
+            }).join('');
+
+            const plan = FormElements.repairPlan(this.elementMatrix.map(row => this.elementReports[row.form]), 12);
+            const planHTML = plan.length === 0
+                ? '<div class="nc-studio-ok">必备要素全部齐备。</div>'
+                : `<ol class="nc-studio-repairs">${plan.map(step => `<li><b>${this._esc(step.formName)} · ${this._esc(step.label)}</b><span>${this._esc(step.repair)}</span></li>`).join('')}</ol>`;
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">跨形态对齐矩阵 <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="align-elements">重新对齐</button></div>
+                            <div class="nc-studio-table-wrap"><table class="nc-studio-table">
+                                <thead><tr><th>形态</th><th>状态</th><th>要素分</th><th>缺少的必备要素</th><th>加分项</th></tr></thead>
+                                <tbody>${matrixRows}</tbody>
+                            </table></div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">优先补齐</div>
+                            ${planHTML}
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">形态选择</div>
+                            <div class="nc-studio-chips">${chips}</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">${this._esc(report.label)} · 要素清单 <span class="nc-studio-hint">${report.score} 分 · ${report.ready ? '齐备' : '待补齐'}</span></div>
+                            <div class="nc-studio-checks">${elements}</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 角色卡 ====================
+
+        _renderCards() {
+            if (typeof CharacterCards === 'undefined') {
+                return '<div class="nc-studio-empty">角色卡模块未加载</div>';
+            }
+            const card = CharacterCards.normalizeCard(this.cardDraft);
+            const cards = this.cards.map((item, index) => `
+                <button class="nc-studio-chip ${item.name === card.name ? 'active' : ''}" data-action="card-select" data-index="${index}">
+                    <span class="nc-studio-chip-icon">👤</span><span class="nc-studio-chip-label">${this._esc(item.name)}</span>
+                </button>
+            `).join('');
+
+            const roleOptions = CharacterCards.ROLE_OPTIONS.map(option =>
+                `<option value="${option.value}" ${card.nc_profile.role === option.value ? 'selected' : ''}>${this._esc(option.label)}</option>`
+            ).join('');
+            const agentKeys = (CONFIG.AGENTS && typeof CONFIG.AGENTS === 'object') ? Object.keys(CONFIG.AGENTS) : [];
+            const agentOptions = agentKeys.map(key => `<option value="${this._esc(key)}">${this._esc(key)}</option>`).join('');
+
+            const fnRows = card.nc_profile.functions.map((fn, index) => `
+                <tr>
+                    <td><input class="nc-studio-input nc-studio-num" value="${this._esc(fn.id)}" data-card-fn="${index}" data-fn-field="id"></td>
+                    <td><select class="nc-studio-select" data-card-fn="${index}" data-fn-field="trigger">${CharacterCards.TRIGGERS.map(item => `<option value="${item.value}" ${fn.trigger === item.value ? 'selected' : ''}>${this._esc(item.label)}</option>`).join('')}</select></td>
+                    <td><select class="nc-studio-select" data-card-fn="${index}" data-fn-field="action">${CharacterCards.ACTIONS.map(item => `<option value="${item.value}" ${fn.action === item.value ? 'selected' : ''}>${this._esc(item.label)}</option>`).join('')}</select></td>
+                    <td><input class="nc-studio-input" value="${this._esc(fn.payload.text || fn.payload.name || fn.payload.tool || fn.payload.event || '')}" data-card-fn="${index}" data-fn-field="payload"></td>
+                    <td><input type="checkbox" data-card-fn="${index}" data-fn-field="enabled" ${fn.enabled ? 'checked' : ''}></td>
+                    <td><button class="nc-btn nc-btn-xs nc-btn-danger" data-action="card-remove-fn" data-index="${index}">✕</button></td>
+                </tr>
+            `).join('');
+
+            const validation = CharacterCards.validateCard(card);
+            const validationHTML = validation.ok
+                ? `<div class="nc-studio-ok">✓ 规范校验通过${validation.warnings.length ? ` · ${validation.warnings.length} 条提醒：${this._esc(validation.warnings[0])}` : ''}</div>`
+                : `<div class="nc-studio-finding nc-studio-finding--error"><b>失败</b><span>${this._esc(validation.errors.join('；'))}</span></div>`;
+
+            const context = CharacterCards.buildCardContext(card, { maxChars: 600 });
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">角色卡列表 <span class="nc-studio-hint">chara_card_v2 · ${this.cards.length} 张</span></div>
+                            <div class="nc-studio-chips">${cards || '<span class="nc-studio-hint">还没有保存的角色卡</span>'}</div>
+                            <div class="nc-studio-row" style="margin-top:8px">
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="card-new">➕ 新建</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="card-save">💾 保存当前</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="card-delete">🗑 删除</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">基础设定</div>
+                            <div class="nc-studio-fields">
+                                <label class="nc-studio-field"><span>名称</span><input value="${this._esc(card.name)}" data-card="name"></label>
+                                <label class="nc-studio-field"><span>描述</span><textarea rows="3" data-card="description">${this._esc(card.description)}</textarea></label>
+                                <label class="nc-studio-field"><span>性格</span><textarea rows="2" data-card="personality">${this._esc(card.personality)}</textarea></label>
+                                <label class="nc-studio-field"><span>场景</span><textarea rows="2" data-card="scenario">${this._esc(card.scenario)}</textarea></label>
+                                <label class="nc-studio-field"><span>首次台词</span><input value="${this._esc(card.first_mes)}" data-card="first_mes"></label>
+                                <label class="nc-studio-field"><span>系统约束</span><textarea rows="2" data-card="system_prompt">${this._esc(card.system_prompt)}</textarea></label>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">自定义档案</div>
+                            <div class="nc-studio-fields">
+                                <label class="nc-studio-field"><span>职能</span><select data-card-profile="role">${roleOptions}</select></label>
+                                <label class="nc-studio-field"><span>外貌</span><input value="${this._esc(card.nc_profile.appearance)}" data-card-profile="appearance"></label>
+                                <label class="nc-studio-field"><span>语音模型</span><input value="${this._esc(card.nc_profile.voice.model)}" data-card-voice="model" placeholder="gpt-4o-mini-tts / cosyvoice"></label>
+                                <label class="nc-studio-field"><span>插画风格</span><input value="${this._esc(card.nc_profile.visual.artStyle)}" data-card-visual="artStyle"></label>
+                                <label class="nc-studio-field"><span>绑定 Agent</span><select data-card-bind><option value="">— 不绑定 —</option>${agentOptions}</select></label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">自定义函数 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="card-add-fn">➕ 添加函数</button></div>
+                            <div class="nc-studio-table-wrap"><table class="nc-studio-table">
+                                <thead><tr><th>ID</th><th>触发器</th><th>动作</th><th>载荷值</th><th>启用</th><th></th></tr></thead>
+                                <tbody>${fnRows || '<tr><td colspan="6" class="nc-studio-empty">还没有函数；可以注入提示词、写变量、发事件、调工具</td></tr>'}</tbody>
+                            </table></div>
+                            <div class="nc-studio-hint" style="margin-top:8px">接口契约：${this._esc(CharacterCards.INTERFACE.version)} · ${CharacterCards.INTERFACE.methods.map(method => this._esc(method.name)).join(' / ')}</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">规范校验</div>
+                            ${validationHTML}
+                            <div class="nc-studio-row" style="margin-top:8px">
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="card-validate">重新校验</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="card-export">导出 JSON</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="card-import">导入 JSON</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">注入上下文预览</div>
+                            <pre class="nc-studio-pre">${this._esc(context.snippet)}${context.functions.length ? `\n\n函数：${context.functions.map(fn => `${fn.trigger}/${fn.action}`).join('、')}` : ''}</pre>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 工作流规范 ====================
+
+        _renderWorkflow() {
+            if (typeof WorkflowSpec === 'undefined') {
+                return '<div class="nc-studio-empty">工作流规范模块未加载</div>';
+            }
+            const validation = this.workflowValidation;
+            const plan = this.workflowPlan;
+            const validationHTML = !validation ? '<div class="nc-studio-empty">先点「校验规范」。</div>'
+                : validation.ok
+                    ? `<div class="nc-studio-ok">✓ DAG 合法 · ${validation.levels.length} 层${validation.warnings.length ? ` · ${validation.warnings.length} 条提醒` : ''}</div>`
+                    : `<div class="nc-studio-finding nc-studio-finding--error"><b>失败</b><span>${this._esc(validation.errors.join('；'))}</span></div>`;
+            const warningsHTML = validation && validation.warnings.length > 0
+                ? `<div class="nc-studio-finding nc-studio-finding--warn"><b>提醒</b><span>${this._esc(validation.warnings.join('；'))}</span></div>` : '';
+            const planHTML = !plan ? ''
+                : plan.ok
+                    ? `<div class="nc-studio-hint">${plan.order.length} 个步骤 · ${plan.parallelGroups} 个并行组 · 预计 ${Math.round(plan.estimatedMs / 1000)}s（含重试）</div>
+                       ${plan.levels.map((level, index) => `<div class="nc-studio-gate-row"><span>第 ${index + 1} 层 ${level.length > 1 ? '（并行）' : ''}</span><span class="nc-studio-hint">${this._esc(level.join(' → '))}</span></div>`).join('')}`
+                    : `<div class="nc-studio-finding nc-studio-finding--error"><b>失败</b><span>${this._esc(plan.errors.join('；'))}</span></div>`;
+            const replayHTML = this.workflowReplay
+                ? `<pre class="nc-studio-pre">${this._esc(JSON.stringify(this.workflowReplay, null, 2))}</pre>` : '';
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">工作流 DAG 规范 <span class="nc-studio-hint">serial / parallel / map / reduce / switch / reuse</span></div>
+                            <textarea class="nc-studio-input" id="nc-workflow-text" rows="18" spellcheck="false">${this._esc(this.workflowText)}</textarea>
+                            <div class="nc-studio-row" style="margin-top:8px">
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="workflow-validate">校验规范</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-plan">生成计划</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-legacy">投影旧版顺序</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-template">存为复用模板</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-checkpoint">断点续跑</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="workflow-reset">恢复示例</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">校验结果</div>
+                            ${validationHTML}${warningsHTML}
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">拓扑排程</div>
+                            ${planHTML || '<div class="nc-studio-empty">点「生成计划」查看层级。</div>'}
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">投影 / 续跑结果</div>
+                            ${replayHTML || '<div class="nc-studio-empty">点「投影旧版顺序」或「断点续跑」。</div>'}
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">规范约定</div>
+                            <ul class="nc-studio-list">
+                                <li><b>serial</b>：按 dependsOn 顺序执行，任一步失败按 onError 处理。</li>
+                                <li><b>parallel</b>：同一拓扑层同时执行，共享并发池。</li>
+                                <li><b>map / reduce</b>：对 items 扇出，再由 reduce 汇总。</li>
+                                <li><b>reuse</b>：template 引用模板，bindings 覆盖 agent/model。</li>
+                                <li><b>checkpoint</b>：已完成 id 决定下一批可执行阶段。</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 状态机 ====================
+
+        _resetMachine() {
+            this.machine = StateMachine.interpret(StateMachine.buildNovelMachine());
+            this.machineEvents = [];
+            this.machineRunner = null;
+            this.machineAuto = false;
+            this.machine.subscribe((snapshot, meta) => {
+                this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
+                if (this.machineEvents.length > 60) this.machineEvents.shift();
+                if (this.root && this.tab === 'machine') this._render();
+            });
+        }
+
+        async _runMachineDemo() {
+            if (!this.machine) return;
+            this.machineAuto = true;
+            this._render();
+            const handlers = {
+                preflight: async () => ({ type: 'OK' }),
+                planning: async () => ({ type: 'READY' }),
+                generating: async () => ({ type: 'CHUNK_DONE' }),
+                reviewing: async () => ({ type: 'DONE' }),
+                saving: async () => ({ type: 'SAVED' }),
+            };
+            this.machineRunner = StateMachine.createRunner(this.machine, handlers, { maxSteps: 16 });
+            try {
+                await this.machineRunner.run({ type: 'START' });
+                this._notify('状态机演示跑完', 'ok');
+            } catch (error) {
+                this._notify(`状态机出错：${error.message}`, 'bad');
+            }
+            this.machineAuto = false;
+            this._render();
+        }
+
+        _renderMachine() {
+            if (!this.machine) return '<div class="nc-studio-empty">状态机模块未加载</div>';
+            const snapshot = this.machine.getSnapshot();
+            const events = this.machine.availableEvents;
+            const buttons = events.map(event => `
+                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="machine-send" data-event="${this._esc(event)}">${this._esc(event)}</button>
+            `).join('');
+            const log = this.machineEvents.slice(-16).map(line => `<div class="nc-studio-hint">${this._esc(line)}</div>`).join('');
+            const states = this.machine.stateNames.map(name => `
+                <span class="nc-studio-badge nc-studio-badge--${name === snapshot.value ? 'ok' : ''}">${this._esc(name)}</span>
+            `).join(' ');
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">当前状态</div>
+                            <div class="nc-studio-health nc-studio-health--${snapshot.status === 'paused' ? 'warn' : snapshot.status === 'stopped' ? 'fail' : 'pass'}">
+                                <div class="nc-studio-health-dot"></div>
+                                <div><div class="nc-studio-health-title">${this._esc(snapshot.value)} · ${this._esc(snapshot.status)}</div>
+                                <div class="nc-studio-hint">小说创作流程机 · 不依赖酒馆</div></div>
+                            </div>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="machine-start">start</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="machine-pause">pause</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="machine-resume">resume</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="machine-stop">stop</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="machine-reset">reset</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">可用事件</div>
+                            <div class="nc-studio-row">${buttons || '<span class="nc-studio-hint">当前状态没有可执行事件</span>'}</div>
+                            <div class="nc-studio-row" style="margin-top:10px">
+                                <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="machine-demo" ${this.machineAuto ? 'disabled' : ''}>▶ 跑一遍演示</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">状态图</div>
+                            <div class="nc-studio-row">${states}</div>
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">上下文</div>
+                            <pre class="nc-studio-pre">${this._esc(JSON.stringify(snapshot.context, null, 2))}</pre>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">事件日志</div>
+                            <div class="nc-studio-checks">${log || '<div class="nc-studio-hint">暂无事件</div>'}</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">接口约定</div>
+                            <p class="nc-studio-p">actor.getSnapshot() / send(event) / subscribe(fn) / serialize()；runner 按当前状态调用 handler 并把返回事件送回。所有逻辑同步可测，异步副作用在 runner 里。</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 资源与路由 ====================
+
+        _renderResources() {
+            const groups = { text: 0, image: 0, audio: 0, video: 0 };
+            for (const deployment of this.deployments) groups[deployment.kind] += 1;
+            const rows = this.deployments.map((deployment) => {
+                const stats = this.router.snapshot().find((item) => item.id === deployment.id) || {};
+                const probe = this.probeResults[deployment.id];
+                const health = stats.cooldownMs > 0
+                    ? `<span class="nc-studio-badge nc-studio-badge--bad">冷却 ${Math.ceil(stats.cooldownMs / 1000)}s</span>`
+                    : stats.calls > 0
+                        ? `<span class="nc-studio-badge nc-studio-badge--ok">${stats.successRate}% · ${stats.p50LatencyMs}ms</span>`
+                        : '<span class="nc-studio-badge">未调用</span>';
+                const probeBadge = probe
+                    ? `<span class="nc-studio-badge nc-studio-badge--${probe.ok ? 'ok' : 'bad'}">${this._esc(probe.message)}</span>`
+                    : '';
+                return `<tr>
+                    <td><input type="checkbox" data-action="toggle-deployment" data-id="${this._esc(deployment.id)}" ${deployment.enabled ? 'checked' : ''}></td>
+                    <td><b>${this._esc(deployment.id)}</b><div class="nc-studio-hint">${this._esc(deployment.name)}</div></td>
+                    <td>${ResourceHub.KIND_LABELS[deployment.kind]}</td>
+                    <td>${this._esc(deployment.provider)}</td>
+                    <td class="nc-studio-model">${this._esc(deployment.model || '—')}</td>
+                    <td><input type="number" class="nc-studio-num" value="${deployment.priority}" data-action="priority" data-id="${this._esc(deployment.id)}"></td>
+                    <td>${deployment.concurrency}${deployment.rpm ? ` · ${deployment.rpm}/min` : ''}</td>
+                    <td>${health} ${probeBadge}</td>
+                    <td>
+                        <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="probe" data-id="${this._esc(deployment.id)}">探测</button>
+                        <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="remove-deployment" data-id="${this._esc(deployment.id)}">移除</button>
+                    </td>
+                </tr>`;
+            }).join('');
+
+            const catalog = ResourceHub.catalog();
+            const providerOptions = (kind) => (catalog[kind] || []).map((preset) =>
+                `<option value="${this._esc(preset.id)}">${this._esc(preset.name)}</option>`
+            ).join('');
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">统一部署 <span class="nc-studio-hint">文本 ${groups.text} · 图像 ${groups.image} · 音频 ${groups.audio} · 视频 ${groups.video}</span></div>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="probe-all">探测全部文本部署</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="rebuild-resources">从配置重建</button>
+                            </div>
+                            <div class="nc-studio-table-wrap">
+                                <table class="nc-studio-table">
+                                    <thead><tr><th>启用</th><th>ID / 名称</th><th>类型</th><th>供应商</th><th>模型</th><th>优先级</th><th>并发</th><th>健康</th><th>操作</th></tr></thead>
+                                    <tbody>${rows || '<tr><td colspan="9" class="nc-studio-empty">配置里还没有 API。先在配置编辑器里加一个，或用下面的表单添加。</td></tr>'}</tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">路由测试</div>
+                            <div class="nc-studio-row">
+                                <input class="nc-studio-input" id="nc-studio-route-input" placeholder="输入一句测试文本，例如：用一句话介绍这座城市" value="${this._esc(this.routeResult ? '' : '')}">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="router-test">运行</button>
+                            </div>
+                            ${this.routeResult ? `<pre class="nc-studio-pre">${this._esc(this.routeResult)}</pre>` : '<div class="nc-studio-hint">会按优先级依次尝试，失败自动回退并进入冷却。</div>'}
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">添加部署</div>
+                            <div class="nc-studio-fields">
+                                <label class="nc-studio-field"><span>类型</span>
+                                    <select id="nc-add-kind">
+                                        <option value="text">文本</option>
+                                        <option value="image">图像</option>
+                                        <option value="audio">音频</option>
+                                        <option value="video">视频</option>
+                                    </select>
+                                </label>
+                                <label class="nc-studio-field"><span>供应商预设</span>
+                                    <select id="nc-add-provider">
+                                        <optgroup label="文本">${providerOptions('text')}</optgroup>
+                                        <optgroup label="图像">${providerOptions('image')}</optgroup>
+                                        <optgroup label="音频">${providerOptions('audio')}</optgroup>
+                                        <optgroup label="视频">${providerOptions('video')}</optgroup>
+                                    </select>
+                                </label>
+                                <label class="nc-studio-field"><span>部署 ID</span><input id="nc-add-id" placeholder="例如 deepseek-main"></label>
+                                <label class="nc-studio-field"><span>Base URL</span><input id="nc-add-base" placeholder="https://api.deepseek.com/v1"></label>
+                                <label class="nc-studio-field"><span>模型</span><input id="nc-add-model" placeholder="deepseek-chat"></label>
+                                <label class="nc-studio-field"><span>API Key</span><input id="nc-add-key" type="password" placeholder="留空表示不需要"></label>
+                                <label class="nc-studio-field nc-studio-field--inline"><span>优先级</span><input id="nc-add-priority" type="number" value="100">
+                                    <span>并发</span><input id="nc-add-concurrency" type="number" value="2"></label>
+                            </div>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="add-deployment">添加</button>
+                                <span class="nc-studio-hint">添加后立即参与路由，并写入本机覆盖配置</span>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">目录</div>
+                            <div class="nc-studio-catalog">
+                                ${ResourceHub.KINDS.map((kind) => `
+                                    <div class="nc-studio-catalog-group">
+                                        <div class="nc-studio-catalog-title">${ResourceHub.KIND_LABELS[kind]} · ${(catalog[kind] || []).length}</div>
+                                        ${(catalog[kind] || []).map((preset) => `<div class="nc-studio-catalog-item"><b>${this._esc(preset.name)}</b><span>${this._esc(preset.note)}</span><code>${this._esc(preset.models[0] || '')}</code></div>`).join('')}
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 画布 ====================
+
+        _renderCanvas() {
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">Galgame 画布</div>
+                            <p class="nc-studio-p">旧版画布已经支持多选、框选、吸附、撤销/重做。本分支补齐对齐、等距分布、视口自适应、连线校验和小地图。</p>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="open-galgame">打开 Galgame 制作器</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="fit-view-hint">视口说明</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">快捷键</div>
+                            <table class="nc-studio-table">
+                                <tbody>
+                                    <tr><td>Ctrl / Cmd + A</td><td>全选节点</td></tr>
+                                    <tr><td>Ctrl / Cmd + C / V</td><td>复制 / 粘贴（保留相对位置）</td></tr>
+                                    <tr><td>Ctrl / Cmd + D</td><td>原地复制选中节点</td></tr>
+                                    <tr><td>Ctrl / Cmd + Z / Y</td><td>撤销 / 重做</td></tr>
+                                    <tr><td>Delete</td><td>删除选中</td></tr>
+                                    <tr><td>方向键</td><td>微移 1px（Shift 10px）</td></tr>
+                                    <tr><td>+ / - / 0</td><td>放大 / 缩小 / 适应视口</td></tr>
+                                    <tr><td>中键 / 右键拖动</td><td>平移画布</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">专业能力</div>
+                            <ul class="nc-studio-list">
+                                <li><b>对齐</b>：左/中/右、上/中/下，六向一键对齐。</li>
+                                <li><b>分布</b>：水平/垂直等距，保持首尾不动。</li>
+                                <li><b>视口</b>：0 键一键装下全部节点，缩放围绕鼠标位置。</li>
+                                <li><b>连线校验</b>：自环、重复目标、指向不存在的节点、死路都会提示。</li>
+                                <li><b>小地图</b>：右下角实时显示节点分布与当前视口。</li>
+                                <li><b>数据安全</b>：保存/导出会保留 resultMap，不再丢分支。</li>
+                            </ul>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">设计约定</div>
+                            <p class="nc-studio-p">画布只负责“看得懂、改得动”，不参与调度。真正的执行顺序仍由工作流配置决定，避免视觉布局影响生成结果。</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 体检 ====================
+
+        _healthChecks() {
+            const checks = [];
+            const agentCount = CONFIG.AGENTS && typeof CONFIG.AGENTS === 'object' ? Object.keys(CONFIG.AGENTS).length : 0;
+            checks.push({
+                id: 'config',
+                label: '配置文件',
+                status: agentCount > 0 ? 'pass' : 'fail',
+                detail: agentCount > 0 ? `${agentCount} 个 Agent` : '尚未加载配置文件',
+            });
+            const apiCount = CONFIG.apiConfigs && typeof CONFIG.apiConfigs === 'object' ? Object.keys(CONFIG.apiConfigs).length : 0;
+            checks.push({
+                id: 'api',
+                label: 'API 配置',
+                status: apiCount > 0 ? 'pass' : 'warn',
+                detail: apiCount > 0 ? `${apiCount} 个 API 配置` : '没有 API 配置，只能走酒馆助手',
+            });
+            const helperReady = typeof TavernHelper !== 'undefined' && typeof TavernHelper.generate === 'function';
+            checks.push({
+                id: 'tavern',
+                label: '酒馆助手',
+                status: helperReady ? 'pass' : 'warn',
+                detail: helperReady ? 'TavernHelper 可用' : '未检测到 TavernHelper，部分功能不可用',
+            });
+            const chapters = this._chapters();
+            checks.push({
+                id: 'chapters',
+                label: '章节数据',
+                status: chapters.length > 0 ? 'pass' : 'warn',
+                detail: `${chapters.length} 章`,
+            });
+            const deployments = this.deployments.filter((item) => item.enabled);
+            checks.push({
+                id: 'resources',
+                label: '资源部署',
+                status: deployments.length > 0 ? 'pass' : 'warn',
+                detail: `${deployments.length} 个启用部署 · ${this.deployments.length} 个总数`,
+            });
+            let storageOk = false;
+            try {
+                const probeKey = 'novel_creator_studio_probe';
+                localStorage.setItem(probeKey, '1');
+                localStorage.removeItem(probeKey);
+                storageOk = true;
+            } catch (_) {
+                storageOk = false;
+            }
+            checks.push({
+                id: 'storage',
+                label: '本地存储',
+                status: storageOk ? 'pass' : 'fail',
+                detail: storageOk ? 'localStorage 可写' : 'localStorage 不可用，设置无法保存',
+            });
+            if (this.gate) {
+                checks.push({
+                    id: 'gate',
+                    label: '发布门禁',
+                    status: this.gate.passed ? 'pass' : 'warn',
+                    detail: this.gate.passed ? '六形态全部通过' : `阻塞 ${this.gate.blocked.length} 个形态：${this.gate.blocked.map((id) => FormatSystem.FORMAT_LABELS[id]).join('、')}`,
+                });
+            }
+            return checks;
+        }
+
+        _renderHealth() {
+            const checks = this._healthChecks();
+            const failed = checks.filter((check) => check.status === 'fail').length;
+            const warned = checks.filter((check) => check.status === 'warn').length;
+            const overall = failed > 0 ? 'fail' : warned > 0 ? 'warn' : 'pass';
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">总体状态</div>
+                            <div class="nc-studio-health nc-studio-health--${overall}">
+                                <div class="nc-studio-health-dot"></div>
+                                <div>
+                                    <div class="nc-studio-health-title">${overall === 'pass' ? '可以开工' : overall === 'warn' ? '可以开工，但有缺口' : '有阻塞项'}</div>
+                                    <div class="nc-studio-hint">${failed} 个失败 · ${warned} 个警告 · ${checks.length - failed - warned} 个通过</div>
+                                </div>
+                            </div>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="run-health">重新体检</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="audit-all">审计全部章节</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">检查项</div>
+                            <div class="nc-studio-checks">
+                                ${checks.map((check) => `
+                                    <div class="nc-studio-check-item nc-studio-check-item--${check.status}">
+                                        <span class="nc-studio-check-dot"></span>
+                                        <div><b>${this._esc(check.label)}</b><div class="nc-studio-hint">${this._esc(check.detail)}</div></div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">门禁总览</div>
+                            ${this.gate ? FormatSystem.FORMAT_IDS.map((id) => {
+                                const item = this.gate.items.find((entry) => entry.format === id);
+                                const report = this.audit ? this.audit[id] : null;
+                                return `<div class="nc-studio-gate-row">
+                                    <span>${FormatSystem.FORMAT_ICONS[id]} ${FormatSystem.FORMAT_LABELS[id]}</span>
+                                    <span class="nc-studio-badge nc-studio-badge--${item.passed ? 'ok' : 'bad'}">${report ? report.score : '—'}</span>
+                                    <span class="nc-studio-hint">${item.passed ? '通过' : item.threshold}</span>
+                                </div>`;
+                            }).join('') : '<div class="nc-studio-empty">先运行一次审计。</div>'}
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">优先补齐</div>
+                            ${this.gate && this.gate.repairs.length > 0 ? `
+                                <ol class="nc-studio-repairs">
+                                    ${this.gate.repairs.slice(0, 8).map((step) => `<li><b>${this._esc(step.formatName)} · ${this._esc(step.label)}</b><span>${this._esc(step.repair)}</span></li>`).join('')}
+                                </ol>
+                            ` : '<div class="nc-studio-ok">没有需要补齐的项。</div>'}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        _parseWorkflow() {
+            const element = this.root ? this.root.querySelector('#nc-workflow-text') : null;
+            if (element) this.workflowText = element.value;
+            try {
+                return JSON.parse(this.workflowText);
+            } catch (error) {
+                this._notify(`工作流 JSON 解析失败：${error.message}`, 'bad');
+                return null;
+            }
+        }
+
+        // ==================== 事件 ====================
+
+        _onClick(event) {
+            const target = event.target.closest('[data-action]');
+            if (!target) return;
+            const action = target.getAttribute('data-action');
+            if (action === 'close') {
+                this.close();
+            } else if (target.classList.contains('nc-studio-overlay')) {
+                this.close();
+            } else if (action === 'tab') {
+                this.tab = target.getAttribute('data-tab');
+                this._render();
+            } else if (action === 'format') {
+                this.format = target.getAttribute('data-format');
+                // 选中的形态就是下一次生成的规格；callAgent 会读取它
+                WORKFLOW_STATE.activeFormat = this.format;
+                this._render();
+            } else if (action === 'quality') {
+                const quality = target.getAttribute('data-quality');
+                this.profiles[this.format] = FormatSystem.applyQualityPreset(this.format, this._profile(), quality);
+                this._render();
+            } else if (action === 'audit') {
+                this._runAudit(false);
+                this._render();
+            } else if (action === 'audit-all') {
+                this._runAudit(true);
+                this.tab = 'health';
+                this._render();
+            } else if (action === 'save') {
+                const ok = FormatSystem.saveProfiles(this.profiles);
+                this._notify(ok ? '六形态规格已保存为默认' : '保存失败：localStorage 不可用', ok ? 'ok' : 'bad');
+            } else if (action === 'preview-prompt') {
+                const text = window.NovelCreator && window.NovelCreator.buildGenerationContext
+                    ? window.NovelCreator.buildGenerationContext(this.format, {
+                        cards: this.cards,
+                        trigger: 'preGenerate',
+                        note: `当前审计分数 ${this.audit ? this.audit[this.format].score : '未审计'}`,
+                    })
+                    : '提示词拼装器未加载';
+                this._notify('已生成生成前提示词预览', 'ok');
+                // 用浏览器原生 prompt 展示，方便直接复制；关闭后不会丢失面板状态
+                window.prompt('生成前提示词预览（可复制）', text);
+            } else if (action === 'reset-profiles') {
+                this.profiles = FormatSystem.defaultFormatProfiles();
+                FormatSystem.saveProfiles(this.profiles);
+                this._render();
+                this._notify('已恢复出厂规格', 'ok');
+            } else if (action === 'align-elements') {
+                this._runElementAlignment();
+                this._render();
+            } else if (action === 'element-form') {
+                this.elementForm = target.getAttribute('data-format');
+                this._render();
+            } else if (action === 'card-new') {
+                this.cardDraft = CharacterCards.defaultCard('新角色');
+                this._render();
+            } else if (action === 'card-select') {
+                const index = Number(target.getAttribute('data-index'));
+                if (this.cards[index]) {
+                    this.cardDraft = CharacterCards.normalizeCard(this.cards[index]);
+                    this._render();
+                }
+            } else if (action === 'card-save') {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                const validation = CharacterCards.validateCard(card);
+                if (!validation.ok) {
+                    this._notify(`角色卡有 ${validation.errors.length} 个错误，未保存`, 'bad');
+                    return;
+                }
+                const index = this.cards.findIndex(item => item.name === card.name);
+                if (index >= 0) this.cards[index] = card;
+                else this.cards.push(card);
+                const ok = CharacterCards.saveCards(this.cards);
+                this._notify(ok ? `已保存角色卡 ${card.name}` : '保存失败：localStorage 不可用', ok ? 'ok' : 'bad');
+                this._render();
+            } else if (action === 'card-delete') {
+                const name = CharacterCards.normalizeCard(this.cardDraft).name;
+                this.cards = this.cards.filter(card => card.name !== name);
+                CharacterCards.saveCards(this.cards);
+                this.cardDraft = this.cards.length > 0 ? CharacterCards.normalizeCard(this.cards[0]) : CharacterCards.defaultCard('新角色');
+                this._render();
+                this._notify(`已删除 ${name}`, 'ok');
+            } else if (action === 'card-add-fn') {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                card.nc_profile.functions.push({
+                    id: `fn-${card.nc_profile.functions.length + 1}`,
+                    name: '新函数',
+                    trigger: 'onEnter',
+                    action: 'injectPrompt',
+                    payload: { text: '' },
+                    enabled: true,
+                });
+                this.cardDraft = card;
+                this._render();
+            } else if (action === 'card-remove-fn') {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                const index = Number(target.getAttribute('data-index'));
+                card.nc_profile.functions.splice(index, 1);
+                this.cardDraft = card;
+                this._render();
+            } else if (action === 'card-validate') {
+                const validation = CharacterCards.validateCard(this.cardDraft);
+                this._notify(validation.ok ? '角色卡规范校验通过' : `有 ${validation.errors.length} 个错误`, validation.ok ? 'ok' : 'bad');
+                this._render();
+            } else if (action === 'card-export') {
+                const json = CharacterCards.exportCard(this.cardDraft);
+                const blob = new Blob([json], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `${CharacterCards.normalizeCard(this.cardDraft).name}.json`;
+                link.click();
+                URL.revokeObjectURL(url);
+                this._notify('角色卡已导出', 'ok');
+            } else if (action === 'card-import') {
+                const json = window.prompt('粘贴 chara_card_v2 JSON：');
+                if (json) {
+                    try {
+                        this.cardDraft = CharacterCards.importCard(json);
+                        this._render();
+                        this._notify('角色卡已导入', 'ok');
+                    } catch (error) {
+                        this._notify(`导入失败：${error.message}`, 'bad');
+                    }
+                }
+            } else if (action === 'workflow-validate') {
+                const parsed = this._parseWorkflow();
+                if (!parsed) return;
+                this.workflowValidation = WorkflowSpec.validateSpec(parsed);
+                this._notify(this.workflowValidation.ok ? '工作流规范校验通过' : '工作流规范有错误', this.workflowValidation.ok ? 'ok' : 'bad');
+                this._render();
+            } else if (action === 'workflow-plan') {
+                const parsed = this._parseWorkflow();
+                if (!parsed) return;
+                this.workflowPlan = WorkflowSpec.buildPlan(parsed);
+                this.workflowValidation = WorkflowSpec.validateSpec(parsed);
+                this._render();
+            } else if (action === 'workflow-legacy') {
+                const parsed = this._parseWorkflow();
+                if (!parsed) return;
+                this.workflowReplay = WorkflowSpec.toLegacyOrder(parsed);
+            } else if (action === 'workflow-template') {
+                const parsed = this._parseWorkflow();
+                if (!parsed) return;
+                const spec = WorkflowSpec.normalizeSpec(parsed);
+                const template = WorkflowSpec.createTemplate(spec, spec.stages.slice(0, 3).map(stage => stage.id), '复用模板');
+                spec.templates.push(template);
+                this.workflowText = JSON.stringify(spec, null, 2);
+                this.workflowReplay = { template };
+                this._notify('已存为复用模板（前 3 个阶段）', 'ok');
+            } else if (action === 'workflow-checkpoint') {
+                const parsed = this._parseWorkflow();
+                if (!parsed) return;
+                const plan = WorkflowSpec.buildPlan(parsed);
+                const completed = plan.ok ? plan.order.slice(0, 1).map(step => step.id) : [];
+                this.workflowReplay = WorkflowSpec.checkpoint(parsed, completed);
+            } else if (action === 'workflow-reset') {
+                this.workflowText = JSON.stringify(WorkflowSpec.EXAMPLE_SPEC, null, 2);
+                this.workflowValidation = null;
+                this.workflowPlan = null;
+                this.workflowReplay = null;
+                this._render();
+            } else if (action === 'machine-send') {
+                if (this.machine) this.machine.send({ type: target.getAttribute('data-event') });
+            } else if (action === 'machine-start') {
+                if (this.machine) this.machine.start();
+            } else if (action === 'machine-pause') {
+                if (this.machine) this.machine.pause();
+            } else if (action === 'machine-resume') {
+                if (this.machine) this.machine.resume();
+            } else if (action === 'machine-stop') {
+                if (this.machineRunner) this.machineRunner.cancel();
+                if (this.machine) this.machine.stop();
+            } else if (action === 'machine-reset') {
+                this._resetMachine();
+                this._render();
+            } else if (action === 'machine-demo') {
+                this._runMachineDemo();
+            } else if (action === 'toggle-deployment') {
+                const id = target.getAttribute('data-id');
+                const deployment = this.deployments.find((item) => item.id === id);
+                if (deployment) {
+                    deployment.enabled = Boolean(target.checked);
+                    this.router.setEnabled(id, deployment.enabled);
+                    this._upsertOverride({ id, enabled: deployment.enabled });
+                }
+            } else if (action === 'priority') {
+                const id = target.getAttribute('data-id');
+                const value = Number(target.value);
+                const deployment = this.deployments.find((item) => item.id === id);
+                if (deployment && Number.isFinite(value)) {
+                    deployment.priority = value;
+                    this.router.setPriority(id, value);
+                    this._upsertOverride({ id, priority: value });
+                }
+            } else if (action === 'probe') {
+                this._probe(target.getAttribute('data-id'));
+            } else if (action === 'probe-all') {
+                this._probeAll();
+            } else if (action === 'remove-deployment') {
+                const id = target.getAttribute('data-id');
+                this.deployments = this.deployments.filter((item) => item.id !== id);
+                this.router.remove(id);
+                this.overrides = this.overrides.filter((item) => item.id !== id);
+                this._saveOverrides();
+                this._render();
+                this._notify(`已移除 ${id}`, 'ok');
+            } else if (action === 'rebuild-resources') {
+                this.overrides = [];
+                this._saveOverrides();
+                this._rebuildDeployments();
+                this._render();
+                this._notify('已从配置重建部署', 'ok');
+            } else if (action === 'add-deployment') {
+                this._addDeployment();
+            } else if (action === 'router-test') {
+                this._routerTest();
+            } else if (action === 'open-galgame') {
+                this.close();
+                if (typeof UI !== 'undefined' && typeof UI.showGalgameEditor === 'function') {
+                    UI.showGalgameEditor();
+                } else {
+                    Notify.warning('Galgame 编辑器不可用');
+                }
+            } else if (action === 'fit-view-hint') {
+                this._notify('在 Galgame 画布按 0 即可一键适应视口', 'ok');
+            } else if (action === 'run-health') {
+                this._runAudit(true);
+                this._render();
+            }
+        }
+
+        _onInput(event) {
+            const el = event.target;
+            if (el.hasAttribute('data-profile')) {
+                const key = el.getAttribute('data-profile');
+                const value = Number(el.value);
+                if (Number.isFinite(value)) {
+                    this.profiles[this.format][key] = value;
+                    if (key === 'detail') {
+                        const output = el.parentElement ? el.parentElement.querySelector('b') : null;
+                        if (output) output.textContent = value;
+                    }
+                }
+                return;
+            }
+            if (el.hasAttribute('data-gate')) {
+                const value = Number(el.value);
+                if (Number.isFinite(value)) {
+                    this.profiles[this.format].gate.minScore = value;
+                    const output = el.parentElement ? el.parentElement.querySelector('b') : null;
+                    if (output) output.textContent = value;
+                }
+                return;
+            }
+            if (el.hasAttribute('data-field')) {
+                const key = el.getAttribute('data-field');
+                const type = el.getAttribute('data-field-type');
+                if (type === 'range') {
+                    const value = Number(el.value);
+                    this.profiles[this.format].values[key] = value;
+                    const output = el.parentElement ? el.parentElement.querySelector('output') : null;
+                    if (output) output.textContent = Number(value.toFixed(4));
+                }
+            }
+        }
+
+        _onChange(event) {
+            const el = event.target;
+            if (el.hasAttribute('data-field')) {
+                const key = el.getAttribute('data-field');
+                if (el.type === 'checkbox') {
+                    this.profiles[this.format].values[key] = Boolean(el.checked);
+                } else if (el.tagName === 'SELECT') {
+                    this.profiles[this.format].values[key] = el.value;
+                } else if (el.type === 'number' || el.type === 'range') {
+                    this.profiles[this.format].values[key] = Number(el.value);
+                }
+                return;
+            }
+            if (el.hasAttribute('data-gate-status')) {
+                const status = el.getAttribute('data-gate-status');
+                const list = this.profiles[this.format].gate.allowedStatuses.filter((item) => item !== status);
+                if (el.checked) list.push(status);
+                this.profiles[this.format].gate.allowedStatuses = list.length > 0 ? list : ['ready'];
+                return;
+            }
+            if (el.hasAttribute('data-chapter')) {
+                this.chapterNum = el.value;
+            }
+            if (el.id === 'nc-workflow-text') {
+                this.workflowText = el.value;
+                return;
+            }
+            if (el.hasAttribute('data-card')) {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                card[el.getAttribute('data-card')] = el.value;
+                this.cardDraft = card;
+                return;
+            }
+            if (el.hasAttribute('data-card-profile')) {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                card.nc_profile[el.getAttribute('data-card-profile')] = el.value;
+                this.cardDraft = card;
+                return;
+            }
+            if (el.hasAttribute('data-card-voice')) {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                card.nc_profile.voice[el.getAttribute('data-card-voice')] = el.value;
+                this.cardDraft = card;
+                return;
+            }
+            if (el.hasAttribute('data-card-visual')) {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                card.nc_profile.visual[el.getAttribute('data-card-visual')] = el.value;
+                this.cardDraft = card;
+                return;
+            }
+            if (el.hasAttribute('data-card-bind')) {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                card.nc_profile.bindings = el.value ? [el.value] : [];
+                this.cardDraft = card;
+                return;
+            }
+            if (el.hasAttribute('data-card-fn')) {
+                const card = CharacterCards.normalizeCard(this.cardDraft);
+                const index = Number(el.getAttribute('data-card-fn'));
+                const field = el.getAttribute('data-fn-field');
+                const fn = card.nc_profile.functions[index];
+                if (fn) {
+                    if (field === 'enabled') fn.enabled = Boolean(el.checked);
+                    else if (field === 'payload') {
+                        const key = { injectPrompt: 'text', setVariable: 'name', callTool: 'tool', emitEvent: 'event' }[fn.action] || 'text';
+                        fn.payload = Object.assign({}, fn.payload, { [key]: el.value });
+                    } else fn[field] = el.value;
+                }
+                this.cardDraft = card;
+                return;
+            }
+            if (el.hasAttribute('data-action') && el.getAttribute('data-action') === 'priority') {
+                const id = el.getAttribute('data-id');
+                const value = Number(el.value);
+                const deployment = this.deployments.find((item) => item.id === id);
+                if (deployment && Number.isFinite(value)) {
+                    deployment.priority = value;
+                    this.router.setPriority(id, value);
+                    this._upsertOverride({ id, priority: value });
+                }
+                return;
+            }
+            if (el.id === 'nc-add-kind') {
+                const providerSelect = this.root.querySelector('#nc-add-provider');
+                if (providerSelect) {
+                    const presets = ResourceHub.catalog()[el.value] || [];
+                    providerSelect.innerHTML = presets.map((preset) =>
+                        `<option value="${this._esc(preset.id)}">${this._esc(preset.name)}</option>`
+                    ).join('');
+                    this._onChange({ target: providerSelect });
+                }
+                return;
+            }
+            if (el.id === 'nc-add-provider') {
+                const kind = this.root.querySelector('#nc-add-kind').value;
+                const preset = ResourceHub.presetById(kind, el.value);
+                if (preset) {
+                    const base = this.root.querySelector('#nc-add-base');
+                    const model = this.root.querySelector('#nc-add-model');
+                    const id = this.root.querySelector('#nc-add-id');
+                    if (base && !base.value) base.value = preset.baseUrl || '';
+                    if (model && !model.value) model.value = preset.models[0] || '';
+                    if (id && !id.value) id.value = `${preset.id}-main`;
+                }
+            }
+        }
+
+        // ==================== 动作实现 ====================
+
+        _chapters() {
+            try {
+                if (typeof Storage !== 'undefined' && typeof Storage.loadChapters === 'function') {
+                    return Storage.loadChapters();
+                }
+            } catch (_) {
+                return [];
+            }
+            return [];
+        }
+
+        _runAudit(all) {
+            const chapters = this._chapters();
+            const selected = !all && this.chapterNum !== '' ? chapters.filter((chapter) => String(chapter.num) === String(this.chapterNum)) : chapters;
+            const graph = FormatSystem.chaptersToGraph(selected.length > 0 ? selected : chapters, { title: '旧版章节投影' });
+            this.audit = FormatSystem.auditChapterFormats(graph, [], this.profiles);
+            const policies = {};
+            for (const id of FormatSystem.FORMAT_IDS) policies[id] = this.profiles[id].gate;
+            this.gate = FormatSystem.evaluateFormatGate(this.audit, { policies });
+            const total = selected.length;
+            this._notify(total > 0 ? `已审计 ${total} 章` : '没有章节可审计', total > 0 ? 'ok' : 'warn');
+        }
+
+        _loadOverrides() {
+            try {
+                const raw = localStorage.getItem(STUDIO_RESOURCE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        _saveOverrides() {
+            try {
+                localStorage.setItem(STUDIO_RESOURCE_KEY, JSON.stringify(this.overrides));
+            } catch (_) {
+                // localStorage 不可用时只影响本机记忆
+            }
+        }
+
+        _upsertOverride(patch) {
+            const index = this.overrides.findIndex((item) => item.id === patch.id);
+            if (index >= 0) this.overrides[index] = Object.assign({}, this.overrides[index], patch);
+            else this.overrides.push(patch);
+            this._saveOverrides();
+        }
+
+        _rebuildDeployments() {
+            const base = ResourceHub.deploymentsFromApiConfigs((CONFIG && CONFIG.apiConfigs) || {});
+            this.deployments = ResourceHub.mergeDeployments(base, this.overrides);
+            this.router = new ResourceHub.ModelRouter({ deployments: this.deployments });
+            this.probeResults = {};
+        }
+
+        _addDeployment() {
+            const read = (id) => {
+                const el = this.root.querySelector(id);
+                return el ? String(el.value || '').trim() : '';
+            };
+            const kind = read('#nc-add-kind') || 'text';
+            const providerId = read('#nc-add-provider');
+            const preset = ResourceHub.presetById(kind, providerId);
+            const id = read('#nc-add-id') || `${providerId || 'custom'}-${Date.now()}`;
+            const deployment = ResourceHub.normalizeDeployment({
+                id,
+                kind,
+                provider: providerId || 'custom',
+                name: preset ? preset.name : id,
+                baseUrl: read('#nc-add-base') || (preset ? preset.baseUrl : ''),
+                path: preset ? preset.path : (kind === 'text' ? '/chat/completions' : ''),
+                model: read('#nc-add-model') || (preset ? preset.models[0] : ''),
+                apiKey: read('#nc-add-key'),
+                priority: Number(read('#nc-add-priority')) || 100,
+                concurrency: Number(read('#nc-add-concurrency')) || 2,
+            }, this.deployments.length);
+            const existing = this.deployments.findIndex((item) => item.id === id);
+            if (existing >= 0) this.deployments[existing] = deployment;
+            else this.deployments.push(deployment);
+            this.router = new ResourceHub.ModelRouter({ deployments: this.deployments });
+            this._upsertOverride(deployment);
+            this._render();
+            this._notify(`已添加部署 ${id}`, 'ok');
+        }
+
+        async _probe(id) {
+            const deployment = this.deployments.find((item) => item.id === id);
+            if (!deployment) return;
+            this.probeResults[id] = { ok: false, message: '探测中…' };
+            this._render();
+            const result = await ResourceHub.probeDeployment(deployment);
+            this.probeResults[id] = result;
+            if (result.ok) this.router.recordSuccess(deployment, result.latencyMs || 0);
+            else if (!result.skipped) this.router.recordFailure(deployment, new Error(result.message), result.latencyMs || 0);
+            this._render();
+            this._notify(`${id}: ${result.message}`, result.ok ? 'ok' : 'bad');
+        }
+
+        async _probeAll() {
+            const textDeployments = this.deployments.filter((item) => item.kind === 'text');
+            if (textDeployments.length === 0) {
+                this._notify('没有文本部署可探测', 'warn');
+                return;
+            }
+            this._notify(`开始探测 ${textDeployments.length} 个文本部署…`, 'ok');
+            for (const deployment of textDeployments) {
+                const result = await ResourceHub.probeDeployment(deployment);
+                this.probeResults[deployment.id] = result;
+                if (result.ok) this.router.recordSuccess(deployment, result.latencyMs || 0);
+                else if (!result.skipped) this.router.recordFailure(deployment, new Error(result.message), result.latencyMs || 0);
+            }
+            this._render();
+            this._notify('探测完成', 'ok');
+        }
+
+        async _routerTest() {
+            const input = this.root.querySelector('#nc-studio-route-input');
+            const message = input && input.value.trim() ? input.value.trim() : '用一句话介绍这座城市。';
+            if (typeof fetch !== 'function') {
+                this._notify('当前环境没有 fetch', 'bad');
+                return;
+            }
+            this.routeResult = '路由中…';
+            this._render();
+            try {
+                const result = await this.router.chat(message, { request: { kind: 'text' } });
+                const attempts = result.attempts.length > 0
+                    ? `\n\n回退记录：\n${result.attempts.map((item) => `- ${item.id} (${item.provider}): ${item.error}`).join('\n')}`
+                    : '';
+                this.routeResult = `命中：${result.deployment.id} · ${result.deployment.model}\n\n${result.value}${attempts}`;
+                this._notify(`路由成功：${result.deployment.id}`, 'ok');
+            } catch (error) {
+                const attempts = error && error.attempts && error.attempts.length > 0
+                    ? `\n\n尝试记录：\n${error.attempts.map((item) => `- ${item.id}: ${item.error}`).join('\n')}`
+                    : '';
+                this.routeResult = `失败：${error && error.message ? error.message : String(error)}${attempts}`;
+                this._notify('路由失败，查看下方记录', 'bad');
+            }
+            this._render();
+        }
+
+        _esc(value) {
+            return String(value === undefined || value === null ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+    }
+
+
     // ║  模块 24：全局暴露与初始化                                        ║
     // ║  window.NovelCreator / baseInit / 启动守卫                       ║
     // ║  入口：baseInit() → injectStyles → Storage.init → UI.createPanel ║
@@ -32888,7 +38837,78 @@ ${JSON.stringify(structuredInput, null, 2)}
             }
             Notify.error('Agent 工坊模块未加载');
             return null;
-        }
+        },
+
+        // ===== 专业工作室 =====
+        openStudio: () => {
+            if (typeof StudioPanel === 'undefined') {
+                Notify.error('专业工作室模块未加载');
+                return null;
+            }
+            if (!window.NCStudio) window.NCStudio = new StudioPanel();
+            return window.NCStudio.open();
+        },
+
+        /** 六形态底层能力：规格 / 质量 / 审计 / 门禁，可在控制台直接调用 */
+        formats: (typeof FormatSystem !== 'undefined') ? FormatSystem : null,
+
+        /** 六形态要素对齐与内容质量 */
+        elements: (typeof FormElements !== 'undefined') ? FormElements : null,
+
+        /** 角色卡规范与函数接口 */
+        cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
+
+        /** 工作流 DAG 规范 */
+        workflow: (typeof WorkflowSpec !== 'undefined') ? WorkflowSpec : null,
+
+        /** 轻量状态机 */
+        stateMachine: (typeof StateMachine !== 'undefined') ? StateMachine : null,
+
+        /** 创建一条不依赖酒馆的小说流程机 */
+        createNovelMachine: (context) => {
+            if (typeof StateMachine === 'undefined') return null;
+            return StateMachine.interpret(StateMachine.buildNovelMachine({ context }));
+        },
+
+        /**
+         * 生成前提示词拼装器：把六形态规格 + 角色卡函数 + 自定义 note 合成一段约束。
+         * 调用方可把它加到任意 Agent 的 prompt 前面，让面板里的设置真正影响生成。
+         */
+        buildGenerationContext: (format, options) => {
+            const opts = options || {};
+            const formatSpec = (typeof FormatSystem !== 'undefined' && FormatSystem)
+                ? FormatSystem.formatPrompt(FormatSystem.loadProfiles()[format], format, { note: opts.note })
+                : '';
+            const cardParts = [];
+            if (typeof CharacterCards !== 'undefined' && Array.isArray(opts.cards)) {
+                for (const card of opts.cards) {
+                    const text = CharacterCards.injectionFor(card, opts.trigger || 'preGenerate');
+                    if (text) cardParts.push(text);
+                }
+            }
+            return [formatSpec, ...cardParts].filter(Boolean).join('\n\n');
+        },
+
+        /** 统一资源与路由底层能力 */
+        resources: (typeof ResourceHub !== 'undefined') ? ResourceHub : null,
+
+        /** 创建独立路由器，供脚本/自动化调用 */
+        createRouter: (overrides) => {
+            if (typeof ResourceHub === 'undefined') return null;
+            return ResourceHub.createRouter(CONFIG.apiConfigs, overrides);
+        },
+
+        /** 用当前章节跑一次确定性审计，不打开面板 */
+        auditChapters: (chapters) => {
+            if (typeof FormatSystem === 'undefined') return null;
+            const list = chapters || (typeof Storage !== 'undefined' && Storage.loadChapters ? Storage.loadChapters() : []);
+            const graph = FormatSystem.chaptersToGraph(list, { title: 'NovelCreator.auditChapters' });
+            const profiles = FormatSystem.loadProfiles();
+            const audit = FormatSystem.auditChapterFormats(graph, [], profiles);
+            const policies = {};
+            for (const id of FormatSystem.FORMAT_IDS) policies[id] = profiles[id].gate;
+            return { graph, audit, gate: FormatSystem.evaluateFormatGate(audit, { policies }) };
+        },
     };
 
     // 主初始化函数

@@ -676,7 +676,11 @@
 
                 const snapshot = await Snapshot.create();
                 const title = chapter.title || `第${chapter.num}章`;
-                const saveSuccess = Storage.saveChapter({ title, content: finalContent }, chapter.num, snapshot);
+                const chapterDataToSave = { title, content: finalContent };
+                if (typeof FormatSystem !== 'undefined' && FormatSystem.snapshotForChapter) {
+                    chapterDataToSave.formatProfile = FormatSystem.snapshotForChapter();
+                }
+                const saveSuccess = Storage.saveChapter(chapterDataToSave, chapter.num, snapshot);
                 if (saveSuccess) {
                     UI.updateProgress(`📚 第${chapter.num}章已保存`);
                     UI.updateCurrentChapterNum();
@@ -1930,6 +1934,11 @@
 
                     const chapterData = { title, content: cleanContent };
 
+                    // 把当前六形态规格快照写进章节，确保以后回看时能还原当时的创作参数
+                    if (typeof FormatSystem !== 'undefined' && FormatSystem.snapshotForChapter) {
+                        chapterData.formatProfile = FormatSystem.snapshotForChapter();
+                    }
+
                     // 判断是否为互动章节
                     const hasInteractive = agents.includes(interactiveAgentKey);
                     if (hasInteractive) {
@@ -2045,6 +2054,26 @@
             // 函数开头检查中断
             if (WORKFLOW_STATE.shouldStop) {
                 throw new UserInterruptError();
+            }
+
+            // 把工作室里的六形态规格与角色卡函数注入到生成前提示词。
+            // 这里只做纯字符串拼装，不改旧版任何 API 分支，失败时静默降级。
+            if (typeof window !== 'undefined' && window.NovelCreator && typeof window.NovelCreator.buildGenerationContext === 'function') {
+                try {
+                    const activeFormat = WORKFLOW_STATE.activeFormat || 'text';
+                    const boundCards = (typeof CharacterCards !== 'undefined' && CharacterCards.loadCards)
+                        ? CharacterCards.cardsForAgent(CharacterCards.loadCards(), agentKey)
+                        : [];
+                    const injected = window.NovelCreator.buildGenerationContext(activeFormat, {
+                        cards: boundCards,
+                        trigger: 'preGenerate',
+                    });
+                    if (injected) {
+                        message = `${injected}\n\n------\n\n${message}`;
+                    }
+                } catch (_) {
+                    // 注入失败不应阻断原本的生成流程
+                }
             }
 
             const agent = CONFIG.AGENTS[agentKey];

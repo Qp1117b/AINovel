@@ -1292,12 +1292,31 @@
                 UI.showGalgameEditor();
             });
             // 找到放置的位置，例如在 `#nc-interactive-player-btn` 旁边
+            const studioBtn = document.createElement('button');
+            studioBtn.id = 'nc-studio-btn';
+            studioBtn.className = 'nc-btn nc-btn-primary nc-btn-sm';
+            studioBtn.textContent = '🧪 专业工作室';
+            studioBtn.title = '六形态规格 / 质量门禁 / 统一资源路由 / 体检';
+            studioBtn.addEventListener('click', () => {
+                if (typeof StudioPanel === 'undefined') {
+                    Notify.error('专业工作室模块未加载');
+                    return;
+                }
+                if (!window.NCStudio) window.NCStudio = new StudioPanel();
+                window.NCStudio.open();
+            });
+
             const toolbarCenter = panel.querySelector('.nc-panel-footer > div:nth-child(2)'); // 中间按钮组
             if (toolbarCenter) {
                 toolbarCenter.appendChild(galBtn);
+                toolbarCenter.appendChild(studioBtn);
             } else {
                 // 降级：直接添加到尾部
-                panel.querySelector('.nc-panel-footer').appendChild(galBtn);
+                const footer = panel.querySelector('.nc-panel-footer');
+                if (footer) {
+                    footer.appendChild(galBtn);
+                    footer.appendChild(studioBtn);
+                }
             }
         },
 
@@ -4233,6 +4252,19 @@
                 <input type="checkbox" id="nc-gal-show-guides" checked> 显示指示线
             </label>
             <button id="nc-gal-auto-layout" class="nc-btn nc-btn-xs nc-btn--green">🔄 自动布局</button>
+            <span class="nc-gal-pro-tools">
+                <button id="nc-gal-align-left" class="nc-btn nc-btn-xs nc-btn-secondary" title="左对齐选中节点（至少2个）">⇤ 左对齐</button>
+                <button id="nc-gal-align-center" class="nc-btn nc-btn-xs nc-btn-secondary" title="水平居中对齐">⇔ 居中</button>
+                <button id="nc-gal-align-top" class="nc-btn nc-btn-xs nc-btn-secondary" title="顶对齐选中节点">⇡ 顶对齐</button>
+                <button id="nc-gal-distribute-x" class="nc-btn nc-btn-xs nc-btn-secondary" title="水平等距分布（至少3个）">↔ 水平等距</button>
+                <button id="nc-gal-distribute-y" class="nc-btn nc-btn-xs nc-btn-secondary" title="垂直等距分布">↕ 垂直等距</button>
+                <button id="nc-gal-fit-view" class="nc-btn nc-btn-xs nc-btn--teal" title="一键装下全部节点（快捷键 0）">⊞ 适应视口</button>
+                <button id="nc-gal-duplicate" class="nc-btn nc-btn-xs nc-btn--teal" title="原地复制选中节点（Ctrl+D）">⧉ 复制节点</button>
+                <button id="nc-gal-validate" class="nc-btn nc-btn-xs nc-btn--orange" title="检查自环、重复目标、断边与死路">✓ 连线体检</button>
+                <label class="nc-checkbox-label--xs">
+                    <input type="checkbox" id="nc-gal-show-minimap" checked> 小地图
+                </label>
+            </span>
             <button id="nc-gal-new" class="nc-btn nc-btn-xs nc-btn--green">🆕 新建</button>
             <button id="nc-gal-save" class="nc-btn nc-btn-xs nc-btn--purple">💾 保存</button>
             <button id="nc-gal-load" class="nc-btn nc-btn-xs nc-btn--purple">📂 加载</button>
@@ -4919,6 +4951,15 @@
             const exportBtn = overlay.querySelector('#nc-gal-export');
             const importBtn = overlay.querySelector('#nc-gal-import');
             const autoLayoutBtn = overlay.querySelector('#nc-gal-auto-layout');
+            const alignLeftBtn = overlay.querySelector('#nc-gal-align-left');
+            const alignCenterBtn = overlay.querySelector('#nc-gal-align-center');
+            const alignTopBtn = overlay.querySelector('#nc-gal-align-top');
+            const distributeXBtn = overlay.querySelector('#nc-gal-distribute-x');
+            const distributeYBtn = overlay.querySelector('#nc-gal-distribute-y');
+            const fitViewBtn = overlay.querySelector('#nc-gal-fit-view');
+            const duplicateBtn = overlay.querySelector('#nc-gal-duplicate');
+            const validateBtn = overlay.querySelector('#nc-gal-validate');
+            const minimapToggle = overlay.querySelector('#nc-gal-show-minimap');
             const packageBtn = overlay.querySelector('#nc-gal-package');
             const closeBtn = overlay.querySelector('#nc-gal-close');
 
@@ -5211,6 +5252,45 @@
                 });
             } else {
                 console.warn('[GalgameToolbar] 未找到 #nc-gal-auto-layout 按钮');
+            }
+
+            // ===== 专业画布工具 =====
+            const bindGalTool = (element, action, args) => {
+                if (!element) return;
+                element.addEventListener('click', () => {
+                    if (!editor || typeof editor[action] !== 'function') {
+                        Notify.error(`${action} 不可用`);
+                        return;
+                    }
+                    editor[action].apply(editor, args || []);
+                });
+            };
+            bindGalTool(alignLeftBtn, 'alignSelected', ['left']);
+            bindGalTool(alignCenterBtn, 'alignSelected', ['center']);
+            bindGalTool(alignTopBtn, 'alignSelected', ['top']);
+            bindGalTool(distributeXBtn, 'distributeSelected', ['x']);
+            bindGalTool(distributeYBtn, 'distributeSelected', ['y']);
+            bindGalTool(fitViewBtn, 'fitView');
+            bindGalTool(duplicateBtn, 'duplicateSelected');
+            if (validateBtn) {
+                validateBtn.addEventListener('click', () => {
+                    if (!editor || typeof editor.validateConnections !== 'function') return;
+                    const report = editor.validateConnections();
+                    const errors = report.issues.filter(issue => issue.severity === 'error');
+                    const warns = report.issues.filter(issue => issue.severity === 'warn');
+                    if (report.ok && warns.length === 0) {
+                        Notify.success('连线体检通过：没有自环、断边或死路');
+                    } else if (report.ok) {
+                        Notify.warning(`没有致命错误，但有 ${warns.length} 条提醒：${warns[0].message}`);
+                    } else {
+                        Notify.error(`发现 ${errors.length} 个致命问题：${errors[0].message}`);
+                    }
+                });
+            }
+            if (minimapToggle) {
+                minimapToggle.addEventListener('change', () => {
+                    if (editor && typeof editor.toggleMinimap === 'function') editor.toggleMinimap(minimapToggle.checked);
+                });
             }
 
             // 打包按钮

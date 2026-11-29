@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.js",
     "build:min": "node build.js --minify",
-    "watch": "node build.js --watch"
+    "watch": "node build.js --watch",
+    "test": "node --test tests/*.test.js"
   },
   "engines": {
     "node": ">=16.0.0"
