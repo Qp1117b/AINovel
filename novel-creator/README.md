@@ -1,5 +1,11 @@
 # Novel Creator
 
+> **分支说明（tavern-legacy）**
+> 本分支从 `a5b1cee`（2026-04-07「模块化」）拉出，是**依赖酒馆的最后一份完整实现**：油猴 / JS-Slash-Runner 注入 SillyTavern，`src/*.js` 24 个模块，`src/auto.js` 为打包后的单文件。
+> 重构版（节点引擎 + React 工作台）保留在 `master`，不在本分支上继续。
+> 构建：`cd novel-creator/src && npm run build`（原生 Windows `node`，已去掉硬编码 nvm 路径；`build.js` 会剥掉模块 BOM 再拼接）。
+> 当前 Node：v22.23.2；产物 `auto.js` 1512.3 KB / 32944 行。
+
 Automated novel creation system with multi-agent workflow, supporting both illustrated novels and interactive fiction.
 
 ## Directory Structure

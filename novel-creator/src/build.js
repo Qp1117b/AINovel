@@ -77,7 +77,8 @@ function build(options = {}) {
             console.error(`[build] ✗ 缺少模块文件: ${file}`);
             process.exit(1);
         }
-        const content = fs.readFileSync(filePath, 'utf8');
+        // 去掉 utf8 BOM：单个模块带 BOM 时，拼进 auto.js 会变成文件中间的乱码字符
+        const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
         const lines = content.split('\n').length;
         totalLines += lines;
         chunks.push(content);
