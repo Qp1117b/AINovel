@@ -32,9 +32,12 @@ import {
   type LoreEntry,
   type MediaAsset,
   type MediaKind,
+  type MemoryEntry,
+  type MemoryThread,
   type NodeSpec,
   type RunSummary,
   type RepairWorkflowFragment,
+  type StateEvent,
   type StoryGraph,
   type Workflow,
   type WorkflowTemplate,
@@ -59,6 +62,8 @@ import { ChapterFormsPanel } from './components/ChapterFormsPanel';
 import { ChapterPreview } from './components/ChapterPreview';
 import { LongReader } from './components/LongReader';
 import { CharacterPanel } from './components/CharacterPanel';
+import { StateEventsPanel } from './components/StateEventsPanel';
+import { WorldbookPanel } from './components/WorldbookPanel';
 import { FormatSettingsDialog } from './components/FormatSettingsDialog';
 import { BranchEditor } from './components/BranchEditor';
 import { ResourcePanel, type ProbeState } from './components/ResourcePanel';
@@ -268,6 +273,8 @@ export function App() {
   const [resourceDraft, setResourceDraft] = useState<ResourceConfig>(() => loadResource());
   const [resourceOpen, setResourceOpen] = useState(false);
   const [characterOpen, setCharacterOpen] = useState(false);
+  const [stateOpen, setStateOpen] = useState(false);
+  const [worldbookOpen, setWorldbookOpen] = useState(false);
   const [probe, setProbe] = useState<ProbeState>(IDLE_PROBE);
 
   const registry = useMemo(() => createDefaultRegistry(), []);
@@ -499,6 +506,46 @@ export function App() {
     });
     longServiceRef.current = { service, budget: longBudget, signature };
     return service;
+  };
+
+  const loadStateChapters = async (): Promise<{
+    chapters: Array<{ index: number; title: string; events: StateEvent[] }>;
+    entries: MemoryEntry[];
+    threads: MemoryThread[];
+  }> => {
+    const service = ensureLongService();
+    await service.init();
+    const [records] = await Promise.all([repo.listChapters(PROJECT_ID)]);
+    const snapshot = service.memorySnapshot();
+    return {
+      chapters: records.map((chapter) => ({
+        index: chapter.index,
+        title: chapter.title,
+        events: chapter.stateEvents ?? [],
+      })),
+      entries: snapshot.entries,
+      threads: snapshot.threads,
+    };
+  };
+
+  const extractStateChapter = async (index: number): Promise<{ added: number; total: number }> => {
+    const service = ensureLongService();
+    const result = await service.extractChapterStateEvents(index);
+    const chapter = (await repo.listChapters(PROJECT_ID)).find((item) => item.index === index);
+    return { added: result?.added ?? 0, total: chapter?.stateEvents?.length ?? 0 };
+  };
+
+  const addStateEvent = async (
+    index: number,
+    input: Parameters<LongFormService['addStateEvent']>[1],
+  ): Promise<void> => {
+    const service = ensureLongService();
+    await service.addStateEvent(index, input);
+  };
+
+  const removeStateEvent = async (index: number, id: string): Promise<void> => {
+    const service = ensureLongService();
+    await service.removeStateEvent(index, id);
   };
 
   const runLong = async (controller: AbortController): Promise<void> => {
@@ -1204,6 +1251,20 @@ export function App() {
         >
           角色卡
         </button>
+        <button
+          className="character-chip"
+          onClick={() => setStateOpen(true)}
+          title="章节日志：状态事件按章查看、重抽、补录、删除"
+        >
+          状态日志
+        </button>
+        <button
+          className="character-chip"
+          onClick={() => setWorldbookOpen(true)}
+          title="项目世界书：与酒馆 World Info 双向导入导出"
+        >
+          世界书
+        </button>
         <div className="meta">
           {mode === 'single'
             ? `可编辑工作流 · ${workflow.nodes.length} 节点 / ${workflow.connections.length} 连线`
@@ -1542,6 +1603,24 @@ export function App() {
           onSaveBinding={saveFunctionBinding}
           onDeleteBinding={deleteFunctionBinding}
           onInsertFunctionWorkflow={insertCharacterWorkflow}
+        />
+      )}
+
+      {stateOpen && (
+        <StateEventsPanel
+          onClose={() => setStateOpen(false)}
+          load={loadStateChapters}
+          extract={extractStateChapter}
+          add={addStateEvent}
+          remove={removeStateEvent}
+        />
+      )}
+
+      {worldbookOpen && (
+        <WorldbookPanel
+          onClose={() => setWorldbookOpen(false)}
+          load={async () => ensureLongService().lorebookEntries}
+          save={(entries) => ensureLongService().setLorebook(entries)}
         />
       )}
 

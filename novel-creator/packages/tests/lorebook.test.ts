@@ -201,7 +201,7 @@ test('世界书：酒馆嵌套条目归一化（strategy / position / recursion 
   const second = entries[1];
   assert.ok(second);
   assert.deepEqual(second.keys, ['墓碑', '铃铛']);
-  assert.equal(second.position?.type, 'before_example_messages');
+  assert.equal(second.position?.type, 'before_author_note');
   assert.equal(second.scanDepth, 8);
   assert.equal(second.recursion?.preventIncoming, true);
   assert.equal(second.strategy, 'constant');

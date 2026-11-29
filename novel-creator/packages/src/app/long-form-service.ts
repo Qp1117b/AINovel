@@ -246,6 +246,47 @@ export class LongFormService {
     return { chapter: this.findChapter(index) ?? null, extraction, added: after - before };
   }
 
+  /**
+   * 手动补录一条状态事件（状态日志面板用）。
+   * 规则抽不到的隐喻、跨段指代，靠这里补；id 带 `-m` 前缀，便于和抽取结果区分。
+   */
+  async addStateEvent(
+    index: number,
+    input: { kind: StateEvent['kind']; key: string; value: string; closed?: boolean },
+  ): Promise<ChapterRecord | null> {
+    await this.init();
+    const chapter = this.findChapter(index);
+    if (!chapter) throw new EngineError('validation', `找不到第 ${index} 章`);
+    const key = input.key.trim();
+    const value = input.value.trim();
+    if (!key || !value) throw new EngineError('validation', '事件的键与值都不能为空');
+    return this.recordStateEvents(index, [
+      {
+        id: `ev-${index}-m${Date.now().toString(36)}`,
+        chapter: index,
+        kind: input.kind,
+        key,
+        value,
+        ...(input.closed ? { closed: true } : {}),
+        at: Date.now(),
+        source: 'manual',
+      },
+    ]);
+  }
+
+  /** 删除一条事件：只按 id 删，找不到就是空操作 */
+  async removeStateEvent(index: number, eventId: string): Promise<ChapterRecord | null> {
+    await this.init();
+    const chapter = this.findChapter(index);
+    if (!chapter) return null;
+    const events = chapter.stateEvents ?? [];
+    const rest = events.filter((event) => event.id !== eventId);
+    if (rest.length === events.length) return chapter;
+    const updated: ChapterRecord = { ...chapter, stateEvents: rest, updatedAt: Date.now() };
+    await this.persistChapter(updated);
+    return updated;
+  }
+
   /** 记忆段 = 实体稳定事实 + 当前状态快照 */  private buildMemory(uptoChapter: number): string {
     const state = renderSnapshot(this.memorySnapshot(uptoChapter - 1));
     return [this.archive.render(), state].filter((part) => part.trim() !== '').join('\n\n');
@@ -297,7 +338,24 @@ export class LongFormService {
       const records = await this.repo.loadEntities(this.options.projectId);
       for (const record of records) this.archive.upsert(record);
     }
+    // 项目里存过世界书就以项目为准（导入/停用要跨刷新保留）
+    const project = await this.repo.getProject(this.options.projectId);
+    if (project?.lorebook && project.lorebook.length > 0) this.options.lorebook = project.lorebook;
     this.loaded = true;
+  }
+
+  /** 当前世界书条目（导入、面板、导出共用） */
+  get lorebookEntries(): LoreEntry[] {
+    return this.options.lorebook ?? [];
+  }
+
+  /** 替换世界书并落到项目记录；返回实际保存的条目 */
+  async setLorebook(entries: LoreEntry[]): Promise<LoreEntry[]> {
+    await this.init();
+    this.options.lorebook = entries;
+    const project = await this.repo.getProject(this.options.projectId);
+    if (project) await this.repo.putProject({ ...project, lorebook: entries });
+    return entries;
   }
 
   async nextChapter(options: NextChapterOptions): Promise<NextChapterResult> {

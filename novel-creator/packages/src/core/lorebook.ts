@@ -83,6 +83,17 @@ export interface LoreEffect {
   delay?: number;
 }
 
+export interface LoreCharacterFilter {
+  /** 只在这些角色下生效 */
+  names?: string[];
+  /** 只在这些标签的角色下生效 */
+  tags?: string[];
+  /** true = 反向排除：命中的角色不生效 */
+  exclude?: boolean;
+}
+
+export type LoreGroupScoring = 'off' | 'weight' | 'score';
+
 export interface LoreEntry {
   id: string;
   name: string;
@@ -102,10 +113,24 @@ export interface LoreEntry {
   recursion?: LoreRecursion;
   effect?: LoreEffect;
   group?: string;
+  /** 同组权重（默认 100），只在 group 生效 */
+  groupWeight?: number;
+  /** 同组只取一条的策略：off=不分组 / weight=按权重确定性抽取 / score=按命中质量 */
+  groupScoring?: LoreGroupScoring;
+  /** 该条目强制压过同组其它条目 */
+  groupOverride?: boolean;
+  /** 关键词大小写敏感（默认不敏感） */
+  caseSensitive?: boolean;
+  /** 关键词按整词匹配；只对 ASCII 词生效，中文仍按包含判断 */
+  wholeWords?: boolean;
+  /** 按角色/标签过滤 */
+  characterFilter?: LoreCharacterFilter;
   /** 单条 token 上限，超出截断 */
   budget?: number;
   /** 不吃全局预算（关键设定用） */
   ignoreBudget?: boolean;
+  /** 导入时认不出的原始字段，导出原样带回 */
+  extensions?: Record<string, unknown>;
 }
 
 export interface LoreState {
@@ -143,6 +168,8 @@ export type LoreSkipReason =
   | 'probability'
   | 'vectorized'
   | 'recursion-gate'
+  | 'character'
+  | 'group'
   | 'budget';
 
 export interface LoreSkip {
@@ -186,6 +213,8 @@ export interface LoreOptions {
   defaultScanDepth?: number;
   /** 概率抽样种子，默认 7 */
   seed?: number;
+  /** 当前角色卡：给了才做 characterFilter 判断 */
+  character?: { name: string; tags: string[] };
 }
 
 /* ---------------------------------------------------------------- 归一化 */
@@ -231,16 +260,15 @@ function asStringList(value: unknown): string[] {
   return [];
 }
 
+/** 酒馆 World Info 的 position 数字语义：0/1 角色定义前后，2/3 作者注上下，4 深度，5/6 示例上下 */
 const POSITION_BY_INDEX: Record<number, LorePositionType> = {
   0: 'before_character_definition',
   1: 'after_character_definition',
-  2: 'before_example_messages',
-  3: 'after_example_messages',
-  4: 'before_author_note',
-  5: 'after_author_note',
-  6: 'at_depth',
-  7: 'at_depth',
-  8: 'at_depth',
+  2: 'before_author_note',
+  3: 'after_author_note',
+  4: 'at_depth',
+  5: 'before_example_messages',
+  6: 'after_example_messages',
 };
 
 function normalizePositionType(value: unknown): LorePositionType | null {
@@ -289,14 +317,22 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
     (asBool(record['constant']) === true ? 'constant' : undefined);
 
   const logicRaw = secondaryRecord?.['logic'] ?? record['logic'] ?? record['selectiveLogic'];
-  const logic = (['and_any', 'and_all', 'not_all', 'not_any'] as const).find((item) => item === logicRaw);
+  const logicByInt = ['and_any', 'not_all', 'not_any', 'and_all'] as const;
+  const logic =
+    typeof logicRaw === 'number'
+      ? logicByInt[logicRaw]
+      : (['and_any', 'and_all', 'not_all', 'not_any'] as const).find((item) => item === logicRaw);
 
   const positionType =
     normalizePositionType(positionRecord?.['type'] ?? record['position'] ?? record['positionType']) ??
     'after_character_definition';
 
   const roleRaw = positionRecord?.['role'] ?? record['role'];
-  const role = (['system', 'assistant', 'user'] as const).find((item) => item === roleRaw);
+  const roleByInt = ['system', 'user', 'assistant'] as const;
+  const role =
+    typeof roleRaw === 'number'
+      ? roleByInt[roleRaw]
+      : (['system', 'assistant', 'user'] as const).find((item) => item === roleRaw);
 
   const probabilityRaw = asNumber(record['probability']);
   const probability =
@@ -358,6 +394,48 @@ export function normalizeLoreEntry(raw: unknown, fallbackId: string): LoreEntry 
   const ignoreBudget = asBool(record['ignoreBudget'] ?? record['ignore_budget']);
   if (ignoreBudget !== undefined) entry.ignoreBudget = ignoreBudget;
 
+  const groupWeight = asNumber(record['groupWeight'] ?? record['group_weight']);
+  if (groupWeight !== undefined) entry.groupWeight = groupWeight;
+  const groupOverride = asBool(record['groupOverride'] ?? record['group_override']);
+  if (groupOverride !== undefined) entry.groupOverride = groupOverride;
+  const useGroupScoring = asBool(record['useGroupScoring'] ?? record['use_group_scoring']);
+  const groupScoringRaw = asString(record['groupScoring'] ?? record['group_scoring']);
+  const groupScoring = (['off', 'weight', 'score'] as const).find(
+    (item) => item === (groupScoringRaw ?? (useGroupScoring === true ? 'score' : undefined)),
+  );
+  if (groupScoring) entry.groupScoring = groupScoring;
+
+  const caseSensitive = asBool(record['caseSensitive'] ?? record['case_sensitive']);
+  if (caseSensitive !== undefined) entry.caseSensitive = caseSensitive;
+  const wholeWords = asBool(record['matchWholeWords'] ?? record['wholeWords'] ?? record['match_whole_words']);
+  if (wholeWords !== undefined) entry.wholeWords = wholeWords;
+
+  const filterRecord = asRecord(record['characterFilter'] ?? record['character_filter']);
+  if (filterRecord) {
+    const filter: LoreCharacterFilter = {};
+    const names = asStringList(filterRecord['names'] ?? filterRecord['name']);
+    const tags = asStringList(filterRecord['tags'] ?? filterRecord['tag']);
+    if (names.length > 0) filter.names = names;
+    if (tags.length > 0) filter.tags = tags;
+    const exclude = asBool(filterRecord['exclude'] ?? filterRecord['isExclude']);
+    if (exclude !== undefined) filter.exclude = exclude;
+    if (Object.keys(filter).length > 0) entry.characterFilter = filter;
+  }
+
+  const extensions = asRecord(record['extensions']);
+  if (extensions) entry.extensions = extensions;
+
+  // 内核自有字段导出时落在 extensions 里，导入时优先读顶层、再回退 extensions
+  const budgetFromExt = extensions ? asNumber(extensions['budget']) : undefined;
+  if (entry.budget === undefined && budgetFromExt !== undefined) entry.budget = budgetFromExt;
+  const ignoreFromExt = extensions ? asBool(extensions['ignoreBudget']) : undefined;
+  if (entry.ignoreBudget === undefined && ignoreFromExt !== undefined) entry.ignoreBudget = ignoreFromExt;
+  if (entry.groupScoring === undefined && extensions) {
+    const scoringExt = asString(extensions['groupScoring']);
+    const known = (['off', 'weight', 'score'] as const).find((item) => item === scoringExt);
+    if (known) entry.groupScoring = known;
+  }
+
   return entry;
 }
 
@@ -388,28 +466,48 @@ export function normalizeLoreEntries(raw: unknown): LoreEntry[] {
 
 /* ---------------------------------------------------------------- 匹配 */
 
-function lowerKeys(keys: string[] | undefined): string[] {
+function lowerKeys(keys: string[] | undefined, caseSensitive: boolean): string[] {
   if (!keys) return [];
   const seen = new Set<string>();
-  const lowered: string[] = [];
+  const normalized: string[] = [];
   for (const key of keys) {
-    const value = key.trim().toLowerCase();
-    if (value === '' || seen.has(value)) continue;
+    const trimmed = key.trim();
+    if (trimmed === '') continue;
+    const value = caseSensitive ? trimmed : trimmed.toLowerCase();
+    if (seen.has(value)) continue;
     seen.add(value);
-    lowered.push(value);
+    normalized.push(value);
   }
-  return lowered;
+  return normalized;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 整词匹配只对 ASCII 词有意义；中文没有词边界，退回包含判断 */
+function asciiWord(key: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9 _'-]*$/.test(key) && /[A-Za-z]/.test(key);
+}
+
+function matchOne(entry: LoreEntry, key: string, haystack: string): boolean {
+  if (entry.wholeWords === true && asciiWord(key)) {
+    const flags = entry.caseSensitive === true ? '' : 'i';
+    return new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(key)}(?![A-Za-z0-9_])`, flags).test(haystack);
+  }
+  return haystack.includes(key);
 }
 
 function matchKeys(entry: LoreEntry, haystack: string): string[] {
-  const primary = lowerKeys(entry.keys);
+  const caseSensitive = entry.caseSensitive === true;
+  const primary = lowerKeys(entry.keys, caseSensitive);
   if (primary.length === 0) return [];
-  const matched = primary.filter((key) => haystack.includes(key));
+  const matched = primary.filter((key) => matchOne(entry, key, haystack));
   if (matched.length === 0) return [];
 
-  const secondary = lowerKeys(entry.secondaryKeys);
+  const secondary = lowerKeys(entry.secondaryKeys, caseSensitive);
   if (secondary.length > 0) {
-    const present = secondary.filter((key) => haystack.includes(key));
+    const present = secondary.filter((key) => matchOne(entry, key, haystack));
     switch (entry.logic ?? 'and_any') {
       case 'and_all':
         if (present.length !== secondary.length) return [];
@@ -427,6 +525,87 @@ function matchKeys(entry: LoreEntry, haystack: string): string[] {
     }
   }
   return matched;
+}
+
+/* ---------------------------------------------------------------- 同组择一 */
+
+/**
+ * 同组只留一条（对齐酒馆的 group / group_weight / use_group_scoring）。
+ * - scoring = off：不折叠，全部保留（旧行为）
+ * - scoring = weight：按 groupWeight 做确定性加权抽样（同 seed + 同回合结果一致）
+ * - scoring = score：命中关键词更多者优先，其次更长的正文、再按权重
+ * groupOverride = true 的条目直接压过同组。
+ */
+function collapseGroups(
+  hits: LoreHit[],
+  byId: Map<string, LoreEntry>,
+  seed: number,
+  turn: number,
+  skipped: LoreSkip[],
+): LoreHit[] {
+  const groups = new Map<string, LoreHit[]>();
+  const loose: LoreHit[] = [];
+  for (const hit of hits) {
+    const entry = byId.get(hit.id);
+    if (!entry?.group) {
+      loose.push(hit);
+      continue;
+    }
+    const list = groups.get(entry.group) ?? [];
+    list.push(hit);
+    groups.set(entry.group, list);
+  }
+
+  const kept: LoreHit[] = [];
+  for (const [group, members] of groups) {
+    if (members.length === 1) {
+      kept.push(members[0]!);
+      continue;
+    }
+    const entryOf = (hit: LoreHit): LoreEntry => byId.get(hit.id)!;
+    const scoring = members.map(entryOf).find((entry) => entry.groupScoring)?.groupScoring ?? 'weight';
+    if (scoring === 'off') {
+      kept.push(...members);
+      continue;
+    }
+
+    const override = members.find((hit) => entryOf(hit).groupOverride === true);
+    let winner: LoreHit;
+    if (override) {
+      winner = override;
+    } else if (scoring === 'score') {
+      winner = [...members].sort(
+        (left, right) =>
+          right.matched.length - left.matched.length ||
+          right.tokens - left.tokens ||
+          (entryOf(right).groupWeight ?? 100) - (entryOf(left).groupWeight ?? 100) ||
+          left.id.localeCompare(right.id),
+      )[0]!;
+    } else {
+      const weights = members.map((hit) => Math.max(0, entryOf(hit).groupWeight ?? 100));
+      const total = weights.reduce((sum, value) => sum + value, 0);
+      if (total <= 0) {
+        winner = members[0]!;
+      } else {
+        let target = (hash32(`${seed}|${group}|${turn}`) / 4_294_967_296) * total;
+        winner = members[members.length - 1]!;
+        for (let index = 0; index < members.length; index += 1) {
+          target -= weights[index]!;
+          if (target < 0) {
+            winner = members[index]!;
+            break;
+          }
+        }
+      }
+    }
+
+    kept.push(winner);
+    for (const hit of members) {
+      if (hit !== winner) skipped.push({ id: hit.id, name: hit.name, reason: 'group' });
+    }
+  }
+
+  return [...loose, ...kept].sort(compareHits);
 }
 
 function hash32(text: string): number {
@@ -497,9 +676,20 @@ export function evaluateLorebook(
     const cached = haystackCache.get(depth);
     if (cached !== undefined) return cached;
     const window = scan.messages.slice(Math.max(0, scan.messages.length - depth));
-    const text = window.join('\n').toLowerCase();
+    const text = window.join('\n');
     haystackCache.set(depth, text);
     return text;
+  };
+
+  const speaker = options.character ?? null;
+  const blockedByCharacter = (entry: LoreEntry): boolean => {
+    const filter = entry.characterFilter;
+    if (!filter) return false;
+    if (!speaker) return filter.exclude !== true && ((filter.names?.length ?? 0) + (filter.tags?.length ?? 0) > 0);
+    const nameHit = (filter.names ?? []).some((name) => name === speaker.name);
+    const tagHit = (filter.tags ?? []).some((tag) => speaker.tags.includes(tag));
+    const matched = nameHit || tagHit;
+    return filter.exclude === true ? matched : !matched;
   };
 
   let levelText = '';
@@ -529,13 +719,18 @@ export function evaluateLorebook(
         continue;
       } else {
         if (level > 0 && entry.recursion?.preventIncoming === true) continue;
+        if (blockedByCharacter(entry)) {
+          skipped.push({ id: entry.id, name: entry.name, reason: 'character' });
+          continue;
+        }
         const gate = entry.recursion?.delayUntil ?? 0;
         if (level < gate) {
           skipped.push({ id: entry.id, name: entry.name, reason: 'recursion-gate' });
           continue;
         }
 
-        const haystack = level === 0 ? windowFor(entry.scanDepth ?? defaultScanDepth) : `${windowFor(entry.scanDepth ?? defaultScanDepth)}\n${levelText}`;
+        const raw = level === 0 ? windowFor(entry.scanDepth ?? defaultScanDepth) : `${windowFor(entry.scanDepth ?? defaultScanDepth)}\n${levelText}`;
+        const haystack = entry.caseSensitive === true ? raw : raw.toLowerCase();
         matched = matchKeys(entry, haystack);
         if (matched.length === 0) continue;
 
@@ -585,14 +780,14 @@ export function evaluateLorebook(
         state.cooldownUntil[entry.id] = turn + stickyRounds + cooldownRounds;
       }
 
-      if (entry.recursion?.preventOutgoing !== true) nextLevelText.push(content.toLowerCase());
+      if (entry.recursion?.preventOutgoing !== true) nextLevelText.push(content);
     }
 
     levelText = nextLevelText.join('\n');
     if (levelText === '') break;
   }
 
-  const ranked = [...active.values()].sort(compareHits);
+  const ranked = collapseGroups([...active.values()].sort(compareHits), byId, seed, turn, skipped);
   const hits: LoreHit[] = [];
   const dropped: string[] = [];
   let used = 0;
@@ -655,6 +850,8 @@ export function lorebookSkips(result: LoreResult): string[] {
     probability: '概率未中',
     vectorized: '向量条目暂不支持',
     'recursion-gate': '需递归触发',
+    character: '角色过滤未命中',
+    group: '同组未选中',
     budget: '超预算',
   };
   return result.report.skipped.map((skip) => `${skip.name}：${labels[skip.reason]}`);

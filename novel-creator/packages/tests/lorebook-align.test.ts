@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { evaluateLorebook, lorebookSkips } from '../src/core/lorebook.ts';
+import type { LoreEntry } from '../src/core/lorebook.ts';
+
+function entry(patch: Partial<LoreEntry> & { id: string; content: string }): LoreEntry {
+  return { name: patch.id, keys: [], ...patch };
+}
+
+test('匹配粒度：大小写敏感与整词匹配按条目生效', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'case', content: '大小写敏感条目', keys: ['AN'], caseSensitive: true }),
+    entry({ id: 'word', content: '整词条目', keys: ['AI'], wholeWords: true }),
+    entry({ id: 'loose', content: '普通条目', keys: ['AI'] }),
+  ];
+
+  const lower = evaluateLorebook(entries, { messages: ['a run and an apple'], turn: 1 });
+  assert.deepEqual(lower.hits.map((hit) => hit.id), []);
+
+  const upper = evaluateLorebook(entries, { messages: ['AN note about the AI model'], turn: 1 });
+  assert.deepEqual(upper.hits.map((hit) => hit.id).sort(), ['case', 'loose', 'word'].sort());
+});
+
+test('同组择一：weight 权重 0 的条目不会被抽中，off 则全保留', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'a', content: 'A', keys: ['墓碑谷'], group: 'g', groupWeight: 100 }),
+    entry({ id: 'b', content: 'B', keys: ['墓碑谷'], group: 'g', groupWeight: 0 }),
+  ];
+  for (let turn = 1; turn <= 6; turn += 1) {
+    const result = evaluateLorebook(entries, { messages: ['墓碑谷'], turn });
+    assert.deepEqual(result.hits.map((hit) => hit.id), ['a'], `turn ${turn}`);
+    assert.ok(result.report.skipped.some((skip) => skip.reason === 'group'));
+  }
+
+  const off = evaluateLorebook(
+    entries.map((item) => ({ ...item, groupScoring: 'off' as const })),
+    { messages: ['墓碑谷'], turn: 1 },
+  );
+  assert.deepEqual(off.hits.map((hit) => hit.id).sort(), ['a', 'b']);
+});
+
+test('同组择一：score 模式优先命中关键词更多的条目，groupOverride 直接压过', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'one', content: '只中一个词', keys: ['墓碑谷'], group: 'g', groupScoring: 'score' }),
+    entry({ id: 'two', content: '中两个词', keys: ['墓碑谷', '铃'], group: 'g', groupScoring: 'score' }),
+  ];
+  const scored = evaluateLorebook(entries, { messages: ['墓碑谷的铃响了'], turn: 1 });
+  assert.deepEqual(scored.hits.map((hit) => hit.id), ['two']);
+
+  const overridden = evaluateLorebook(
+    [{ ...entries[0]!, groupOverride: true }, entries[1]!],
+    { messages: ['墓碑谷的铃响了'], turn: 1 },
+  );
+  assert.deepEqual(overridden.hits.map((hit) => hit.id), ['one']);
+});
+
+test('角色过滤：names 命中才生效，exclude 反向排除', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'lin', content: '只给林风看', keys: ['墓碑谷'], characterFilter: { names: ['林风'] } }),
+    entry({ id: 'not-su', content: '苏婉婉不要看', keys: ['墓碑谷'], characterFilter: { names: ['苏婉婉'], exclude: true } }),
+  ];
+
+  const asLin = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 }, { character: { name: '林风', tags: [] } });
+  assert.deepEqual(asLin.hits.map((hit) => hit.id).sort(), ['lin', 'not-su']);
+
+  const asSu = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 }, { character: { name: '苏婉婉', tags: [] } });
+  assert.deepEqual(asSu.hits.map((hit) => hit.id), []);
+  assert.ok(asSu.report.skipped.some((skip) => skip.reason === 'character'));
+  assert.ok(lorebookSkips(asSu).some((line) => /角色过滤/.test(line)));
+});
+
+test('角色过滤：标签命中同样生效，未给当前角色时按“不可判定”跳过', () => {
+  const entries: LoreEntry[] = [
+    entry({ id: 'npc', content: 'NPC 设定', keys: ['墓碑谷'], characterFilter: { tags: ['NPC'] } }),
+  ];
+  const byTag = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 }, { character: { name: '某甲', tags: ['NPC'] } });
+  assert.deepEqual(byTag.hits.map((hit) => hit.id), ['npc']);
+
+  const unknown = evaluateLorebook(entries, { messages: ['墓碑谷'], turn: 1 });
+  assert.deepEqual(unknown.hits.map((hit) => hit.id), []);
+});

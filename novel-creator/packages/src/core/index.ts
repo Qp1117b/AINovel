@@ -39,6 +39,18 @@ export type { EngineEvent, EventSink } from './events.ts';
 export { assembleContext } from './context-budget.ts';
 export type { AssembledContext, ContextReport, ContextSection, SectionReport } from './context-budget.ts';
 export {
+  WORLDBOOK_PORT_SCHEMA,
+  describeWorldbookImport,
+  exportLoreEntry,
+  exportWorldbook,
+  loreLogicFromInt,
+  lorePositionFromInt,
+  loreRoleFromInt,
+  parseWorldbook,
+  worldbookJson,
+} from './worldbook-port.ts';
+export type { WorldbookExportOptions, WorldbookFormat, WorldbookImportResult } from './worldbook-port.ts';
+export {
   LOREBOOK_SCHEMA,
   LORE_LOGIC_LABELS,
   LORE_POSITION_LABELS,

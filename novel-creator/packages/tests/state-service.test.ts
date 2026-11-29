@@ -83,6 +83,23 @@ test('长篇服务：手动抽取支持 dryRun，重复写入幂等', async () =
   assert.equal(second?.chapter?.stateEvents?.length, first?.chapter?.stateEvents?.length);
 });
 
+test('手动补录与删除：写进日志、可按 id 删、空键拒绝', async () => {
+  const { service } = build(false);
+  await service.nextChapter({ instruction: '林风走进旧档案室。' });
+
+  const added = await service.addStateEvent(1, { kind: 'flag', key: '林风', value: '被钟声标记' });
+  const events = added?.stateEvents ?? [];
+  assert.ok(events.some((event) => event.key === '林风' && event.value === '被钟声标记' && event.source === 'manual'));
+
+  await assert.rejects(() => service.addStateEvent(1, { kind: 'flag', key: ' ', value: 'x' }), /不能为空/);
+  await assert.rejects(() => service.addStateEvent(99, { kind: 'flag', key: 'a', value: 'b' }), /找不到第 99 章/);
+
+  const manual = events.find((event) => event.source === 'manual')!;
+  const removed = await service.removeStateEvent(1, manual.id!);
+  assert.ok(!(removed?.stateEvents ?? []).some((event) => event.id === manual.id));
+  const noop = await service.removeStateEvent(1, 'ev-does-not-exist');
+  assert.equal(noop?.stateEvents?.length, removed?.stateEvents?.length);
+});
 test('没开 autoStateEvents 时回报 null，日志不被改写', async () => {
   const { service } = build(false);
   const result = await service.nextChapter({ instruction: '林风死了。' });

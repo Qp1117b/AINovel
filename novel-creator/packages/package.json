@@ -17,7 +17,8 @@
     "accept:state": "node scripts/accept-state.ts",
     "accept:real": "node scripts/accept-real.ts",
     "demo:migrate": "node scripts/demo-migrate.ts",
-    "check": "npm run typecheck && npm run test"
+    "check": "npm run typecheck && npm run test",
+    "accept:worldbook": "node scripts/accept-worldbook.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"
@@ -27,4 +28,3 @@
     "@types/node": "^22.10.0"
   }
 }
-
