@@ -66,6 +66,10 @@
             // 形态内容质量
             this.contentQuality = null;
 
+            // 视频生成
+            this.videoGen = null;
+            this.videoGenerating = false;
+
             // 状态机
             this.machine = (typeof StateMachine !== 'undefined')
                 ? StateMachine.interpret(StateMachine.buildNovelMachine())
@@ -763,6 +767,48 @@
             this._notify(`Galgame 播放器已导出：${timelines.length} 场景`, 'ok');
         }
 
+        async _generateVideoShots() {
+            if (typeof VideoGenerator === 'undefined' || !this.runtimeVideo || this.videoGenerating) {
+                this._notify('请先生成预演，或已有生成任务在运行', 'warn');
+                return;
+            }
+            const config = VideoGenerator.findConfig(CONFIG.apiConfigs);
+            if (!config) {
+                this._notify('没有找到 type=video 的 API 配置，请先在配置里添加视频供应商', 'bad');
+                return;
+            }
+            const profile = JSON.parse(JSON.stringify(this.profiles.video));
+            profile.values.applyToGeneration = true;
+            const params = (typeof FormatMediaBridge !== 'undefined')
+                ? FormatMediaBridge.resolve('video', profile, 'video', {}).params
+                : { width: profile.width, height: profile.height, fps: 30, duration: 8 };
+            const shots = this.runtimeVideo.shots.map((shot, index) => Object.assign({}, shot, {
+                index: Number.isFinite(Number(shot.index)) ? Number(shot.index) : index,
+                prompt: shot.text || shot.title || `镜头 ${index + 1}`,
+            }));
+            this.videoGenerating = true;
+            this.videoGen = { results: [], summary: null };
+            this._render();
+            try {
+                const summary = await VideoGenerator.generateShots(shots, {
+                    config,
+                    params,
+                    concurrency: 1,
+                    onEvent: () => {
+                        if (this.root && this.tab === 'runtime') this._render();
+                    },
+                });
+                this.videoGen.summary = summary;
+                this._notify(`视频生成完成：${summary.done}/${summary.total} 镜成功`, summary.done === summary.total ? 'ok' : 'warn');
+            } catch (error) {
+                this.videoGen.summary = { done: 0, total: shots.length, failed: shots.length, results: [] };
+                this._notify(`视频生成失败：${error.message}`, 'bad');
+            } finally {
+                this.videoGenerating = false;
+                this._render();
+            }
+        }
+
         _exportVideoPackage() {
             if (typeof StageExport === 'undefined' || typeof BookExport === 'undefined' || !this.runtimeVideo) {
                 this._notify('请先生成预演', 'warn');
@@ -833,7 +879,12 @@
                             <div class="nc-studio-row" style="margin-top:8px">
                                 <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="runtime-export-srt">导出 SRT 字幕</button>
                                 <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="runtime-export-video">导出视频交付包 ZIP</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="runtime-generate-video">按镜头生成视频</button>
                             </div>
+                            ${this.videoGen ? `
+                                <div class="nc-studio-hint" style="margin-top:8px">生成进度：${this.videoGen.summary ? `${this.videoGen.summary.done}/${this.videoGen.summary.total} 镜成功` : (this.videoGenerating ? '进行中…' : '未开始')}</div>
+                                ${this.videoGen.results.slice(0, 8).map(item => `<div class="nc-studio-hint">镜 ${item.index + 1}：${item.status === 'done' ? `已保存 ${this._esc(item.savedId)}` : this._esc(item.error || '失败')}</div>`).join('')}
+                            ` : ''}
                         </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">SRT 预览</div>
@@ -1855,6 +1906,8 @@
                 this._exportGalgameHtml();
             } else if (action === 'runtime-export-video') {
                 this._exportVideoPackage();
+            } else if (action === 'runtime-generate-video') {
+                this._generateVideoShots();
             } else if (action === 'play-parse') {
                 const game = this._buildPlayGame();
                 this._render();

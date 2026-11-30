@@ -43,6 +43,7 @@ function loadModules(files, extra) {
             RuntimeStages: typeof RuntimeStages !== 'undefined' ? RuntimeStages : null,
             StageExport: typeof StageExport !== 'undefined' ? StageExport : null,
             GodotExport: typeof GodotExport !== 'undefined' ? GodotExport : null,
+            VideoGenerator: typeof VideoGenerator !== 'undefined' ? VideoGenerator : null,
             GameRuntime: typeof GameRuntime !== 'undefined' ? GameRuntime : null,
             BookExport: typeof BookExport !== 'undefined' ? BookExport : null,
             ContentQuality: typeof ContentQuality !== 'undefined' ? ContentQuality : null,

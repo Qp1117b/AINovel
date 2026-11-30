@@ -48,6 +48,9 @@
         /** Galgame 独立播放器 / 视频分镜交付包 */
         stageExport: (typeof StageExport !== 'undefined') ? StageExport : null,
 
+        /** 视频 API 生成调度 */
+        videoGenerator: (typeof VideoGenerator !== 'undefined') ? VideoGenerator : null,
+
         /** 互动小说 / 游戏运行时 */
         gameRuntime: (typeof GameRuntime !== 'undefined') ? GameRuntime : null,
 

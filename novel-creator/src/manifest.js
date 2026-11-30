@@ -33,6 +33,7 @@ const MODULE_ORDER = [
     'context-budget.js',    // 长上下文预算装配 / 必保段截断 / 可解释报告
     'runtime-stages.js',    // Galgame 舞台时间线 / 视频分镜调度 / 字幕 cue
     'stage-export.js',      // Galgame 独立播放器 / 视频分镜清单 + FFmpeg 脚本
+    'video-generator.js',   // 视频 API 提交/轮询/下载与并发池
     'game-runtime.js',      // 互动小说/游戏：选项条件 / 可达性 / 路径模拟 / 独立 HTML
     'godot-export.js',      // 游戏形态：Godot 4 场景骨架 / GDScript 状态机导出
     'book-export.js',       // 成书导出：TXT / Markdown / 独立 HTML / EPUB 3
