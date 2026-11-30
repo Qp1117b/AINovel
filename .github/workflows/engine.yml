@@ -63,7 +63,13 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: novel-creator/apps/studio/package-lock.json
+          cache-dependency-path: |
+            novel-creator/apps/studio/package-lock.json
+            novel-creator/packages/package-lock.json
+
+      - name: Install shared engine deps
+        working-directory: novel-creator/packages
+        run: npm ci
 
       - name: Install
         run: npm ci
