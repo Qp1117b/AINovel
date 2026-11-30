@@ -343,8 +343,8 @@
                     return { ok: false, error: `无法连接到 SD WebUI: ${err.message}` };
                 }
             } else if (source === 'sora') {
-                // Sora 不支持图像，返回明确错误
-                return { ok: false, error: 'Sora 平台仅支持视频生成，不支持图像生成' };
+                // Sora 已废弃：不再保留视频分支，图像预检也明确拒绝
+                return { ok: false, error: 'Sora 已废弃，视频请使用 MiniMax H3 或 Seedance，图像请使用其他服务' };
             } else if (source === 'other') {
                 // 其他图像 API：尝试 OPTIONS 请求或简单 GET
                 try {

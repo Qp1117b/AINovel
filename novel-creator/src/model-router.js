@@ -54,8 +54,8 @@
         ];
 
         const VIDEO_PRESETS = [
-            { id: 'minimax-video', name: 'MiniMax 海螺', baseUrl: 'https://api.minimax.chat/v1', path: '/video_generation', models: ['video-01', 'T2V-01'], note: '文生视频 / 图生视频', requiresKey: true },
-            { id: 'ark-video', name: '火山方舟视频', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', path: '/contents/generations/tasks', models: ['doubao-seedance-1-0-pro'], note: 'Seedance', requiresKey: true },
+            { id: 'minimax-video', name: 'MiniMax H3 海螺', baseUrl: 'https://api.minimax.io', path: '/v2/video_generation', models: ['MiniMax-H3', 'MiniMax-H3-Highspeed', 'MiniMax-H3-Lite', 'MiniMax-H3-Max'], note: '文生/图生/参考生视频，国内可用 api.minimax.chat', requiresKey: true },
+            { id: 'ark-video', name: '火山方舟 Seedance', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', path: '/contents/generations/tasks', models: ['doubao-seedance-2-5-260628', 'doubao-seedance-2-0-260128'], note: 'Seedance 2.5 / 2.0，有声视频', requiresKey: true },
             { id: 'runway', name: 'Runway', baseUrl: 'https://api.dev.runwayml.com/v1', path: '/image_to_video', models: ['gen4_turbo'], note: '镜头运动控制强', requiresKey: true },
             { id: 'kling', name: '可灵 Kling', baseUrl: 'https://api.klingai.com/v1', path: '/videos/text2video', models: ['kling-v2'], note: '国内视频生成', requiresKey: true },
             { id: 'luma', name: 'Luma', baseUrl: 'https://api.lumalabs.ai/dream-machine/v1', path: '/generations', models: ['ray-2'], note: 'Dream Machine', requiresKey: true },

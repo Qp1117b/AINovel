@@ -6338,10 +6338,9 @@
                     throw new Error('Picsart 响应中无图片数据');
                 }
 
-                // ----- Sora（视频生成，不支持图像）-----
+                // ----- Sora（已废弃）-----
                 else if (source === 'sora') {
-                    // Sora 只支持视频，尝试视频生成？但系统目前无视频存储，所以抛出错误
-                    throw new Error('Sora 平台仅支持视频生成，不支持图像生成。如需视频功能，请使用其他服务。');
+                    throw new Error('Sora 已废弃：图像请使用其他服务，视频请使用 MiniMax H3 或 Seedance（见视频生成器）。');
                 }
 
                 // ----- other / 自定义平台（兼容 OpenAI 格式）-----
