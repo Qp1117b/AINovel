@@ -45,6 +45,9 @@
         /** Galgame 舞台时间线 / 视频分镜与字幕 */
         runtime: (typeof RuntimeStages !== 'undefined') ? RuntimeStages : null,
 
+        /** Galgame 独立播放器 / 视频分镜交付包 */
+        stageExport: (typeof StageExport !== 'undefined') ? StageExport : null,
+
         /** 互动小说 / 游戏运行时 */
         gameRuntime: (typeof GameRuntime !== 'undefined') ? GameRuntime : null,
 

@@ -716,6 +716,48 @@
             this._notify(`预演已生成：${this.runtimeGal.length} 个 Galgame 场景 / ${shots.length} 个镜头`, 'ok');
         }
 
+        _exportGalgameHtml() {
+            if (typeof StageExport === 'undefined' || !this.runtimeGal) {
+                this._notify('请先生成预演', 'warn');
+                return;
+            }
+            const plan = {
+                scenes: this.runtimeGal.map(item => item.scene),
+                cgGallery: [],
+                endings: [],
+                warnings: [],
+            };
+            const timelines = this.runtimeGal.map(item => ({
+                sceneId: item.scene.sceneId,
+                entries: item.timeline.entries,
+            }));
+            const profile = (this.profiles.galgame && this.profiles.galgame.values) || {};
+            const html = StageExport.galgameHtml(plan, timelines, {
+                graph: this._currentGraph(),
+                profile,
+                title: '画廊演出 · 独立播放器',
+                id: `galgame-${WORKFLOW_STATE.currentChapter || 1}`,
+            });
+            this._downloadFile(html, 'novel-creator-galgame.html', 'text/html;charset=utf-8');
+            this._notify(`Galgame 播放器已导出：${timelines.length} 场景`, 'ok');
+        }
+
+        _exportVideoPackage() {
+            if (typeof StageExport === 'undefined' || typeof BookExport === 'undefined' || !this.runtimeVideo) {
+                this._notify('请先生成预演', 'warn');
+                return;
+            }
+            const profile = (this.profiles.video && this.profiles.video.values) || {};
+            const pack = StageExport.videoPackage(this.runtimeVideo.shots, this.runtimeVideo.cues, {
+                fps: profile.fps || 30,
+                title: '视频分镜交付包',
+            });
+            const entries = Object.entries(pack.files).map(([name, data]) => ({ name, data }));
+            const blob = new Blob([BookExport.zipStore(entries)], { type: 'application/zip' });
+            this._downloadFile(blob, 'novel-creator-video-package.zip', 'application/zip');
+            this._notify(`视频交付包已导出：${pack.manifest.shots.length} 镜 · ${pack.files.length} 项文件`, 'ok');
+        }
+
         _renderRuntime() {
             if (typeof RuntimeStages === 'undefined') return '<div class="nc-studio-empty">运行时舞台模块未加载</div>';
             if (!this.runtimeGal) {
@@ -758,6 +800,9 @@
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">Galgame 逐句时间线 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="runtime-preview">重新生成</button></div>
                             ${galRows || '<div class="nc-studio-empty">没有场景</div>'}
+                            <div class="nc-studio-row" style="margin-top:8px">
+                                <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="runtime-export-galgame">导出独立 HTML 播放器</button>
+                            </div>
                         </div>
                     </div>
                     <div class="nc-studio-col">
@@ -766,6 +811,7 @@
                             ${videoRows || '<div class="nc-studio-empty">没有镜头</div>'}
                             <div class="nc-studio-row" style="margin-top:8px">
                                 <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="runtime-export-srt">导出 SRT 字幕</button>
+                                <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="runtime-export-video">导出视频交付包 ZIP</button>
                             </div>
                         </div>
                         <div class="nc-studio-card">
@@ -1783,6 +1829,10 @@
                 link.click();
                 URL.revokeObjectURL(url);
                 this._notify('SRT 字幕已导出', 'ok');
+            } else if (action === 'runtime-export-galgame') {
+                this._exportGalgameHtml();
+            } else if (action === 'runtime-export-video') {
+                this._exportVideoPackage();
             } else if (action === 'play-parse') {
                 const game = this._buildPlayGame();
                 this._render();

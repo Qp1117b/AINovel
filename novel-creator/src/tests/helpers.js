@@ -41,6 +41,7 @@ function loadModules(files, extra) {
             FormElements: typeof FormElements !== 'undefined' ? FormElements : null,
             ContextBudget: typeof ContextBudget !== 'undefined' ? ContextBudget : null,
             RuntimeStages: typeof RuntimeStages !== 'undefined' ? RuntimeStages : null,
+            StageExport: typeof StageExport !== 'undefined' ? StageExport : null,
             GameRuntime: typeof GameRuntime !== 'undefined' ? GameRuntime : null,
             BookExport: typeof BookExport !== 'undefined' ? BookExport : null,
             ContentQuality: typeof ContentQuality !== 'undefined' ? ContentQuality : null,
