@@ -716,6 +716,27 @@
             this._notify(`预演已生成：${this.runtimeGal.length} 个 Galgame 场景 / ${shots.length} 个镜头`, 'ok');
         }
 
+        _exportGodotProject() {
+            if (typeof GodotExport === 'undefined' || typeof BookExport === 'undefined') {
+                this._notify('Godot 导出模块未加载', 'bad');
+                return;
+            }
+            if (!this.playGame) this._buildPlayGame();
+            if (!this.playGame) return;
+            const profile = (this.profiles.game && this.profiles.game.values) || {};
+            const result = GodotExport.exportGodot(this.playGame, {
+                title: this.playGame.title || '互动小说',
+                profile,
+            });
+            const entries = Object.entries(result.files).map(([name, data]) => ({ name, data }));
+            this._downloadFile(
+                new Blob([BookExport.zipStore(entries)], { type: 'application/zip' }),
+                'novel-creator-godot.zip',
+                'application/zip'
+            );
+            this._notify(`Godot 项目已导出：${result.sceneCount} 场景 · ${result.choiceCount} 选项`, 'ok');
+        }
+
         _exportGalgameHtml() {
             if (typeof StageExport === 'undefined' || !this.runtimeGal) {
                 this._notify('请先生成预演', 'warn');
@@ -957,8 +978,9 @@
                                 <div class="nc-studio-row">
                                     <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="play-export-html">独立 HTML（离线可玩）</button>
                                     <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="play-export-json">游戏图 JSON</button>
+                                    <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="play-export-godot">Godot 4 项目 ZIP</button>
                                 </div>
-                                <div class="nc-studio-hint">独立 HTML 内置存档位、回退与变量面板，双击即可在浏览器里玩，不依赖酒馆。</div>
+                                <div class="nc-studio-hint">独立 HTML 内置存档位、回退与变量面板；Godot 包是可直接用 Godot 4 打开的场景骨架（条件与效果已编译成 GDScript）。</div>
                             </div>
                         ` : ''}
                     </div>
@@ -1887,6 +1909,8 @@
                 if (!this.playGame) return;
                 this._downloadFile(GameRuntime.exportJson(this.playGame), 'novel-creator-game.json', 'application/json;charset=utf-8');
                 this._notify('游戏图 JSON 已导出', 'ok');
+            } else if (action === 'play-export-godot') {
+                this._exportGodotProject();
             } else if (action === 'export-book') {
                 this._exportBook(target.getAttribute('data-kind') || 'epub');
             } else if (action === 'align-elements') {

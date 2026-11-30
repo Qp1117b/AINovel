@@ -34,6 +34,7 @@ const MODULE_ORDER = [
     'runtime-stages.js',    // Galgame 舞台时间线 / 视频分镜调度 / 字幕 cue
     'stage-export.js',      // Galgame 独立播放器 / 视频分镜清单 + FFmpeg 脚本
     'game-runtime.js',      // 互动小说/游戏：选项条件 / 可达性 / 路径模拟 / 独立 HTML
+    'godot-export.js',      // 游戏形态：Godot 4 场景骨架 / GDScript 状态机导出
     'book-export.js',       // 成书导出：TXT / Markdown / 独立 HTML / EPUB 3
     'content-quality.js',   // 形态内容质量：真实媒体/演出/游戏结构还原与评分
     'character-cards.js',   // 角色卡 chara_card_v2 / 自定义函数 / 接口契约

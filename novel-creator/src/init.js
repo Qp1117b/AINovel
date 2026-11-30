@@ -51,6 +51,9 @@
         /** 互动小说 / 游戏运行时 */
         gameRuntime: (typeof GameRuntime !== 'undefined') ? GameRuntime : null,
 
+        /** 游戏形态：Godot 4 场景骨架导出 */
+        godotExport: (typeof GodotExport !== 'undefined') ? GodotExport : null,
+
         /** 成书导出（TXT / Markdown / HTML / EPUB） */
         bookExport: (typeof BookExport !== 'undefined') ? BookExport : null,
 
