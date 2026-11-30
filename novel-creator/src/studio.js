@@ -266,6 +266,17 @@
                 `<option value="${chapter.num}" ${String(this.chapterNum) === String(chapter.num) ? 'selected' : ''}>第 ${chapter.num} 章 · ${this._esc(chapter.title || '')}</option>`
             ).join('');
 
+            const mediaPreview = (typeof FormatMediaBridge !== 'undefined')
+                ? FormatMediaBridge.preview(this.profiles)[this.format]
+                : null;
+            const mediaHTML = !mediaPreview
+                ? '<div class="nc-studio-hint">生成参数桥未加载</div>'
+                : ['image', 'video', 'audio'].map((kind) => {
+                    const item = mediaPreview[kind];
+                    return `<div class="nc-studio-hint"><b>${kind === 'image' ? '图像' : kind === 'video' ? '视频' : '音频'}</b>：${this._esc(FormatMediaBridge.describeChanges(item))}</div>`;
+                }).join('') + (mediaPreview.image.promptSuffix
+                    ? `<div class="nc-studio-hint">提示词后缀：${this._esc(mediaPreview.image.promptSuffix)}</div>` : '');
+
             return `
                 <div class="nc-studio-grid">
                     <div class="nc-studio-col">
@@ -315,6 +326,14 @@
                     </div>
                     <div class="nc-studio-col">
                         ${groups}
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">生成参数映射 <span class="nc-studio-hint">${mediaPreview && mediaPreview.image.applied ? '已启用覆盖' : '沿用旧版 API 配置'}</span></div>
+                            <p class="nc-studio-p">本形态的画布、精细度、质量、渲染倍率会折算成图像/视频/音频 API 参数。需在「生成参数」组打开「应用到生成参数」才会覆盖；关闭时旧版流程完全不受影响。</p>
+                            ${mediaHTML}
+                            <div class="nc-studio-row" style="margin-top:10px">
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="media-preview">刷新预览</button>
+                            </div>
+                        </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">保存</div>
                             <div class="nc-studio-row">
@@ -1623,6 +1642,9 @@
                 const quality = target.getAttribute('data-quality');
                 this.profiles[this.format] = FormatSystem.applyQualityPreset(this.format, this._profile(), quality);
                 this._render();
+            } else if (action === 'media-preview') {
+                this._render();
+                this._notify('生成参数预览已刷新', 'ok');
             } else if (action === 'audit') {
                 this._runAudit(false);
                 this._render();
@@ -1999,6 +2021,7 @@
                 } else if (el.type === 'number' || el.type === 'range') {
                     this.profiles[this.format].values[key] = Number(el.value);
                 }
+                if (this.root && this.tab === 'formats') this._render();
                 return;
             }
             if (el.hasAttribute('data-gate-status')) {

@@ -414,6 +414,41 @@
             },
         };
 
+        // 所有形态共享一组“生成参数”开关：默认关闭，开启后才覆盖媒体 API 的实际参数。
+        const GENERATION_FIELDS = [
+            {
+                key: 'applyToGeneration', label: '应用到生成参数', type: 'toggle', default: false,
+                hint: '开启后，本形态的分辨率/步数/CFG 等会覆盖图像与视频 API 参数；关闭则完全沿用旧版配置',
+            },
+            { key: 'genSteps', label: '采样步数', type: 'range', default: 28, min: 8, max: 60, step: 1 },
+            { key: 'genCfg', label: '提示词引导 CFG', type: 'range', default: 7, min: 1, max: 20, step: 0.5 },
+            {
+                key: 'denoisingStrength', label: '图生图重绘幅度', type: 'range', default: 0.55, min: 0, max: 1, step: 0.05,
+                hint: '仅在图生图 / 变体生成时使用；值越大越偏离原图',
+            },
+            {
+                key: 'genSampler', label: '采样器', type: 'select', default: 'auto',
+                options: [
+                    { value: 'auto', label: '跟随 API 配置' },
+                    { value: 'DPM++ 2M Karras', label: 'DPM++ 2M Karras' },
+                    { value: 'Euler a', label: 'Euler a' },
+                    { value: 'DDIM', label: 'DDIM' },
+                ],
+            },
+            {
+                key: 'genStylePrompt', label: '风格约束', type: 'select', default: 'none',
+                options: [
+                    { value: 'none', label: '不追加' },
+                    { value: 'detail', label: '细节强化' },
+                    { value: 'cinematic', label: '电影感' },
+                    { value: 'anime', label: '二次元' },
+                ],
+            },
+        ];
+        for (const formatId of FORMAT_IDS) {
+            FORMAT_PROFILE_SPECS[formatId].groups.push({ title: '生成参数', fields: GENERATION_FIELDS });
+        }
+
         const BODY_BASE = {
             text: 180, illustrated: 200, interactive: 260,
             galgame: 240, video: 280, game: 320,

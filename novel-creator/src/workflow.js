@@ -2640,25 +2640,47 @@
          */
         _getImageConfig: function (mode) {
             const apiConfigs = CONFIG.apiConfigs || {};
-
+            let config = null;
 
             // 优先找 mode 匹配的
             for (const [id, cfg] of Object.entries(apiConfigs)) {
                 if (cfg.type === 'image' && cfg.mode === mode) {
-
-                    return cfg;
+                    config = cfg;
+                    break;
                 }
             }
 
             // 降级：返回第一个 image 配置
-            for (const [id, cfg] of Object.entries(apiConfigs)) {
-                if (cfg.type === 'image') {
-                    console.warn(`[getImageConfig] 未找到 mode=${mode} 的配置，使用默认 image 配置: ${id}`);
-                    return cfg;
+            if (!config) {
+                for (const [id, cfg] of Object.entries(apiConfigs)) {
+                    if (cfg.type === 'image') {
+                        console.warn(`[getImageConfig] 未找到 mode=${mode} 的配置，使用默认 image 配置: ${id}`);
+                        config = cfg;
+                        break;
+                    }
                 }
             }
 
-            throw new Error(`未找到任何 type 为 "image" 的配置`);
+            if (!config) throw new Error(`未找到任何 type 为 "image" 的配置`);
+
+            // 工作室形态参数：仅在用户主动开启「应用到生成参数」时覆盖 API 配置。
+            // 失败静默降级，不改旧版生图主流程。
+            if (typeof FormatMediaBridge !== 'undefined' && FormatMediaBridge && typeof FormatSystem !== 'undefined' && WORKFLOW_STATE.activeFormat) {
+                try {
+                    const profiles = FormatSystem.loadProfiles();
+                    config = FormatMediaBridge.applyToConfig(
+                        WORKFLOW_STATE.activeFormat,
+                        profiles[WORKFLOW_STATE.activeFormat],
+                        config,
+                        'image',
+                        { mode }
+                    );
+                } catch (error) {
+                    console.warn('[getImageConfig] 形态生成参数应用失败，沿用原配置:', error);
+                }
+            }
+
+            return config;
         },
 
         // 修改后的 parseProtocol 函数（属于 Workflow 对象）
@@ -6076,6 +6098,11 @@
 
             // 合并参数：params 中的字段优先于 config
             const mergedParams = { ...config, ...params };
+            // 形态风格约束作为提示词后缀追加一次，随后移除避免被当成 API 字段发送
+            if (mergedParams.promptSuffix) {
+                mergedParams.prompt = [mergedParams.prompt, mergedParams.promptSuffix].filter(Boolean).join('\n');
+                delete mergedParams.promptSuffix;
+            }
             const { source, apiUrl, key, model, timeout = 3600000 } = mergedParams;
             const url = apiUrl.replace(/\/+$/, '');
 

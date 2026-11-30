@@ -2244,6 +2244,41 @@
             },
         };
 
+        // 所有形态共享一组“生成参数”开关：默认关闭，开启后才覆盖媒体 API 的实际参数。
+        const GENERATION_FIELDS = [
+            {
+                key: 'applyToGeneration', label: '应用到生成参数', type: 'toggle', default: false,
+                hint: '开启后，本形态的分辨率/步数/CFG 等会覆盖图像与视频 API 参数；关闭则完全沿用旧版配置',
+            },
+            { key: 'genSteps', label: '采样步数', type: 'range', default: 28, min: 8, max: 60, step: 1 },
+            { key: 'genCfg', label: '提示词引导 CFG', type: 'range', default: 7, min: 1, max: 20, step: 0.5 },
+            {
+                key: 'denoisingStrength', label: '图生图重绘幅度', type: 'range', default: 0.55, min: 0, max: 1, step: 0.05,
+                hint: '仅在图生图 / 变体生成时使用；值越大越偏离原图',
+            },
+            {
+                key: 'genSampler', label: '采样器', type: 'select', default: 'auto',
+                options: [
+                    { value: 'auto', label: '跟随 API 配置' },
+                    { value: 'DPM++ 2M Karras', label: 'DPM++ 2M Karras' },
+                    { value: 'Euler a', label: 'Euler a' },
+                    { value: 'DDIM', label: 'DDIM' },
+                ],
+            },
+            {
+                key: 'genStylePrompt', label: '风格约束', type: 'select', default: 'none',
+                options: [
+                    { value: 'none', label: '不追加' },
+                    { value: 'detail', label: '细节强化' },
+                    { value: 'cinematic', label: '电影感' },
+                    { value: 'anime', label: '二次元' },
+                ],
+            },
+        ];
+        for (const formatId of FORMAT_IDS) {
+            FORMAT_PROFILE_SPECS[formatId].groups.push({ title: '生成参数', fields: GENERATION_FIELDS });
+        }
+
         const BODY_BASE = {
             text: 180, illustrated: 200, interactive: 260,
             galgame: 240, video: 280, game: 320,
@@ -3395,6 +3430,195 @@
             saveProfiles,
             snapshotForChapter,
         };
+    })();
+
+
+    // ║  模块 40：形态生成参数桥                                          ║
+    // ║  FormatMediaBridge — 把六形态初始属性折算成真实 API 参数             ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module FormatMediaBridge
+     *
+     * 解决“设置只存本机、不进生成”的最后一公里：
+     *   - 分辨率 / 画布 / 渲染倍率 / 图片比例 → width、height、size
+     *   - 精细度 / 输出质量 / 步数 / CFG → steps、cfg_scale、quality
+     *   - 帧率 / 单镜头秒数 / HDR → fps、duration、hdr10
+     *   - 风格约束 → promptSuffix（追加到图像提示词）
+     *
+     * 默认完全不覆盖旧版 API 配置：只有形态设置里的「应用到生成参数」打开才生效。
+     */
+
+    const FormatMediaBridge = (() => {
+
+        const STYLE_PROMPTS = {
+            detail: '细节丰富，保留材质纹理、环境线索与连续动作，避免元素重复。',
+            cinematic: '电影级布光，宽银幕构图，层次分明的明暗与景深。',
+            anime: '二次元赛璐璐风格，干净线条，平整上色，角色表情清晰。',
+        };
+
+        function number(value, fallback, min, max) {
+            const parsed = typeof value === 'number' ? value : Number(value);
+            if (!Number.isFinite(parsed)) return fallback;
+            return Math.min(max, Math.max(min, parsed));
+        }
+
+        function text(value, fallback) {
+            return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+        }
+
+        function align64(value) {
+            // 向下对齐：生成分辨率不应超过用户设定的画布，避免显存超限
+            return Math.max(64, Math.floor(Number(value) / 64) * 64);
+        }
+
+        function aspectOf(value) {
+            const match = /^(\d+)\s*\/\s*(\d+)$/.exec(text(value, ''));
+            if (!match) return null;
+            const width = Number(match[1]);
+            const height = Number(match[2]);
+            if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+            return { width, height };
+        }
+
+        function normalizedProfile(format, profile) {
+            if (typeof FormatSystem === 'undefined' || !FormatSystem.normalizeFormatProfile) {
+                return {
+                    quality: 'standard',
+                    detail: 70,
+                    width: 1920,
+                    height: 1080,
+                    values: {},
+                };
+            }
+            return FormatSystem.normalizeFormatProfile(format || 'text', profile);
+        }
+
+        function setChange(base, changes, key, value) {
+            if (base[key] === value) return;
+            base[key] = value;
+            changes[key] = value;
+        }
+
+        /**
+         * 把形态设置折算成 API 参数。
+         * @param {string} format 形态 id
+         * @param {object} profile 形态规格（FormatSystem profile）
+         * @param {'image'|'video'|'audio'|'text'} kind 媒体类型
+         * @param {object} base 原有 API 配置，不会被修改
+         * @param {object} options 可传 mode（txt2img / img2img / fusion）
+         */
+        function resolve(format, profile, kind, base, options) {
+            const opts = options || {};
+            const prof = normalizedProfile(format, profile);
+            const values = prof.values || {};
+            const params = Object.assign({}, base && typeof base === 'object' ? base : {});
+            const changes = {};
+
+            if (values.applyToGeneration !== true) {
+                return {
+                    applied: false,
+                    reason: '未开启形态设置里的「应用到生成参数」',
+                    format,
+                    kind,
+                    profileQuality: prof.quality,
+                    params,
+                    changes,
+                    promptSuffix: '',
+                };
+            }
+
+            const detail = number(prof.detail, 70, 0, 100);
+            const quality = text(prof.quality, 'standard');
+            const qualityBoost = { draft: 0.85, standard: 1, high: 1.15, ultra: 1.3 }[quality] || 1;
+            const scale = number(values.resolutionScale, 1, 0.5, 2);
+            const stylePrompt = STYLE_PROMPTS[values.genStylePrompt] || '';
+            let width = align64(number(prof.width, 1920, 320, 7680) * scale);
+            let height = align64(number(prof.height, 1080, 240, 4320) * scale);
+
+            if (kind === 'image') {
+                const aspect = aspectOf(values.imageAspect);
+                if (aspect) height = align64(width * aspect.height / aspect.width);
+                setChange(params, changes, 'width', width);
+                setChange(params, changes, 'height', height);
+                setChange(params, changes, 'size', `${width}x${height}`);
+                const steps = Math.round(number(values.genSteps, 28, 8, 60) * qualityBoost * (0.7 + detail / 100 * 0.6));
+                setChange(params, changes, 'steps', number(steps, 28, 8, 60));
+                const cfg = number(values.genCfg, 7, 1, 20) * (0.85 + detail / 100 * 0.3);
+                setChange(params, changes, 'cfg_scale', Number(cfg.toFixed(2)));
+                const sampler = text(values.genSampler, 'auto');
+                if (sampler && sampler !== 'auto') setChange(params, changes, 'sampler', sampler);
+                const imageQuality = number(values.imageQuality, 85, 30, 100);
+                setChange(params, changes, 'quality', imageQuality >= 95 ? 'hd' : imageQuality <= 50 ? 'low' : 'standard');
+                if (opts.mode === 'img2img' && typeof values.denoisingStrength === 'number') {
+                    setChange(params, changes, 'denoising_strength', number(values.denoisingStrength, 0.55, 0, 1));
+                }
+            } else if (kind === 'video') {
+                setChange(params, changes, 'width', width);
+                setChange(params, changes, 'height', height);
+                setChange(params, changes, 'size', `${width}x${height}`);
+                const fps = number(values.fps, 30, 12, 120);
+                setChange(params, changes, 'fps', fps);
+                const seconds = number(values.secondsPerShot, 8, 1, 60);
+                setChange(params, changes, 'duration', seconds);
+                if (values.hdr10 === true) setChange(params, changes, 'hdr10', true);
+                if (values.burnSubtitles === true) setChange(params, changes, 'burn_subtitles', true);
+                setChange(params, changes, 'subtitle_size', number(values.subtitleSize, 18, 10, 48));
+                setChange(params, changes, 'quality', number(values.imageQuality, 85, 30, 100));
+            } else if (kind === 'audio') {
+                if (typeof values.bgmVolume === 'number') setChange(params, changes, 'bgm_volume', number(values.bgmVolume, 0.65, 0, 1));
+                if (typeof values.voiceVolume === 'number') setChange(params, changes, 'voice_volume', number(values.voiceVolume, 0.9, 0, 1));
+                if (typeof values.textSpeed === 'number') setChange(params, changes, 'speech_rate', number(values.textSpeed, 28, 10, 80));
+            }
+
+            return {
+                applied: true,
+                reason: '',
+                format,
+                kind,
+                profileQuality: quality,
+                params,
+                changes,
+                promptSuffix: stylePrompt,
+            };
+        }
+
+        /** 直接把折算结果合并进一份 API 配置（原对象不变） */
+        function applyToConfig(format, profile, config, kind, options) {
+            const resolved = resolve(format, profile, kind, config, options);
+            return resolved.params;
+        }
+
+        /** 六形态 × 四类的参数预览，供 UI 一次展示 */
+        function preview(profiles) {
+            const source = profiles && typeof profiles === 'object' ? profiles : {};
+            const formats = (typeof FormatSystem !== 'undefined' && FormatSystem.FORMAT_IDS)
+                ? FormatSystem.FORMAT_IDS
+                : ['text', 'illustrated', 'interactive', 'galgame', 'video', 'game'];
+            const result = {};
+            for (const format of formats) {
+                result[format] = {};
+                for (const kind of ['image', 'video', 'audio']) {
+                    result[format][kind] = resolve(format, source[format], kind, {});
+                }
+            }
+            return result;
+        }
+
+        function describeChanges(result) {
+            if (!result || !result.applied) return text(result && result.reason, '未应用');
+            const labels = {
+                width: '宽', height: '高', size: '尺寸', steps: '步数', cfg_scale: 'CFG',
+                sampler: '采样器', quality: '质量', fps: '帧率', duration: '镜头秒数',
+                hdr10: 'HDR10', burn_subtitles: '烧录字幕', subtitle_size: '字幕字号',
+                bgm_volume: 'BGM 音量', voice_volume: '语音音量', speech_rate: '语速',
+                denoising_strength: '重绘幅度',
+            };
+            const parts = Object.entries(result.changes || {}).map(([key, value]) => `${labels[key] || key}=${value}`);
+            return parts.length > 0 ? parts.join(' · ') : '参数已与配置一致';
+        }
+
+        return { resolve, applyToConfig, preview, describeChanges, STYLE_PROMPTS };
     })();
 
 
@@ -33696,25 +33920,47 @@ ${JSON.stringify(structuredInput, null, 2)}
          */
         _getImageConfig: function (mode) {
             const apiConfigs = CONFIG.apiConfigs || {};
-
+            let config = null;
 
             // 优先找 mode 匹配的
             for (const [id, cfg] of Object.entries(apiConfigs)) {
                 if (cfg.type === 'image' && cfg.mode === mode) {
-
-                    return cfg;
+                    config = cfg;
+                    break;
                 }
             }
 
             // 降级：返回第一个 image 配置
-            for (const [id, cfg] of Object.entries(apiConfigs)) {
-                if (cfg.type === 'image') {
-                    console.warn(`[getImageConfig] 未找到 mode=${mode} 的配置，使用默认 image 配置: ${id}`);
-                    return cfg;
+            if (!config) {
+                for (const [id, cfg] of Object.entries(apiConfigs)) {
+                    if (cfg.type === 'image') {
+                        console.warn(`[getImageConfig] 未找到 mode=${mode} 的配置，使用默认 image 配置: ${id}`);
+                        config = cfg;
+                        break;
+                    }
                 }
             }
 
-            throw new Error(`未找到任何 type 为 "image" 的配置`);
+            if (!config) throw new Error(`未找到任何 type 为 "image" 的配置`);
+
+            // 工作室形态参数：仅在用户主动开启「应用到生成参数」时覆盖 API 配置。
+            // 失败静默降级，不改旧版生图主流程。
+            if (typeof FormatMediaBridge !== 'undefined' && FormatMediaBridge && typeof FormatSystem !== 'undefined' && WORKFLOW_STATE.activeFormat) {
+                try {
+                    const profiles = FormatSystem.loadProfiles();
+                    config = FormatMediaBridge.applyToConfig(
+                        WORKFLOW_STATE.activeFormat,
+                        profiles[WORKFLOW_STATE.activeFormat],
+                        config,
+                        'image',
+                        { mode }
+                    );
+                } catch (error) {
+                    console.warn('[getImageConfig] 形态生成参数应用失败，沿用原配置:', error);
+                }
+            }
+
+            return config;
         },
 
         // 修改后的 parseProtocol 函数（属于 Workflow 对象）
@@ -37132,6 +37378,11 @@ ${JSON.stringify(structuredInput, null, 2)}
 
             // 合并参数：params 中的字段优先于 config
             const mergedParams = { ...config, ...params };
+            // 形态风格约束作为提示词后缀追加一次，随后移除避免被当成 API 字段发送
+            if (mergedParams.promptSuffix) {
+                mergedParams.prompt = [mergedParams.prompt, mergedParams.promptSuffix].filter(Boolean).join('\n');
+                delete mergedParams.promptSuffix;
+            }
             const { source, apiUrl, key, model, timeout = 3600000 } = mergedParams;
             const url = apiUrl.replace(/\/+$/, '');
 
@@ -41302,6 +41553,17 @@ ${JSON.stringify(structuredInput, null, 2)}
                 `<option value="${chapter.num}" ${String(this.chapterNum) === String(chapter.num) ? 'selected' : ''}>第 ${chapter.num} 章 · ${this._esc(chapter.title || '')}</option>`
             ).join('');
 
+            const mediaPreview = (typeof FormatMediaBridge !== 'undefined')
+                ? FormatMediaBridge.preview(this.profiles)[this.format]
+                : null;
+            const mediaHTML = !mediaPreview
+                ? '<div class="nc-studio-hint">生成参数桥未加载</div>'
+                : ['image', 'video', 'audio'].map((kind) => {
+                    const item = mediaPreview[kind];
+                    return `<div class="nc-studio-hint"><b>${kind === 'image' ? '图像' : kind === 'video' ? '视频' : '音频'}</b>：${this._esc(FormatMediaBridge.describeChanges(item))}</div>`;
+                }).join('') + (mediaPreview.image.promptSuffix
+                    ? `<div class="nc-studio-hint">提示词后缀：${this._esc(mediaPreview.image.promptSuffix)}</div>` : '');
+
             return `
                 <div class="nc-studio-grid">
                     <div class="nc-studio-col">
@@ -41351,6 +41613,14 @@ ${JSON.stringify(structuredInput, null, 2)}
                     </div>
                     <div class="nc-studio-col">
                         ${groups}
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">生成参数映射 <span class="nc-studio-hint">${mediaPreview && mediaPreview.image.applied ? '已启用覆盖' : '沿用旧版 API 配置'}</span></div>
+                            <p class="nc-studio-p">本形态的画布、精细度、质量、渲染倍率会折算成图像/视频/音频 API 参数。需在「生成参数」组打开「应用到生成参数」才会覆盖；关闭时旧版流程完全不受影响。</p>
+                            ${mediaHTML}
+                            <div class="nc-studio-row" style="margin-top:10px">
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="media-preview">刷新预览</button>
+                            </div>
+                        </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">保存</div>
                             <div class="nc-studio-row">
@@ -42659,6 +42929,9 @@ ${JSON.stringify(structuredInput, null, 2)}
                 const quality = target.getAttribute('data-quality');
                 this.profiles[this.format] = FormatSystem.applyQualityPreset(this.format, this._profile(), quality);
                 this._render();
+            } else if (action === 'media-preview') {
+                this._render();
+                this._notify('生成参数预览已刷新', 'ok');
             } else if (action === 'audit') {
                 this._runAudit(false);
                 this._render();
@@ -43035,6 +43308,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                 } else if (el.type === 'number' || el.type === 'range') {
                     this.profiles[this.format].values[key] = Number(el.value);
                 }
+                if (this.root && this.tab === 'formats') this._render();
                 return;
             }
             if (el.hasAttribute('data-gate-status')) {
@@ -43335,6 +43609,9 @@ ${JSON.stringify(structuredInput, null, 2)}
 
         /** 六形态要素对齐与内容质量 */
         elements: (typeof FormElements !== 'undefined') ? FormElements : null,
+
+        /** 形态初始属性 → 生成 API 参数 */
+        mediaBridge: (typeof FormatMediaBridge !== 'undefined') ? FormatMediaBridge : null,
 
         /** 长上下文预算装配 */
         contextBudget: (typeof ContextBudget !== 'undefined') ? ContextBudget : null,

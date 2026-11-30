@@ -28,6 +28,7 @@ const MODULE_ORDER = [
     'indexeddb.js',
     'storage.js',
     'formats.js',           // 六形态规格 / 质量审计 / 发布门禁 / 编排式补齐
+    'format-media-bridge.js', // 形态初始属性 → 图像/视频/音频 API 参数
     'form-elements.js',     // 六形态要素对齐 / 内容质量 / 补齐清单
     'context-budget.js',    // 长上下文预算装配 / 必保段截断 / 可解释报告
     'runtime-stages.js',    // Galgame 舞台时间线 / 视频分镜调度 / 字幕 cue

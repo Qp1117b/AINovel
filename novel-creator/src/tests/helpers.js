@@ -37,6 +37,7 @@ function loadModules(files, extra) {
         ${source}
         ;globalThis.__modules = {
             FormatSystem: typeof FormatSystem !== 'undefined' ? FormatSystem : null,
+            FormatMediaBridge: typeof FormatMediaBridge !== 'undefined' ? FormatMediaBridge : null,
             FormElements: typeof FormElements !== 'undefined' ? FormElements : null,
             ContextBudget: typeof ContextBudget !== 'undefined' ? ContextBudget : null,
             RuntimeStages: typeof RuntimeStages !== 'undefined' ? RuntimeStages : null,

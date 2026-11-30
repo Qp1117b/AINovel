@@ -36,6 +36,9 @@
         /** 六形态要素对齐与内容质量 */
         elements: (typeof FormElements !== 'undefined') ? FormElements : null,
 
+        /** 形态初始属性 → 生成 API 参数 */
+        mediaBridge: (typeof FormatMediaBridge !== 'undefined') ? FormatMediaBridge : null,
+
         /** 长上下文预算装配 */
         contextBudget: (typeof ContextBudget !== 'undefined') ? ContextBudget : null,
 
