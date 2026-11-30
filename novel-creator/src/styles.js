@@ -2291,6 +2291,9 @@
         .nc-studio-card-title { font-size:13px; font-weight:700; color:#cfd6ff; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
         .nc-studio-hint { font-size:11px; color:#8b93a7; font-style:normal; }
         .nc-studio-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .nc-studio-stat { display:flex; flex-direction:column; gap:2px; min-width:74px; padding:8px 12px; border:1px solid rgba(255,255,255,.1); border-radius:8px; background:rgba(255,255,255,.035); }
+        .nc-studio-stat b { font-size:17px; color:#7ee2b8; line-height:1.1; }
+        .nc-studio-stat span { font-size:10px; color:#8b93a7; }
         .nc-studio-fields { display:flex; flex-direction:column; gap:10px; }
         .nc-studio-field { display:flex; flex-direction:column; gap:5px; font-size:12px; color:#c7cede; }
         .nc-studio-field > span b { color:#7ee2b8; }

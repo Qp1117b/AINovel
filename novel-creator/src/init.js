@@ -45,6 +45,9 @@
         /** 互动小说 / 游戏运行时 */
         gameRuntime: (typeof GameRuntime !== 'undefined') ? GameRuntime : null,
 
+        /** 成书导出（TXT / Markdown / HTML / EPUB） */
+        bookExport: (typeof BookExport !== 'undefined') ? BookExport : null,
+
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
 

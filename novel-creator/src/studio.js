@@ -55,6 +55,10 @@
             this.playState = null;
             this.playTrail = [];
 
+            // 成书导出
+            this.exportOptions = { title: '', author: '', includeToc: true, embedImages: true };
+            this.exportWarnings = [];
+
             // 状态机
             this.machine = (typeof StateMachine !== 'undefined')
                 ? StateMachine.interpret(StateMachine.buildNovelMachine())
@@ -104,7 +108,7 @@
                             <span class="nc-studio-mark">🧪</span>
                             <div>
                                 <div class="nc-studio-title-main">专业工作室</div>
-                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 演出 · 互动 · 工作流 · 状态机 · 体检</div>
+                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 演出 · 互动 · 导出 · 工作流 · 状态机 · 体检</div>
                             </div>
                         </div>
                         <nav class="nc-studio-tabs">
@@ -115,6 +119,7 @@
                             ${this._tabButton('canvas', '画布')}
                             ${this._tabButton('runtime', '演出预演')}
                             ${this._tabButton('play', '互动试玩')}
+                            ${this._tabButton('export', '成书导出')}
                             ${this._tabButton('workflow', '工作流')}
                             ${this._tabButton('machine', '状态机')}
                             ${this._tabButton('health', '体检')}
@@ -167,6 +172,7 @@
             else if (this.tab === 'canvas') body.innerHTML = this._renderCanvas();
             else if (this.tab === 'runtime') body.innerHTML = this._renderRuntime();
             else if (this.tab === 'play') body.innerHTML = this._renderPlay();
+            else if (this.tab === 'export') body.innerHTML = this._renderExport();
             else if (this.tab === 'workflow') body.innerHTML = this._renderWorkflow();
             else if (this.tab === 'machine') body.innerHTML = this._renderMachine();
             else body.innerHTML = this._renderHealth();
@@ -824,6 +830,133 @@
             `;
         }
 
+        // ==================== 成书导出 ====================
+
+        async _exportBook(kind) {
+            if (typeof BookExport === 'undefined') {
+                this._notify('成书导出模块未加载', 'bad');
+                return;
+            }
+            const chapters = this._chapters();
+            if (chapters.length === 0) {
+                this._notify('没有章节可导出', 'warn');
+                return;
+            }
+            const profile = (this.profiles.illustrated && this.profiles.illustrated.values) || {};
+            const title = (this.exportOptions.title || '').trim() || '未命名作品';
+            const options = {
+                title,
+                author: (this.exportOptions.author || '').trim(),
+                includeToc: this.exportOptions.includeToc !== false,
+                fontSize: profile.fontSize,
+                lineHeight: profile.lineHeight,
+                pageWidth: profile.pageWidth,
+                paragraphIndent: profile.paragraphIndent,
+                fontFamily: profile.fontFamily,
+                align: profile.align,
+            };
+            const base = title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || 'novel';
+            try {
+                if (kind === 'txt') {
+                    this._downloadFile(BookExport.toText(chapters, options), `${base}.txt`, 'text/plain;charset=utf-8');
+                    this._notify(`TXT 已导出：${chapters.length} 章`, 'ok');
+                    return;
+                }
+                if (kind === 'md') {
+                    this._downloadFile(BookExport.toMarkdown(chapters, options), `${base}.md`, 'text/markdown;charset=utf-8');
+                    this._notify(`Markdown 已导出：${chapters.length} 章`, 'ok');
+                    return;
+                }
+                if (kind === 'html') {
+                    this._downloadFile(BookExport.toHtml(chapters, options), `${base}.html`, 'text/html;charset=utf-8');
+                    this._notify('独立 HTML 已导出', 'ok');
+                    return;
+                }
+                if (kind === 'epub') {
+                    this._notify('正在打包 EPUB…', 'ok');
+                    let images = {};
+                    let warnings = [];
+                    if (this.exportOptions.embedImages !== false) {
+                        const resolved = await BookExport.resolveImages(chapters, {});
+                        images = resolved.images;
+                        warnings = resolved.warnings;
+                    }
+                    const result = BookExport.toEpub(chapters, Object.assign({}, options, { images }));
+                    if (!result.bytes || result.bytes.length === 0) {
+                        this._notify('EPUB 打包失败：没有内容', 'bad');
+                        return;
+                    }
+                    this._downloadFile(new Blob([result.bytes], { type: 'application/epub+zip' }), `${base}.epub`, 'application/epub+zip');
+                    this.exportWarnings = warnings.concat(result.warnings);
+                    this._render();
+                    this._notify(
+                        this.exportWarnings.length > 0 ? `EPUB 已导出（${this.exportWarnings.length} 条提醒）` : 'EPUB 已导出',
+                        this.exportWarnings.length > 0 ? 'warn' : 'ok'
+                    );
+                }
+            } catch (error) {
+                this._notify(`导出失败：${error.message}`, 'bad');
+            }
+        }
+
+        _renderExport() {
+            if (typeof BookExport === 'undefined') return '<div class="nc-studio-empty">成书导出模块未加载</div>';
+            const chapters = this._chapters();
+            const summary = BookExport.summarize(chapters, { title: this.exportOptions.title });
+            const profile = (this.profiles.illustrated && this.profiles.illustrated.values) || {};
+            const warnings = this.exportWarnings || [];
+            const stat = (label, value) => `<div class="nc-studio-stat"><b>${this._esc(value)}</b><span>${this._esc(label)}</span></div>`;
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">成书导出 <span class="nc-studio-hint">${this._esc(summary.chapters)} 章 · ${this._esc(summary.chars)} 字</span></div>
+                            <p class="nc-studio-p">把当前作品导出成可直接交付的成品。EPUB 会按标准目录结构打包，支持封面与内嵌图片，主流阅读器可直接打开。</p>
+                            <div class="nc-studio-row" style="gap:10px;flex-wrap:wrap">
+                                ${stat('章节', summary.chapters)}
+                                ${stat('字数', summary.chars)}
+                                ${stat('HTML 章节', summary.htmlChapters)}
+                                ${stat('图片', summary.images)}
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">书籍信息</div>
+                            <label class="nc-studio-field"><span>书名</span><input class="nc-studio-input" data-export="title" value="${this._esc(this.exportOptions.title)}" placeholder="未命名作品"></label>
+                            <label class="nc-studio-field"><span>作者</span><input class="nc-studio-input" data-export="author" value="${this._esc(this.exportOptions.author)}" placeholder="佚名"></label>
+                            <label class="nc-studio-field"><span>包含目录</span><input type="checkbox" data-export-toggle="includeToc" ${this.exportOptions.includeToc !== false ? 'checked' : ''}></label>
+                            <label class="nc-studio-field"><span>下载并嵌入远程图片</span><input type="checkbox" data-export-toggle="embedImages" ${this.exportOptions.embedImages !== false ? 'checked' : ''}></label>
+                            <div class="nc-studio-hint">排版参数来自「富文本小说」形态：字号 ${this._esc(profile.fontSize || 15)}px · 行高 ${this._esc(profile.lineHeight || 1.95)} · 版心 ${this._esc(profile.pageWidth || 760)}px · ${this._esc(profile.fontFamily || 'serif')}</div>
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">导出格式</div>
+                            <div class="nc-studio-col" style="gap:10px">
+                                <button class="nc-btn nc-btn-primary" data-action="export-book" data-kind="epub">EPUB 3 · 电子书（推荐）</button>
+                                <button class="nc-btn nc-btn-secondary" data-action="export-book" data-kind="html">独立 HTML · 单文件阅读</button>
+                                <button class="nc-btn nc-btn-secondary" data-action="export-book" data-kind="txt">TXT · 纯文本投稿</button>
+                                <button class="nc-btn nc-btn-secondary" data-action="export-book" data-kind="md">Markdown · Git / Obsidian</button>
+                            </div>
+                            <div class="nc-studio-hint" style="margin-top:10px">导出范围为全部已保存章节。图片为 data URL 时直接内嵌；远程图片会尝试下载，失败则保留引用并给出提醒。</div>
+                        </div>
+                        ${warnings.length ? `
+                            <div class="nc-studio-card">
+                                <div class="nc-studio-card-title">上次导出的提醒</div>
+                                ${warnings.slice(0, 8).map((warning) => `<div class="nc-studio-hint">⚠ ${this._esc(warning)}</div>`).join('')}
+                            </div>
+                        ` : ''}
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">导出前检查</div>
+                            <div class="nc-studio-hint">· EPUB 要求每章有标题；缺标题会按「第 N 章」补齐。</div>
+                            <div class="nc-studio-hint">· 脚本、iframe、事件属性会在导出时移除。</div>
+                            <div class="nc-studio-hint">· 富文本章节会保留段落、强调、引用与图片。</div>
+                            <div class="nc-studio-hint">· 纯文本章节按行拆段，空行自动合并。</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         // ==================== 工作流规范 ====================
 
         _renderWorkflow() {
@@ -1402,6 +1535,8 @@
                 if (!this.playGame) return;
                 this._downloadFile(GameRuntime.exportJson(this.playGame), 'novel-creator-game.json', 'application/json;charset=utf-8');
                 this._notify('游戏图 JSON 已导出', 'ok');
+            } else if (action === 'export-book') {
+                this._exportBook(target.getAttribute('data-kind') || 'epub');
             } else if (action === 'align-elements') {
                 this._runElementAlignment();
                 this._render();
@@ -1624,6 +1759,14 @@
 
         _onChange(event) {
             const el = event.target;
+            if (el.hasAttribute('data-export-toggle')) {
+                this.exportOptions[el.getAttribute('data-export-toggle')] = Boolean(el.checked);
+                return;
+            }
+            if (el.hasAttribute('data-export')) {
+                this.exportOptions[el.getAttribute('data-export')] = el.value;
+                return;
+            }
             if (el.hasAttribute('data-field')) {
                 const key = el.getAttribute('data-field');
                 if (el.type === 'checkbox') {
@@ -1651,6 +1794,14 @@
             }
             if (el.id === 'nc-play-vars') {
                 this.playVars = this._parsePlayVars(el.value);
+                return;
+            }
+            if (el.hasAttribute('data-export')) {
+                this.exportOptions[el.getAttribute('data-export')] = el.value;
+                return;
+            }
+            if (el.hasAttribute('data-export-toggle')) {
+                this.exportOptions[el.getAttribute('data-export-toggle')] = Boolean(el.checked);
                 return;
             }
             if (el.hasAttribute('data-card')) {
