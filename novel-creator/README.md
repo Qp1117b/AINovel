@@ -5,7 +5,7 @@
 > 重构版（节点引擎 + React 工作台）保留在 `master`，不在本分支上继续。
 > 本工作分支 `feat/tavern-legacy-studio` 在旧版之上**追加**专业工作室层（六形态规格/质量门禁/要素对齐、角色卡规范与函数、工作流 DAG 串并行与复用、脱离酒馆的轻量状态机、统一资源与多模型路由、Galgame 画布增强、体检），不改写原有 Agent 写作主流程。详见 [专业工作室使用指南](docs/专业工作室使用指南.md)。
 > 构建：`cd novel-creator/src && npm run build`（原生 Windows `node`，已去掉硬编码 nvm 路径；`build.js` 会剥掉模块 BOM 再拼接）。
-> 测试：`cd novel-creator/src && npm test`（`node:test` + `vm`，55 个用例，无需浏览器）。
+> 测试：`cd novel-creator/src && npm test`（`node:test` + `vm`，62 个用例，无需浏览器）。
 > 当前 Node：v24.14.1；产物 `auto.js` 约 1.7 MB / 3.7 万行。
 
 Automated novel creation system with multi-agent workflow, supporting both illustrated novels and interactive fiction.

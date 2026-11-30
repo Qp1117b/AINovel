@@ -39,6 +39,7 @@ function loadModules(files, extra) {
             FormatSystem: typeof FormatSystem !== 'undefined' ? FormatSystem : null,
             FormElements: typeof FormElements !== 'undefined' ? FormElements : null,
             ContextBudget: typeof ContextBudget !== 'undefined' ? ContextBudget : null,
+            RuntimeStages: typeof RuntimeStages !== 'undefined' ? RuntimeStages : null,
             CharacterCards: typeof CharacterCards !== 'undefined' ? CharacterCards : null,
             WorkflowSpec: typeof WorkflowSpec !== 'undefined' ? WorkflowSpec : null,
             StateMachine: typeof StateMachine !== 'undefined' ? StateMachine : null,

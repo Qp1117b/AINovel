@@ -96,7 +96,7 @@
                             <span class="nc-studio-mark">🧪</span>
                             <div>
                                 <div class="nc-studio-title-main">专业工作室</div>
-                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 工作流 · 状态机 · 体检</div>
+                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 演出 · 工作流 · 状态机 · 体检</div>
                             </div>
                         </div>
                         <nav class="nc-studio-tabs">
@@ -105,6 +105,7 @@
                             ${this._tabButton('cards', '角色卡')}
                             ${this._tabButton('resources', '资源与路由')}
                             ${this._tabButton('canvas', '画布')}
+                            ${this._tabButton('runtime', '演出预演')}
                             ${this._tabButton('workflow', '工作流')}
                             ${this._tabButton('machine', '状态机')}
                             ${this._tabButton('health', '体检')}
@@ -155,6 +156,7 @@
             else if (this.tab === 'cards') body.innerHTML = this._renderCards();
             else if (this.tab === 'resources') body.innerHTML = this._renderResources();
             else if (this.tab === 'canvas') body.innerHTML = this._renderCanvas();
+            else if (this.tab === 'runtime') body.innerHTML = this._renderRuntime();
             else if (this.tab === 'workflow') body.innerHTML = this._renderWorkflow();
             else if (this.tab === 'machine') body.innerHTML = this._renderMachine();
             else body.innerHTML = this._renderHealth();
@@ -569,6 +571,90 @@
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">注入上下文预览</div>
                             <pre class="nc-studio-pre">${this._esc(context.snippet)}${context.functions.length ? `\n\n函数：${context.functions.map(fn => `${fn.trigger}/${fn.action}`).join('、')}` : ''}</pre>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 演出预演 ====================
+
+        _runRuntimePreview() {
+            if (typeof RuntimeStages === 'undefined') {
+                this._notify('运行时舞台模块未加载', 'bad');
+                return;
+            }
+            const graph = this._currentGraph();
+            const galPlan = RuntimeStages.buildGalgameStagePlan(graph, []);
+            this.runtimeGal = galPlan.scenes.map(scene => ({
+                scene,
+                timeline: RuntimeStages.buildGalgameTimeline(scene),
+            }));
+            const seconds = FormatSystem.profileNumber(this.profiles.video, 'secondsPerShot', 8);
+            const shots = RuntimeStages.buildShots(graph, { secondsPerShot: seconds });
+            const maxChars = FormatSystem.profileNumber(this.profiles.video, 'subtitleMaxChars', 36);
+            this.runtimeVideo = {
+                shots,
+                cues: RuntimeStages.buildSubtitleCues(shots, { maxChars }),
+            };
+            this._notify(`预演已生成：${this.runtimeGal.length} 个 Galgame 场景 / ${shots.length} 个镜头`, 'ok');
+        }
+
+        _renderRuntime() {
+            if (typeof RuntimeStages === 'undefined') return '<div class="nc-studio-empty">运行时舞台模块未加载</div>';
+            if (!this.runtimeGal) {
+                return `<div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">演出预演</div>
+                            <p class="nc-studio-p">把当前章节按 Galgame 舞台与视频分镜展开成可检查的逐句/逐镜数据。预览与导出共用同一份结果，不会出现“预演一套、导出另一套”。</p>
+                            <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="runtime-preview">生成预演</button>
+                        </div>
+                    </div>
+                </div>`;
+            }
+            const galRows = this.runtimeGal.map((item, index) => `
+                <div class="nc-studio-repair-task">
+                    <span class="nc-studio-badge">场景 ${index + 1}</span>
+                    <div style="flex:1">
+                        <b>${this._esc(item.scene.title || item.scene.sceneId)}</b>
+                        <div class="nc-studio-hint">${item.timeline.entries.length} 句 · 背景 ${item.scene.background ? '✓' : '✗'} · CG ${item.scene.cg ? '✓' : '✗'} · 立绘 ${item.scene.figures.length} · BGM ${item.scene.bgm ? '✓' : '✗'}</div>
+                        ${item.timeline.entries.slice(0, 3).map(entry => `<div class="nc-studio-hint">· ${this._esc(entry.speaker)}：${this._esc(entry.text.slice(0, 30))}${entry.voice ? ' 🔊' : ''}</div>`).join('')}
+                        ${item.timeline.warnings.length ? `<div class="nc-studio-hint">⚠ ${this._esc(item.timeline.warnings[0])}</div>` : ''}
+                    </div>
+                </div>
+            `).join('');
+            const videoRows = this.runtimeVideo.shots.map((shot, index) => {
+                const cues = this.runtimeVideo.cues.filter(cue => cue.shotIndex === shot.index);
+                return `<div class="nc-studio-repair-task">
+                    <span class="nc-studio-badge">镜 ${index + 1}</span>
+                    <div style="flex:1">
+                        <b>${this._esc(shot.title || shot.sceneId)}</b>
+                        <div class="nc-studio-hint">${RuntimeStages.SHOT_SIZE_LABELS[shot.size]} · ${RuntimeStages.CAMERA_MOVE_LABELS[shot.move]} · ${RuntimeStages.SHOT_TRANSITION_LABELS[shot.transition]} · ${shot.duration}s</div>
+                        <div class="nc-studio-hint">${cues.length} 条字幕 · ${cues.map(cue => this._esc(cue.lines.join(' / '))).slice(0, 2).join(' ｜ ')}</div>
+                    </div>
+                </div>`;
+            }).join('');
+            const srt = RuntimeStages.srtOf(this.runtimeVideo.cues);
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">Galgame 逐句时间线 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="runtime-preview">重新生成</button></div>
+                            ${galRows || '<div class="nc-studio-empty">没有场景</div>'}
+                        </div>
+                    </div>
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">视频逐镜调度与字幕</div>
+                            ${videoRows || '<div class="nc-studio-empty">没有镜头</div>'}
+                            <div class="nc-studio-row" style="margin-top:8px">
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="runtime-export-srt">导出 SRT 字幕</button>
+                            </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">SRT 预览</div>
+                            <pre class="nc-studio-pre">${this._esc(srt.slice(0, 1200) || '（无字幕）')}</pre>
                         </div>
                     </div>
                 </div>
@@ -1082,6 +1168,23 @@
                 FormatSystem.saveProfiles(this.profiles);
                 this._render();
                 this._notify('已恢复出厂规格', 'ok');
+            } else if (action === 'runtime-preview') {
+                this._runRuntimePreview();
+                this._render();
+            } else if (action === 'runtime-export-srt') {
+                const srt = RuntimeStages.srtOf(this.runtimeVideo.cues);
+                if (!srt) {
+                    this._notify('没有可导出的字幕', 'warn');
+                    return;
+                }
+                const blob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'novel-creator-subtitles.srt';
+                link.click();
+                URL.revokeObjectURL(url);
+                this._notify('SRT 字幕已导出', 'ok');
             } else if (action === 'align-elements') {
                 this._runElementAlignment();
                 this._render();

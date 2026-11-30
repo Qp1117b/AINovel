@@ -39,6 +39,9 @@
         /** 长上下文预算装配 */
         contextBudget: (typeof ContextBudget !== 'undefined') ? ContextBudget : null,
 
+        /** Galgame 舞台时间线 / 视频分镜与字幕 */
+        runtime: (typeof RuntimeStages !== 'undefined') ? RuntimeStages : null,
+
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
 
