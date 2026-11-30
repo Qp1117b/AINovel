@@ -54,6 +54,15 @@
         /** 工作流 DAG 规范 */
         workflow: (typeof WorkflowSpec !== 'undefined') ? WorkflowSpec : null,
 
+        /** 按 DAG 规范执行的引擎（串并行 / map-reduce / switch / reuse） */
+        workflowRunner: (typeof WorkflowRunner !== 'undefined') ? WorkflowRunner : null,
+
+        /** 创建一条可暂停、可取消、可续跑的工作流执行器 */
+        createWorkflowRunner: (spec, options) => {
+            if (typeof WorkflowRunner === 'undefined') return null;
+            return WorkflowRunner.create(spec, options);
+        },
+
         /** 轻量状态机 */
         stateMachine: (typeof StateMachine !== 'undefined') ? StateMachine : null,
 

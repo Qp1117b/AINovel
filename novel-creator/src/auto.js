@@ -39415,6 +39415,8 @@ ${JSON.stringify(structuredInput, null, 2)}
                 cases: record(source.cases),
                 template: str(source.template),
                 bindings: record(source.bindings),
+                when: str(source.when),
+                fallback: source.fallback === undefined ? null : source.fallback,
                 retries: num(source.retries, 0, 0, 5),
                 timeoutMs: num(source.timeoutMs, 120000, 1000, 3600000),
                 onError: ['abort', 'skip', 'fallback'].includes(source.onError) ? source.onError : 'abort',
@@ -39682,6 +39684,413 @@ ${JSON.stringify(structuredInput, null, 2)}
             checkpoint,
             EXAMPLE_SPEC,
         };
+    })();
+
+
+    // ║  模块 39：工作流执行器                                            ║
+    // ║  WorkflowRunner — 按 spec 真实执行 serial/parallel/map/reduce/switch/reuse ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module WorkflowRunner
+     *
+     * WorkflowSpec 负责“描述与排程”，WorkflowRunner 负责“按描述执行”。
+     * 参考 Temporal / GitHub Actions / Airflow 的执行语义：
+     *   - 拓扑层级驱动，serial 层内顺序执行，parallel 层受并发池限制
+     *   - map 扇出、reduce 汇总、switch 按变量跳过未选分支、reuse 先展开模板
+     *   - 每阶段独立 retries + timeout，onError 支持 abort / skip / fallback
+     *   - 暂停门、取消、事件日志、已完成阶段续跑
+     *
+     * 执行器不认识酒馆 API：具体工作通过 handler({ stage, item, index, input, context, signal }) 回调。
+     */
+
+    const WorkflowRunner = (() => {
+
+        function num(value, fallback, min, max) {
+            const parsed = typeof value === 'number' ? value : Number(value);
+            if (!Number.isFinite(parsed)) return fallback;
+            return Math.min(max, Math.max(min, parsed));
+        }
+
+        function create(raw, options) {
+            const opts = options || {};
+            const now = typeof opts.now === 'function' ? opts.now : () => Date.now();
+            const sleep = typeof opts.sleep === 'function' ? opts.sleep : (ms) => new Promise(resolve => setTimeout(resolve, ms));
+            const onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : null;
+
+            const expanded = (typeof WorkflowSpec !== 'undefined')
+                ? WorkflowSpec.expandSpec(raw || {})
+                : { stages: [], defaults: {}, name: '', id: 'workflow' };
+            const validation = (typeof WorkflowSpec !== 'undefined')
+                ? WorkflowSpec.validateSpec(expanded)
+                : { ok: false, errors: ['WorkflowSpec 未加载'], warnings: [], levels: [] };
+            const validationErrors = validation.errors.slice();
+            const spec = validation.spec || expanded;
+            const stages = Array.isArray(spec.stages) ? spec.stages : [];
+            const byId = new Map(stages.map(stage => [stage.id, stage]));
+            const levels = validation.levels || [];
+            const defaults = spec.defaults && typeof spec.defaults === 'object' ? spec.defaults : {};
+            const concurrency = num(defaults.concurrency, 2, 1, 16);
+
+            const ctx = {
+                vars: Object.assign({}, opts.vars || {}),
+                results: Object.assign({}, opts.results || {}),
+                outputs: Object.assign({}, opts.outputs || {}),
+                errors: [],
+                journal: [],
+                currentStage: '',
+                startedAt: 0,
+                endedAt: 0,
+                status: 'ready',
+            };
+            const completed = new Set(Array.isArray(opts.completed) ? opts.completed : []);
+            const skipped = new Set(Array.isArray(opts.skipped) ? opts.skipped : []);
+            let status = 'ready';
+            let paused = false;
+            let cancelled = false;
+            let gateWaiters = [];
+            let controller = null;
+
+            function emit(type, detail) {
+                const entry = Object.assign({ at: now(), type, status }, detail || {});
+                ctx.journal.push(entry);
+                if (ctx.journal.length > 300) ctx.journal.shift();
+                if (onEvent) {
+                    try { onEvent(entry, snapshot()); } catch (_) { /* UI 回调不影响执行 */ }
+                }
+            }
+
+            function releaseGate() {
+                const waiters = gateWaiters;
+                gateWaiters = [];
+                for (const waiter of waiters) {
+                    if (cancelled) waiter.reject(new Error('工作流已取消'));
+                    else waiter.resolve();
+                }
+            }
+
+            function gate() {
+                if (cancelled) return Promise.reject(new Error('工作流已取消'));
+                if (!paused) return Promise.resolve();
+                return new Promise((resolve, reject) => {
+                    gateWaiters.push({ resolve, reject });
+                });
+            }
+
+            function resolveInput(stage) {
+                const input = {};
+                for (const key of stage.inputs || []) {
+                    if (!key) continue;
+                    if (key.charAt(0) === '$') {
+                        const name = key.slice(1);
+                        input[name] = ctx.vars[name];
+                    } else {
+                        input[key] = ctx.results[key] !== undefined
+                            ? ctx.results[key]
+                            : (ctx.outputs[key] !== undefined ? ctx.outputs[key] : null);
+                    }
+                }
+                return input;
+            }
+
+            async function withTimeout(promise, timeoutMs, signal) {
+                const ms = num(timeoutMs, num(defaults.timeoutMs, 120000), 0, 3600000);
+                if (!ms && !signal) return promise;
+                let timer = null;
+                const guards = [];
+                const cleanups = [];
+                if (ms > 0) {
+                    guards.push(new Promise((_, reject) => {
+                        timer = setTimeout(() => reject(new Error(`阶段超时（${ms}ms）`)), ms);
+                    }));
+                }
+                if (signal && typeof signal.addEventListener === 'function') {
+                    guards.push(new Promise((_, reject) => {
+                        const onAbort = () => reject(new Error('工作流已取消'));
+                        signal.addEventListener('abort', onAbort, { once: true });
+                        cleanups.push(() => signal.removeEventListener('abort', onAbort));
+                    }));
+                }
+                try {
+                    return await Promise.race([promise, ...guards]);
+                } finally {
+                    if (timer) clearTimeout(timer);
+                    for (const cleanup of cleanups) cleanup();
+                }
+            }
+
+            async function invoke(handler, stage, extra) {
+                const payload = Object.assign({
+                    stage,
+                    context: ctx,
+                    signal: controller ? controller.signal : null,
+                }, extra || {});
+                const attempts = stage.retries + 1;
+                let lastError = null;
+                for (let attempt = 1; attempt <= attempts; attempt += 1) {
+                    if (cancelled) throw new Error('工作流已取消');
+                    try {
+                        return await withTimeout(
+                            Promise.resolve().then(() => handler(payload)),
+                            stage.timeoutMs,
+                            controller ? controller.signal : null
+                        );
+                    } catch (error) {
+                        lastError = error;
+                        emit('stage-error', { id: stage.id, attempt, message: error.message });
+                        if (attempt >= attempts || cancelled) break;
+                        await sleep(Math.min(2000, 100 * Math.pow(2, attempt - 1)));
+                    }
+                }
+                throw lastError || new Error(`${stage.id} 执行失败`);
+            }
+
+            async function mapLimit(items, limit, worker) {
+                const output = new Array(items.length);
+                let cursor = 0;
+                const size = Math.min(Math.max(1, limit), Math.max(1, items.length));
+                const workers = Array.from({ length: size }, async () => {
+                    while (cursor < items.length && !cancelled) {
+                        const index = cursor;
+                        cursor += 1;
+                        output[index] = await worker(items[index], index);
+                    }
+                });
+                await Promise.all(workers);
+                return output;
+            }
+
+            function storeOutputs(stage, value) {
+                ctx.results[stage.id] = value;
+                ctx.vars[stage.id] = value;
+                for (const name of stage.outputs || []) ctx.outputs[name] = value;
+            }
+
+            async function executeSwitch(stage) {
+                const key = stage.when ? ctx.vars[stage.when] : ctx.results[stage.id];
+                const cases = stage.cases || {};
+                const chosen = Object.prototype.hasOwnProperty.call(cases, key)
+                    ? cases[key]
+                    : cases.$default;
+                ctx.vars[stage.id] = chosen || null;
+                storeOutputs(stage, chosen || null);
+                for (const [branchKey, target] of Object.entries(cases)) {
+                    if (target && target !== chosen) skipped.add(target);
+                }
+                emit('switch', { id: stage.id, key, chosen: chosen || null, skipped: [...skipped] });
+            }
+
+            async function executeStage(stage, handler) {
+                if (status !== 'running') return;
+                if (completed.has(stage.id)) {
+                    emit('skipped', { id: stage.id, reason: 'completed' });
+                    return;
+                }
+                if (skipped.has(stage.id) || stage.enabled === false) {
+                    emit('skipped', { id: stage.id, reason: skipped.has(stage.id) ? 'switch' : 'disabled' });
+                    return;
+                }
+                await gate();
+                ctx.currentStage = stage.id;
+                emit('stage-start', { id: stage.id, name: stage.name, mode: stage.mode });
+
+                try {
+                    if (stage.mode === 'switch') {
+                        await executeSwitch(stage);
+                    } else if (stage.mode === 'map') {
+                        const items = Array.isArray(stage.items)
+                            ? stage.items.slice()
+                            : Array.from(
+                                { length: num(stage.items, 0, 0, 1000) },
+                                (_, index) => index + 1
+                            );
+                        const value = await mapLimit(items, concurrency, (item, index) =>
+                            invoke(handler, stage, { item, index, input: resolveInput(stage) })
+                        );
+                        storeOutputs(stage, value);
+                        emit('stage-done', { id: stage.id, count: value.length });
+                    } else if (stage.mode === 'reduce') {
+                        const items = Array.isArray(ctx.results[stage.from]) ? ctx.results[stage.from] : [];
+                        const input = Object.assign(resolveInput(stage), { items });
+                        const value = await invoke(handler, stage, { input, items });
+                        storeOutputs(stage, value);
+                        emit('stage-done', { id: stage.id, items: items.length });
+                    } else {
+                        const value = await invoke(handler, stage, { input: resolveInput(stage) });
+                        storeOutputs(stage, value);
+                        emit('stage-done', { id: stage.id });
+                    }
+                    completed.add(stage.id);
+                } catch (error) {
+                    ctx.errors.push({ id: stage.id, message: error.message });
+                    emit('stage-failed', { id: stage.id, message: error.message });
+                    if (stage.onError === 'abort') throw error;
+                    if (stage.onError === 'fallback') {
+                        const value = stage.fallback === undefined ? null : stage.fallback;
+                        storeOutputs(stage, value);
+                        completed.add(stage.id);
+                        emit('fallback', { id: stage.id });
+                        return;
+                    }
+                    skipped.add(stage.id);
+                    emit('skipped', { id: stage.id, reason: 'onError=skip' });
+                } finally {
+                    ctx.currentStage = '';
+                }
+            }
+
+            function result() {
+                return {
+                    ok: status === 'done',
+                    status,
+                    specId: spec.id,
+                    specName: spec.name,
+                    results: Object.assign({}, ctx.results),
+                    outputs: Object.assign({}, ctx.outputs),
+                    errors: ctx.errors.slice(),
+                    journal: ctx.journal.slice(),
+                    completed: [...completed],
+                    skipped: [...skipped],
+                    elapsedMs: ctx.endedAt && ctx.startedAt ? ctx.endedAt - ctx.startedAt : 0,
+                    stageCount: stages.length,
+                    validationErrors: validationErrors.slice(),
+                };
+            }
+
+            function snapshot() {
+                const total = Math.max(1, stages.length);
+                return {
+                    valid: validation.ok,
+                    status,
+                    specId: spec.id,
+                    specName: spec.name,
+                    stageCount: stages.length,
+                    currentStage: ctx.currentStage,
+                    completed: [...completed],
+                    skipped: [...skipped],
+                    progress: Math.round((completed.size / total) * 100),
+                    results: Object.keys(ctx.results),
+                    outputs: Object.keys(ctx.outputs),
+                    errors: ctx.errors.slice(-10),
+                    journal: ctx.journal.slice(-30),
+                    paused,
+                    cancelled,
+                    validationErrors: validationErrors.slice(),
+                };
+            }
+
+            const runner = {
+                create,
+                get spec() { return spec; },
+                get status() { return status; },
+                plan() {
+                    return (typeof WorkflowSpec !== 'undefined')
+                        ? WorkflowSpec.buildPlan(expanded)
+                        : { ok: validation.ok, levels, order: [] };
+                },
+                async run(handler, options) {
+                    const runOptions = options || {};
+                    if (!validation.ok) {
+                        status = 'failed';
+                        ctx.status = status;
+                        emit('run-failed', { message: validationErrors.join('；') });
+                        return result();
+                    }
+                    if (typeof handler !== 'function') {
+                        status = 'failed';
+                        ctx.status = status;
+                        emit('run-failed', { message: 'handler 必须是函数' });
+                        return result();
+                    }
+                    if (runOptions.vars) Object.assign(ctx.vars, runOptions.vars);
+                    if (runOptions.results) Object.assign(ctx.results, runOptions.results);
+                    if (runOptions.outputs) Object.assign(ctx.outputs, runOptions.outputs);
+                    if (Array.isArray(runOptions.completed)) {
+                        for (const id of runOptions.completed) completed.add(id);
+                    }
+
+                    status = 'running';
+                    paused = false;
+                    cancelled = false;
+                    ctx.status = status;
+                    ctx.errors = [];
+                    ctx.startedAt = now();
+                    ctx.endedAt = 0;
+                    controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    emit('run-start', { stages: stages.length, completed: completed.size });
+
+                    try {
+                        for (const level of levels) {
+                            if (cancelled) break;
+                            const stageIds = level.filter(id => byId.has(id));
+                            const serial = stageIds.filter(id => {
+                                const mode = byId.get(id).mode;
+                                return mode === 'serial' || mode === 'switch' || mode === 'reduce';
+                            });
+                            const concurrent = stageIds.filter(id => {
+                                const mode = byId.get(id).mode;
+                                return mode !== 'serial' && mode !== 'switch' && mode !== 'reduce';
+                            });
+                            for (const id of serial) {
+                                if (cancelled) break;
+                                await executeStage(byId.get(id), handler);
+                            }
+                            if (concurrent.length > 0 && !cancelled) {
+                                await mapLimit(concurrent, concurrency, id => executeStage(byId.get(id), handler));
+                            }
+                        }
+                        status = cancelled ? 'cancelled' : 'done';
+                    } catch (error) {
+                        status = 'failed';
+                        ctx.errors.push({ id: 'run', message: error.message });
+                        emit('run-failed', { message: error.message });
+                    } finally {
+                        ctx.endedAt = now();
+                        ctx.status = status;
+                        emit('run-end', { status });
+                    }
+                    return result();
+                },
+                pause() {
+                    if (status !== 'running' || paused) return snapshot();
+                    paused = true;
+                    emit('paused');
+                    return snapshot();
+                },
+                resume() {
+                    if (!paused) return snapshot();
+                    paused = false;
+                    emit('resumed');
+                    releaseGate();
+                    return snapshot();
+                },
+                cancel() {
+                    cancelled = true;
+                    paused = false;
+                    if (controller) controller.abort();
+                    releaseGate();
+                    if (status === 'running') emit('cancelled');
+                    return snapshot();
+                },
+                snapshot,
+                reset() {
+                    completed.clear();
+                    skipped.clear();
+                    ctx.vars = {};
+                    ctx.results = {};
+                    ctx.outputs = {};
+                    ctx.errors = [];
+                    ctx.journal = [];
+                    status = 'ready';
+                    paused = false;
+                    cancelled = false;
+                    return snapshot();
+                },
+            };
+            return runner;
+        }
+
+        return { create };
     })();
 
 
@@ -40673,6 +41082,9 @@ ${JSON.stringify(structuredInput, null, 2)}
             this.workflowValidation = null;
             this.workflowPlan = null;
             this.workflowReplay = null;
+            this.workflowRunner = null;
+            this.workflowRun = null;
+            this.workflowRunning = false;
 
             // 互动试玩
             this.playVars = {};
@@ -41611,6 +42023,25 @@ ${JSON.stringify(structuredInput, null, 2)}
                     : `<div class="nc-studio-finding nc-studio-finding--error"><b>失败</b><span>${this._esc(plan.errors.join('；'))}</span></div>`;
             const replayHTML = this.workflowReplay
                 ? `<pre class="nc-studio-pre">${this._esc(JSON.stringify(this.workflowReplay, null, 2))}</pre>` : '';
+            const runnerSnapshot = this.workflowRunner ? this.workflowRunner.snapshot() : null;
+            const runSummary = this.workflowRun ? {
+                status: this.workflowRun.status,
+                stageCount: this.workflowRun.stageCount,
+                completed: this.workflowRun.completed,
+                skipped: this.workflowRun.skipped,
+                errors: this.workflowRun.errors,
+                outputs: Object.keys(this.workflowRun.outputs || {}),
+                elapsedMs: this.workflowRun.elapsedMs,
+            } : null;
+            const runHTML = !runnerSnapshot && !runSummary
+                ? '<div class="nc-studio-empty">点「演练执行」按当前规范跑一遍。</div>'
+                : `
+                    <div class="nc-studio-hint">${runnerSnapshot ? `${this._esc(runnerSnapshot.specName)} · ${this._esc(runnerSnapshot.status)} · ${runnerSnapshot.progress}%` : '未运行'}</div>
+                    <div class="nc-studio-bar"><i style="width:${runnerSnapshot ? runnerSnapshot.progress : 0}%"></i></div>
+                    ${runSummary ? `<pre class="nc-studio-pre">${this._esc(JSON.stringify(runSummary, null, 2))}</pre>` : ''}
+                    ${runnerSnapshot && runnerSnapshot.journal.length > 0
+                        ? `<div class="nc-studio-hint">最近事件：${runnerSnapshot.journal.slice(-6).map(entry => this._esc(entry.type)).join(' → ')}</div>` : ''}
+                `;
 
             return `
                 <div class="nc-studio-grid">
@@ -41624,6 +42055,9 @@ ${JSON.stringify(structuredInput, null, 2)}
                                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-legacy">投影旧版顺序</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-template">存为复用模板</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-checkpoint">断点续跑</button>
+                                <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="workflow-run">演练执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-run-real">用 Agent 执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="workflow-cancel">取消执行</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="workflow-reset">恢复示例</button>
                             </div>
                         </div>
@@ -41638,6 +42072,11 @@ ${JSON.stringify(structuredInput, null, 2)}
                             ${planHTML || '<div class="nc-studio-empty">点「生成计划」查看层级。</div>'}
                         </div>
                         <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">执行器 <span class="nc-studio-hint">${this.workflowRunning ? '运行中' : '空闲'}</span></div>
+                            ${runHTML}
+                            <div class="nc-studio-hint" style="margin-top:8px">演练只调用本地模拟 handler，不发任何模型请求；「用 Agent 执行」会调用已启用的旧版 Agent，需先完成打开面板与预检。</div>
+                        </div>
+                        <div class="nc-studio-card">
                             <div class="nc-studio-card-title">投影 / 续跑结果</div>
                             ${replayHTML || '<div class="nc-studio-empty">点「投影旧版顺序」或「断点续跑」。</div>'}
                         </div>
@@ -41649,6 +42088,9 @@ ${JSON.stringify(structuredInput, null, 2)}
                                 <li><b>map / reduce</b>：对 items 扇出，再由 reduce 汇总。</li>
                                 <li><b>reuse</b>：template 引用模板，bindings 覆盖 agent/model。</li>
                                 <li><b>checkpoint</b>：已完成 id 决定下一批可执行阶段。</li>
+                                <li><b>switch</b>：按 when 变量选 cases 对应分支，其余分支自动跳过。</li>
+                                <li><b>retries / timeoutMs / onError</b>：每阶段独立重试与超时，失败按 abort / skip / fallback 处理。</li>
+                                <li><b>concurrency</b>：并行阶段与 map 扇出共享 defaults.concurrency 并发池。</li>
                             </ul>
                         </div>
                     </div>
@@ -42120,6 +42562,70 @@ ${JSON.stringify(structuredInput, null, 2)}
             `;
         }
 
+        async _runWorkflow(kind) {
+            if (typeof WorkflowRunner === 'undefined') {
+                this._notify('工作流执行器未加载', 'bad');
+                return;
+            }
+            if (this.workflowRunning) {
+                this._notify('已有工作流正在执行', 'warn');
+                return;
+            }
+            const parsed = this._parseWorkflow();
+            if (!parsed) return;
+            if (kind === 'real' && typeof window !== 'undefined'
+                && !window.confirm('用真实 Agent 执行当前规范？这会发起模型请求并可能修改状态书。')) {
+                return;
+            }
+            this.workflowRunner = WorkflowRunner.create(parsed, {
+                onEvent: () => {
+                    if (this.root && this.tab === 'workflow') this._render();
+                },
+            });
+            this.workflowRun = null;
+            this.workflowRunning = true;
+            this._render();
+
+            const handler = kind === 'real'
+                ? async ({ stage }) => this._invokeSpecAgent(stage)
+                : async ({ stage, item, index }) => {
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                    return item === undefined ? `${stage.id}@${index}` : `${stage.id}#${item}`;
+                };
+
+            try {
+                const result = await this.workflowRunner.run(handler);
+                this.workflowRun = result;
+                this._notify(result.ok ? '工作流执行完成' : `工作流未完成：${result.status}`, result.ok ? 'ok' : 'bad');
+            } catch (error) {
+                this.workflowRun = { status: 'failed', errors: [{ message: error.message }], journal: [] };
+                this._notify(`执行失败：${error.message}`, 'bad');
+            } finally {
+                this.workflowRunning = false;
+                this._render();
+            }
+        }
+
+        async _invokeSpecAgent(stage) {
+            const agentKey = stage.agent || (stage.bindings && stage.bindings.agent);
+            if (!agentKey || typeof CONFIG === 'undefined' || !CONFIG.AGENTS || !CONFIG.AGENTS[agentKey]) {
+                return { skipped: true, reason: '未绑定可用 Agent' };
+            }
+            if (typeof Workflow === 'undefined' || typeof WORKFLOW_STATE === 'undefined') {
+                return { skipped: true, reason: '旧版工作流不可用' };
+            }
+            const enabled = WORKFLOW_STATE.enabledAgents || [];
+            if (enabled.length > 0 && !enabled.includes(agentKey)) {
+                return { skipped: true, reason: 'Agent 未启用', agent: agentKey };
+            }
+            if (!WORKFLOW_STATE.outputs || typeof WORKFLOW_STATE.outputs !== 'object') WORKFLOW_STATE.outputs = {};
+            await Workflow._executeAgentByRole(agentKey, false, {
+                userInput: WORKFLOW_STATE.currentUserInput || '',
+                isParallel: false,
+            });
+            return WORKFLOW_STATE.outputs[agentKey] !== undefined ? WORKFLOW_STATE.outputs[agentKey] : { agent: agentKey };
+        }
+
         _parseWorkflow() {
             const element = this.root ? this.root.querySelector('#nc-workflow-text') : null;
             if (element) this.workflowText = element.value;
@@ -42366,7 +42872,18 @@ ${JSON.stringify(structuredInput, null, 2)}
                 this.workflowValidation = null;
                 this.workflowPlan = null;
                 this.workflowReplay = null;
+                this.workflowRunner = null;
+                this.workflowRun = null;
                 this._render();
+            } else if (action === 'workflow-run') {
+                this._runWorkflow('dry');
+            } else if (action === 'workflow-run-real') {
+                this._runWorkflow('real');
+            } else if (action === 'workflow-cancel') {
+                if (this.workflowRunner) {
+                    this.workflowRunner.cancel();
+                    this._render();
+                }
             } else if (action === 'machine-send') {
                 if (this.machine) this.machine.send({ type: target.getAttribute('data-event') });
             } else if (action === 'machine-start') {
@@ -42836,6 +43353,15 @@ ${JSON.stringify(structuredInput, null, 2)}
 
         /** 工作流 DAG 规范 */
         workflow: (typeof WorkflowSpec !== 'undefined') ? WorkflowSpec : null,
+
+        /** 按 DAG 规范执行的引擎（串并行 / map-reduce / switch / reuse） */
+        workflowRunner: (typeof WorkflowRunner !== 'undefined') ? WorkflowRunner : null,
+
+        /** 创建一条可暂停、可取消、可续跑的工作流执行器 */
+        createWorkflowRunner: (spec, options) => {
+            if (typeof WorkflowRunner === 'undefined') return null;
+            return WorkflowRunner.create(spec, options);
+        },
 
         /** 轻量状态机 */
         stateMachine: (typeof StateMachine !== 'undefined') ? StateMachine : null,

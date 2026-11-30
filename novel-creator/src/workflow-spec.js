@@ -56,6 +56,8 @@
                 cases: record(source.cases),
                 template: str(source.template),
                 bindings: record(source.bindings),
+                when: str(source.when),
+                fallback: source.fallback === undefined ? null : source.fallback,
                 retries: num(source.retries, 0, 0, 5),
                 timeoutMs: num(source.timeoutMs, 120000, 1000, 3600000),
                 onError: ['abort', 'skip', 'fallback'].includes(source.onError) ? source.onError : 'abort',

@@ -46,6 +46,9 @@
             this.workflowValidation = null;
             this.workflowPlan = null;
             this.workflowReplay = null;
+            this.workflowRunner = null;
+            this.workflowRun = null;
+            this.workflowRunning = false;
 
             // 互动试玩
             this.playVars = {};
@@ -984,6 +987,25 @@
                     : `<div class="nc-studio-finding nc-studio-finding--error"><b>失败</b><span>${this._esc(plan.errors.join('；'))}</span></div>`;
             const replayHTML = this.workflowReplay
                 ? `<pre class="nc-studio-pre">${this._esc(JSON.stringify(this.workflowReplay, null, 2))}</pre>` : '';
+            const runnerSnapshot = this.workflowRunner ? this.workflowRunner.snapshot() : null;
+            const runSummary = this.workflowRun ? {
+                status: this.workflowRun.status,
+                stageCount: this.workflowRun.stageCount,
+                completed: this.workflowRun.completed,
+                skipped: this.workflowRun.skipped,
+                errors: this.workflowRun.errors,
+                outputs: Object.keys(this.workflowRun.outputs || {}),
+                elapsedMs: this.workflowRun.elapsedMs,
+            } : null;
+            const runHTML = !runnerSnapshot && !runSummary
+                ? '<div class="nc-studio-empty">点「演练执行」按当前规范跑一遍。</div>'
+                : `
+                    <div class="nc-studio-hint">${runnerSnapshot ? `${this._esc(runnerSnapshot.specName)} · ${this._esc(runnerSnapshot.status)} · ${runnerSnapshot.progress}%` : '未运行'}</div>
+                    <div class="nc-studio-bar"><i style="width:${runnerSnapshot ? runnerSnapshot.progress : 0}%"></i></div>
+                    ${runSummary ? `<pre class="nc-studio-pre">${this._esc(JSON.stringify(runSummary, null, 2))}</pre>` : ''}
+                    ${runnerSnapshot && runnerSnapshot.journal.length > 0
+                        ? `<div class="nc-studio-hint">最近事件：${runnerSnapshot.journal.slice(-6).map(entry => this._esc(entry.type)).join(' → ')}</div>` : ''}
+                `;
 
             return `
                 <div class="nc-studio-grid">
@@ -997,6 +1019,9 @@
                                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-legacy">投影旧版顺序</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-template">存为复用模板</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-checkpoint">断点续跑</button>
+                                <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="workflow-run">演练执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="workflow-run-real">用 Agent 执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="workflow-cancel">取消执行</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="workflow-reset">恢复示例</button>
                             </div>
                         </div>
@@ -1011,6 +1036,11 @@
                             ${planHTML || '<div class="nc-studio-empty">点「生成计划」查看层级。</div>'}
                         </div>
                         <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">执行器 <span class="nc-studio-hint">${this.workflowRunning ? '运行中' : '空闲'}</span></div>
+                            ${runHTML}
+                            <div class="nc-studio-hint" style="margin-top:8px">演练只调用本地模拟 handler，不发任何模型请求；「用 Agent 执行」会调用已启用的旧版 Agent，需先完成打开面板与预检。</div>
+                        </div>
+                        <div class="nc-studio-card">
                             <div class="nc-studio-card-title">投影 / 续跑结果</div>
                             ${replayHTML || '<div class="nc-studio-empty">点「投影旧版顺序」或「断点续跑」。</div>'}
                         </div>
@@ -1022,6 +1052,9 @@
                                 <li><b>map / reduce</b>：对 items 扇出，再由 reduce 汇总。</li>
                                 <li><b>reuse</b>：template 引用模板，bindings 覆盖 agent/model。</li>
                                 <li><b>checkpoint</b>：已完成 id 决定下一批可执行阶段。</li>
+                                <li><b>switch</b>：按 when 变量选 cases 对应分支，其余分支自动跳过。</li>
+                                <li><b>retries / timeoutMs / onError</b>：每阶段独立重试与超时，失败按 abort / skip / fallback 处理。</li>
+                                <li><b>concurrency</b>：并行阶段与 map 扇出共享 defaults.concurrency 并发池。</li>
                             </ul>
                         </div>
                     </div>
@@ -1493,6 +1526,70 @@
             `;
         }
 
+        async _runWorkflow(kind) {
+            if (typeof WorkflowRunner === 'undefined') {
+                this._notify('工作流执行器未加载', 'bad');
+                return;
+            }
+            if (this.workflowRunning) {
+                this._notify('已有工作流正在执行', 'warn');
+                return;
+            }
+            const parsed = this._parseWorkflow();
+            if (!parsed) return;
+            if (kind === 'real' && typeof window !== 'undefined'
+                && !window.confirm('用真实 Agent 执行当前规范？这会发起模型请求并可能修改状态书。')) {
+                return;
+            }
+            this.workflowRunner = WorkflowRunner.create(parsed, {
+                onEvent: () => {
+                    if (this.root && this.tab === 'workflow') this._render();
+                },
+            });
+            this.workflowRun = null;
+            this.workflowRunning = true;
+            this._render();
+
+            const handler = kind === 'real'
+                ? async ({ stage }) => this._invokeSpecAgent(stage)
+                : async ({ stage, item, index }) => {
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                    return item === undefined ? `${stage.id}@${index}` : `${stage.id}#${item}`;
+                };
+
+            try {
+                const result = await this.workflowRunner.run(handler);
+                this.workflowRun = result;
+                this._notify(result.ok ? '工作流执行完成' : `工作流未完成：${result.status}`, result.ok ? 'ok' : 'bad');
+            } catch (error) {
+                this.workflowRun = { status: 'failed', errors: [{ message: error.message }], journal: [] };
+                this._notify(`执行失败：${error.message}`, 'bad');
+            } finally {
+                this.workflowRunning = false;
+                this._render();
+            }
+        }
+
+        async _invokeSpecAgent(stage) {
+            const agentKey = stage.agent || (stage.bindings && stage.bindings.agent);
+            if (!agentKey || typeof CONFIG === 'undefined' || !CONFIG.AGENTS || !CONFIG.AGENTS[agentKey]) {
+                return { skipped: true, reason: '未绑定可用 Agent' };
+            }
+            if (typeof Workflow === 'undefined' || typeof WORKFLOW_STATE === 'undefined') {
+                return { skipped: true, reason: '旧版工作流不可用' };
+            }
+            const enabled = WORKFLOW_STATE.enabledAgents || [];
+            if (enabled.length > 0 && !enabled.includes(agentKey)) {
+                return { skipped: true, reason: 'Agent 未启用', agent: agentKey };
+            }
+            if (!WORKFLOW_STATE.outputs || typeof WORKFLOW_STATE.outputs !== 'object') WORKFLOW_STATE.outputs = {};
+            await Workflow._executeAgentByRole(agentKey, false, {
+                userInput: WORKFLOW_STATE.currentUserInput || '',
+                isParallel: false,
+            });
+            return WORKFLOW_STATE.outputs[agentKey] !== undefined ? WORKFLOW_STATE.outputs[agentKey] : { agent: agentKey };
+        }
+
         _parseWorkflow() {
             const element = this.root ? this.root.querySelector('#nc-workflow-text') : null;
             if (element) this.workflowText = element.value;
@@ -1739,7 +1836,18 @@
                 this.workflowValidation = null;
                 this.workflowPlan = null;
                 this.workflowReplay = null;
+                this.workflowRunner = null;
+                this.workflowRun = null;
                 this._render();
+            } else if (action === 'workflow-run') {
+                this._runWorkflow('dry');
+            } else if (action === 'workflow-run-real') {
+                this._runWorkflow('real');
+            } else if (action === 'workflow-cancel') {
+                if (this.workflowRunner) {
+                    this.workflowRunner.cancel();
+                    this._render();
+                }
             } else if (action === 'machine-send') {
                 if (this.machine) this.machine.send({ type: target.getAttribute('data-event') });
             } else if (action === 'machine-start') {

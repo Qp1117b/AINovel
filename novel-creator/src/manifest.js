@@ -54,6 +54,7 @@ const MODULE_ORDER = [
     'history-ui.js',
     'workflow.js',
     'workflow-spec.js',     // 工作流 DAG / 串并行 / map-reduce / 复用模板
+    'workflow-runner.js',   // 按 spec 执行：重试 / 超时 / 并发池 / 分支 / 续跑
     'state-machine.js',     // 脱离酒馆的轻量状态机（XState 风格）
     'execution-control.js', // 状态机桥接 / 阶段事件 / 暂停门 / 断点续跑
     'studio.js',            // 专业工作室面板（六形态 / 要素 / 角色卡 / 资源 / 画布 / 工作流 / 状态机 / 体检）

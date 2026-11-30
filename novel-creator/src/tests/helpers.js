@@ -44,6 +44,7 @@ function loadModules(files, extra) {
             BookExport: typeof BookExport !== 'undefined' ? BookExport : null,
             CharacterCards: typeof CharacterCards !== 'undefined' ? CharacterCards : null,
             WorkflowSpec: typeof WorkflowSpec !== 'undefined' ? WorkflowSpec : null,
+            WorkflowRunner: typeof WorkflowRunner !== 'undefined' ? WorkflowRunner : null,
             StateMachine: typeof StateMachine !== 'undefined' ? StateMachine : null,
             ExecutionControl: typeof ExecutionControl !== 'undefined' ? ExecutionControl : null,
             CanvasTools: typeof CanvasTools !== 'undefined' ? CanvasTools : null,
