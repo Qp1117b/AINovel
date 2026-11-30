@@ -40,6 +40,7 @@
             // 角色卡
             this.cards = (typeof CharacterCards !== 'undefined') ? CharacterCards.loadCards() : [];
             this.cardDraft = this.cards.length > 0 ? CharacterCards.normalizeCard(this.cards[0]) : CharacterCards.defaultCard('新角色');
+            this.cardFunctionTest = null;
 
             // 工作流规范
             this.workflowText = JSON.stringify((typeof WorkflowSpec !== 'undefined') ? WorkflowSpec.EXAMPLE_SPEC : {}, null, 2);
@@ -535,6 +536,52 @@
 
         // ==================== 角色卡 ====================
 
+        _applyCardFnEdit(el) {
+            const card = CharacterCards.normalizeCard(this.cardDraft);
+            const index = Number(el.getAttribute('data-card-fn'));
+            const field = el.getAttribute('data-fn-field');
+            const fn = card.nc_profile.functions[index];
+            if (!fn) return;
+            if (field === 'enabled' || field === 'once') fn[field] = Boolean(el.checked);
+            else if (field === 'priority') fn.priority = Number(el.value);
+            else if (field === 'payload') {
+                const key = { injectPrompt: 'text', setVariable: 'name', callTool: 'tool', emitEvent: 'event' }[fn.action] || 'text';
+                fn.payload = Object.assign({}, fn.payload, { [key]: el.value });
+            } else fn[field] = el.value;
+            this.cardDraft = card;
+            this.cardFunctionTest = null;
+        }
+
+        _testCardFunctions() {
+            if (typeof CharacterCards === 'undefined') return;
+            const card = CharacterCards.normalizeCard(this.cardDraft);
+            const initial = CharacterCards.toGameState([card]).variables;
+            const results = {};
+            for (const trigger of CharacterCards.TRIGGERS) {
+                const context = {
+                    variables: Object.assign({}, initial),
+                    events: [],
+                    toolCalls: [],
+                    executed: [],
+                    trace: [],
+                    errors: [],
+                };
+                CharacterCards.applyFunction(card, trigger.value, context);
+                results[trigger.value] = {
+                    prompt: context.prompt,
+                    variables: context.variables,
+                    events: context.events,
+                    toolCalls: context.toolCalls,
+                    trace: context.trace,
+                    errors: context.errors,
+                };
+            }
+            this.cardFunctionTest = results;
+            this._render();
+            const errors = Object.values(results).reduce((sum, item) => sum + item.errors.length, 0);
+            this._notify(errors > 0 ? `试运行完成，${errors} 条错误` : '函数试运行完成', errors > 0 ? 'warn' : 'ok');
+        }
+
         _renderCards() {
             if (typeof CharacterCards === 'undefined') {
                 return '<div class="nc-studio-empty">角色卡模块未加载</div>';
@@ -558,6 +605,9 @@
                     <td><select class="nc-studio-select" data-card-fn="${index}" data-fn-field="trigger">${CharacterCards.TRIGGERS.map(item => `<option value="${item.value}" ${fn.trigger === item.value ? 'selected' : ''}>${this._esc(item.label)}</option>`).join('')}</select></td>
                     <td><select class="nc-studio-select" data-card-fn="${index}" data-fn-field="action">${CharacterCards.ACTIONS.map(item => `<option value="${item.value}" ${fn.action === item.value ? 'selected' : ''}>${this._esc(item.label)}</option>`).join('')}</select></td>
                     <td><input class="nc-studio-input" value="${this._esc(fn.payload.text || fn.payload.name || fn.payload.tool || fn.payload.event || '')}" data-card-fn="${index}" data-fn-field="payload"></td>
+                    <td><input class="nc-studio-input" value="${this._esc(fn.when)}" placeholder="hp > 10" data-card-fn="${index}" data-fn-field="when"></td>
+                    <td><input class="nc-studio-input nc-studio-num" type="number" min="0" max="100" value="${fn.priority}" data-card-fn="${index}" data-fn-field="priority"></td>
+                    <td><input type="checkbox" data-card-fn="${index}" data-fn-field="once" ${fn.once ? 'checked' : ''}></td>
                     <td><input type="checkbox" data-card-fn="${index}" data-fn-field="enabled" ${fn.enabled ? 'checked' : ''}></td>
                     <td><button class="nc-btn nc-btn-xs nc-btn-danger" data-action="card-remove-fn" data-index="${index}">✕</button></td>
                 </tr>
@@ -608,8 +658,8 @@
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">自定义函数 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="card-add-fn">➕ 添加函数</button></div>
                             <div class="nc-studio-table-wrap"><table class="nc-studio-table">
-                                <thead><tr><th>ID</th><th>触发器</th><th>动作</th><th>载荷值</th><th>启用</th><th></th></tr></thead>
-                                <tbody>${fnRows || '<tr><td colspan="6" class="nc-studio-empty">还没有函数；可以注入提示词、写变量、发事件、调工具</td></tr>'}</tbody>
+                                <thead><tr><th>ID</th><th>触发器</th><th>动作</th><th>载荷值</th><th>条件</th><th>优先级</th><th>一次性</th><th>启用</th><th></th></tr></thead>
+                                <tbody>${fnRows || '<tr><td colspan="9" class="nc-studio-empty">还没有函数；可以注入提示词、写变量、发事件、调工具</td></tr>'}</tbody>
                             </table></div>
                             <div class="nc-studio-hint" style="margin-top:8px">接口契约：${this._esc(CharacterCards.INTERFACE.version)} · ${CharacterCards.INTERFACE.methods.map(method => this._esc(method.name)).join(' / ')}</div>
                         </div>
@@ -623,8 +673,17 @@
                             </div>
                         </div>
                         <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">函数试运行 <span class="nc-studio-hint">条件 / 插值 / 事件 / 工具调用</span></div>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="card-test-fn">▶ 试运行全部触发器</button>
+                            </div>
+                            ${this.cardFunctionTest
+                                ? `<pre class="nc-studio-pre">${this._esc(JSON.stringify(this.cardFunctionTest, null, 2))}</pre>`
+                                : '<div class="nc-studio-hint" style="margin-top:8px">用角色卡初始变量跑一遍五个触发器，查看提示词、变量变化、事件与工具调用。</div>'}
+                        </div>
+                        <div class="nc-studio-card">
                             <div class="nc-studio-card-title">注入上下文预览</div>
-                            <pre class="nc-studio-pre">${this._esc(context.snippet)}${context.functions.length ? `\n\n函数：${context.functions.map(fn => `${fn.trigger}/${fn.action}`).join('、')}` : ''}</pre>
+                            <pre class="nc-studio-pre">${this._esc(context.snippet)}${context.functions.length ? `\n\n函数：${context.functions.map(fn => `${fn.trigger}/${fn.action}${fn.when ? ` · ${fn.when}` : ''}`).join('、')}` : ''}</pre>
                         </div>
                     </div>
                 </div>
@@ -1787,6 +1846,9 @@
                     trigger: 'onEnter',
                     action: 'injectPrompt',
                     payload: { text: '' },
+                    when: '',
+                    priority: 50,
+                    once: false,
                     enabled: true,
                 });
                 this.cardDraft = card;
@@ -1797,6 +1859,8 @@
                 card.nc_profile.functions.splice(index, 1);
                 this.cardDraft = card;
                 this._render();
+            } else if (action === 'card-test-fn') {
+                this._testCardFunctions();
             } else if (action === 'card-validate') {
                 const validation = CharacterCards.validateCard(this.cardDraft);
                 this._notify(validation.ok ? '角色卡规范校验通过' : `有 ${validation.errors.length} 个错误`, validation.ok ? 'ok' : 'bad');
@@ -2004,6 +2068,10 @@
 
         _onChange(event) {
             const el = event.target;
+            if (el.hasAttribute('data-card-fn')) {
+                this._applyCardFnEdit(el);
+                return;
+            }
             if (el.hasAttribute('data-export-toggle')) {
                 this.exportOptions[el.getAttribute('data-export-toggle')] = Boolean(el.checked);
                 return;
@@ -2081,18 +2149,7 @@
                 return;
             }
             if (el.hasAttribute('data-card-fn')) {
-                const card = CharacterCards.normalizeCard(this.cardDraft);
-                const index = Number(el.getAttribute('data-card-fn'));
-                const field = el.getAttribute('data-fn-field');
-                const fn = card.nc_profile.functions[index];
-                if (fn) {
-                    if (field === 'enabled') fn.enabled = Boolean(el.checked);
-                    else if (field === 'payload') {
-                        const key = { injectPrompt: 'text', setVariable: 'name', callTool: 'tool', emitEvent: 'event' }[fn.action] || 'text';
-                        fn.payload = Object.assign({}, fn.payload, { [key]: el.value });
-                    } else fn[field] = el.value;
-                }
-                this.cardDraft = card;
+                this._applyCardFnEdit(el);
                 return;
             }
             if (el.hasAttribute('data-action') && el.getAttribute('data-action') === 'priority') {

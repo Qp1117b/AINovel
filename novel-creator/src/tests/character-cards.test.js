@@ -32,7 +32,7 @@ test('默认卡遵循 chara_card_v2 规范并带自定义档案', () => {
     assert.deepEqual(card.nc_profile.bindings, []);
     assert.deepEqual(card.nc_profile.functions, []);
     assert.equal(card.nc_profile.voice.volume, 0.9);
-    assert.equal(C.INTERFACE.version, '1.0');
+    assert.equal(C.INTERFACE.version, '1.1');
     assert.ok(C.INTERFACE.methods.length >= 6);
 });
 
