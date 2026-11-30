@@ -2351,6 +2351,12 @@
         .nc-studio-gate.pass { background:rgba(16,185,129,.15); color:#7ee2b8; }
         .nc-studio-gate.blocked { background:rgba(231,76,60,.15); color:#ff9a9a; }
         .nc-studio-gate .nc-studio-hint { display:block; margin-top:5px; font-weight:400; line-height:1.6; }
+        .nc-studio-repair-stage { margin-bottom:10px; border-left:2px solid #667eea; padding-left:10px; }
+        .nc-studio-repair-stage-head { display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:5px; }
+        .nc-studio-repair-stage-head b { color:#cfd6ff; }
+        .nc-studio-repair-task { display:flex; align-items:flex-start; gap:8px; padding:6px 8px; margin-bottom:4px; border-radius:6px; background:rgba(255,255,255,.04); font-size:11px; }
+        .nc-studio-repair-task--p1 { background:rgba(231,76,60,.1); }
+        .nc-studio-repair-task--p2 { background:rgba(243,156,18,.08); }
 
         .nc-studio-table-wrap { overflow:auto; max-height:420px; border:1px solid rgba(255,255,255,.08); border-radius:8px; }
         .nc-studio-table { width:100%; border-collapse:collapse; font-size:11px; }

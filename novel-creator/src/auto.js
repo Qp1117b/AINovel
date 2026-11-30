@@ -3215,6 +3215,115 @@
             return `${report.score} 分 · ${report.grade}${top ? ` · ${top.message}` : ' · 无突出问题'}`;
         }
 
+        // ==================== 可编排的补齐计划 ====================
+
+        const REPAIR_STAGES = [
+            { id: 'structure', label: '先修结构', mode: 'serial' },
+            { id: 'content', label: '并行补内容', mode: 'parallel' },
+            { id: 'media', label: '并行补素材', mode: 'parallel' },
+            { id: 'review', label: '复跑门禁', mode: 'serial' },
+        ];
+
+        const STRUCTURE_CHECKS = new Set([
+            'scenes', 'mainline', 'structure', 'choices', 'choice-density',
+            'variables', 'endings', 'conditions', 'titles',
+        ]);
+        const MEDIA_CHECKS = new Set([
+            'images', 'media', 'captions', 'backgrounds', 'standings',
+            'bgm', 'voice', 'shots', 'visuals', 'audio',
+        ]);
+
+        function repairStageOf(checkId) {
+            if (checkId === 'score' || checkId === 'status' || checkId === 'review') return 'review';
+            if (STRUCTURE_CHECKS.has(checkId)) return 'structure';
+            if (MEDIA_CHECKS.has(checkId)) return 'media';
+            return 'content';
+        }
+
+        function repairAcceptance(audit, checkId, reason) {
+            const target = audit.target || {};
+            const coverage = `${Math.round((target.mediaCoverage || 0) * 100)}%`;
+            if (checkId === 'body') return `正文 ≥ ${target.bodyChars} 字`;
+            if (['images', 'media', 'visuals'].includes(checkId)) return `图片覆盖 ≥ ${coverage}`;
+            if (['backgrounds', 'standings'].includes(checkId)) return `背景/立绘覆盖 ≥ ${coverage}`;
+            if (['shots', 'scenes'].includes(checkId)) return `镜头/场景 ≥ ${target.shots}`;
+            if (checkId === 'choices') return '每个选择都有 choice 边与可见后果';
+            if (checkId === 'choice-density') return '至少每 4 个场景有 1 个选择';
+            if (checkId === 'variables') return '至少 1 个状态变量被选择改变';
+            if (checkId === 'endings') return '至少 1 个可到达的终止场景';
+            if (checkId === 'conditions') return '至少 1 条条件分支';
+            if (checkId === 'dialogue') return '引号对白占比 ≥ 18%';
+            if (checkId === 'subtitle-rate') return '字幕 ≤ 10 字/秒';
+            if (checkId === 'density') return '每场景 ≥ 60 字可交互内容';
+            if (checkId === 'placeholder') return '占位文本为 0 处';
+            if (checkId === 'rhythm') return '平均句长 ≤ 50 字，长句占比 ≤ 30%';
+            if (checkId === 'repetition') return '完全重复句占比 ≤ 8%';
+            return reason ? reason.detail : '';
+        }
+
+        /**
+         * 把门禁未通过项折叠成可编排的补齐路径：
+         * 结构串行 → 内容/素材并行 → 复跑门禁。
+         * 输出是计划，不自动改写内容。
+         */
+        function buildFormatRepairPlan(audit, item) {
+            if (!audit || !item) return null;
+            const tasks = (item.reasons || [])
+                .filter((reason) => reason.checkId !== 'score' && reason.checkId !== 'status')
+                .map((reason) => {
+                    const stage = repairStageOf(reason.checkId);
+                    return {
+                        id: `${audit.format}:${reason.checkId}`,
+                        checkId: reason.checkId,
+                        title: reason.label,
+                        stage,
+                        priority: priorityOf(reason),
+                        action: reason.repair,
+                        acceptance: repairAcceptance(audit, reason.checkId, reason),
+                        parallel: stage === 'content' || stage === 'media',
+                    };
+                });
+            if (!item.passed || tasks.length > 0) {
+                tasks.push({
+                    id: `${audit.format}:review`,
+                    checkId: 'review',
+                    title: '复跑门禁',
+                    stage: 'review',
+                    priority: item.passed ? 2 : 1,
+                    action: '补齐后重新审校该形态；只有分数与状态同时达到门槛才导出正式版。',
+                    acceptance: `≥ ${item.minScore} 分 · ${item.allowedStatuses.join(' / ')}`,
+                    parallel: false,
+                });
+            }
+            const stages = REPAIR_STAGES
+                .map((stage) => Object.assign({}, stage, { tasks: tasks.filter((task) => task.stage === stage.id) }))
+                .filter((stage) => stage.tasks.length > 0);
+            const summary = stages.length === 0
+                ? '当前形态已通过门禁，无需补齐。'
+                : stages.map((stage) => `${stage.label}${stage.mode === 'parallel' ? ' ∥' : ''}`).join(' → ');
+            const criticalPath = tasks.filter((task) => task.priority === 1).map((task) => task.id);
+            for (const task of tasks) {
+                if (task.checkId === 'review' && !criticalPath.includes(task.id)) criticalPath.push(task.id);
+            }
+            return {
+                format: audit.format,
+                formatName: audit.name,
+                score: item.score,
+                minScore: item.minScore,
+                allowedStatuses: item.allowedStatuses.slice(),
+                passed: item.passed,
+                summary,
+                target: {
+                    bodyChars: (audit.target || {}).bodyChars || 0,
+                    mediaCoverage: (audit.target || {}).mediaCoverage || 0,
+                    shots: (audit.target || {}).shots || 0,
+                },
+                stages,
+                tasks,
+                criticalPath,
+            };
+        }
+
         // ==================== 持久化 ====================
 
         function loadProfiles() {
@@ -3280,6 +3389,8 @@
             auditStatusLabel,
             evaluateFormatGate,
             qualitySummary,
+            REPAIR_STAGES,
+            buildFormatRepairPlan,
             loadProfiles,
             saveProfiles,
             snapshotForChapter,
@@ -3797,6 +3908,130 @@
             evaluate,
             alignmentMatrix,
             repairPlan,
+        };
+    })();
+
+
+    // ║  模块 34：长篇上下文预算装配                                       ║
+    // ║  ContextBudget — 按 priority 装配提示词 / 必保段截断 / 可解释报告   ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module ContextBudget
+     * 参考主流长上下文装配方案：按优先级占用预算，必保段装不下时截断而不是丢弃，
+     * 每一段都报告原始 token / 实际 token / 是否截断 / 是否被丢弃。
+     *
+     * 这里的 token 是确定性估算（CJK 1 字 ≈ 1 token，ASCII ≈ 4 字符/token），
+     * 不依赖 gpt-tokenizer；真实模型调用方可用自己的计数器替换 estimateTokens。
+     */
+
+    const ContextBudget = (() => {
+        function str(value) {
+            return typeof value === 'string' ? value : (value === undefined || value === null ? '' : String(value));
+        }
+
+        function estimateTokens(text) {
+            const source = str(text);
+            if (source.length === 0) return 0;
+            let tokens = 0;
+            for (const char of source) {
+                tokens += /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(char) ? 1 : 1 / 4;
+            }
+            return Math.ceil(tokens);
+        }
+
+        function truncateToTokens(text, budget) {
+            if (budget <= 0) return '';
+            const source = str(text);
+            if (estimateTokens(source) <= budget) return source;
+            let low = 0;
+            let high = source.length;
+            while (low < high) {
+                const mid = Math.ceil((low + high) / 2);
+                if (estimateTokens(source.slice(0, mid)) <= budget) low = mid;
+                else high = mid - 1;
+            }
+            return source.slice(0, Math.max(0, low));
+        }
+
+        function normalizeSection(raw, index) {
+            const source = raw && typeof raw === 'object' ? raw : {};
+            const priority = typeof source.priority === 'number' && Number.isFinite(source.priority)
+                ? source.priority
+                : (index + 1) * 10;
+            return {
+                id: str(source.id) || `section-${index + 1}`,
+                priority,
+                content: str(source.content),
+                required: source.required === true,
+            };
+        }
+
+        /**
+         * 装配上下文。
+         * @param {Array} sections [{id, priority, content, required}]
+         * @param {number} budgetTokens 预算（token）
+         */
+        function assemble(sections, budgetTokens) {
+            const budget = Math.max(0, Math.floor(Number(budgetTokens) || 0));
+            const ordered = (Array.isArray(sections) ? sections : [])
+                .map(normalizeSection)
+                .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+            const separatorCost = estimateTokens('\n\n');
+            const parts = [];
+            const reports = [];
+            let remaining = budget;
+
+            for (const section of ordered) {
+                const originalTokens = estimateTokens(section.content);
+                if (originalTokens === 0) continue;
+                const sep = parts.length > 0 ? separatorCost : 0;
+                if (originalTokens + sep <= remaining) {
+                    parts.push(section.content);
+                    remaining -= originalTokens + sep;
+                    reports.push({
+                        id: section.id, priority: section.priority, required: section.required,
+                        included: true, originalTokens, tokens: originalTokens, truncated: false,
+                    });
+                    continue;
+                }
+                if (section.required) {
+                    const room = remaining - (parts.length > 0 ? separatorCost : 0);
+                    if (room > 0) {
+                        const clipped = truncateToTokens(section.content, room);
+                        const tokens = estimateTokens(clipped);
+                        parts.push(clipped);
+                        remaining = Math.max(0, remaining - (parts.length > 0 ? separatorCost : 0) - tokens);
+                        reports.push({
+                            id: section.id, priority: section.priority, required: true,
+                            included: true, originalTokens, tokens, truncated: true,
+                        });
+                        continue;
+                    }
+                }
+                reports.push({
+                    id: section.id, priority: section.priority, required: section.required,
+                    included: false, originalTokens, tokens: 0, truncated: false,
+                });
+            }
+
+            return {
+                text: parts.join('\n\n'),
+                report: {
+                    budget,
+                    used: estimateTokens(parts.join('\n\n')),
+                    sections: reports,
+                    dropped: reports.filter(report => !report.included).map(report => report.id),
+                    truncated: reports.filter(report => report.truncated).map(report => report.id),
+                },
+            };
+        }
+
+        return {
+            estimateTokens,
+            truncateToTokens,
+            normalizeSection,
+            assemble,
         };
     })();
 
@@ -10236,6 +10471,12 @@
         .nc-studio-gate.pass { background:rgba(16,185,129,.15); color:#7ee2b8; }
         .nc-studio-gate.blocked { background:rgba(231,76,60,.15); color:#ff9a9a; }
         .nc-studio-gate .nc-studio-hint { display:block; margin-top:5px; font-weight:400; line-height:1.6; }
+        .nc-studio-repair-stage { margin-bottom:10px; border-left:2px solid #667eea; padding-left:10px; }
+        .nc-studio-repair-stage-head { display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:5px; }
+        .nc-studio-repair-stage-head b { color:#cfd6ff; }
+        .nc-studio-repair-task { display:flex; align-items:flex-start; gap:8px; padding:6px 8px; margin-bottom:4px; border-radius:6px; background:rgba(255,255,255,.04); font-size:11px; }
+        .nc-studio-repair-task--p1 { background:rgba(231,76,60,.1); }
+        .nc-studio-repair-task--p2 { background:rgba(243,156,18,.08); }
 
         .nc-studio-table-wrap { overflow:auto; max-height:420px; border:1px solid rgba(255,255,255,.08); border-radius:8px; }
         .nc-studio-table { width:100%; border-collapse:collapse; font-size:11px; }
@@ -30502,9 +30743,10 @@ ${JSON.stringify(structuredInput, null, 2)}
                     const injected = window.NovelCreator.buildGenerationContext(activeFormat, {
                         cards: boundCards,
                         trigger: 'preGenerate',
+                        maxTokens: 900,
                     });
-                    if (injected) {
-                        message = `${injected}\n\n------\n\n${message}`;
+                    if (injected && injected.text) {
+                        message = `${injected.text}\n\n------\n\n${message}`;
                     }
                 } catch (_) {
                     // 注入失败不应阻断原本的生成流程
@@ -37624,6 +37866,33 @@ ${JSON.stringify(structuredInput, null, 2)}
                         ${gateItem.passed ? '' : `<div class="nc-studio-hint">${gateItem.reasons.slice(0, 4).map((reason) => this._esc(reason.repair)).join('<br>')}</div>`}
                     </div>`
                 : '';
+            const plan = gateItem ? FormatSystem.buildFormatRepairPlan(audit, gateItem) : null;
+            const planHTML = plan ? `
+                <div class="nc-studio-card" style="margin-top:10px">
+                    <div class="nc-studio-card-title">编排式补齐 <span class="nc-studio-hint">${this._esc(plan.summary)}</span></div>
+                    ${plan.stages.length === 0
+                        ? '<div class="nc-studio-ok">已通过门禁，无需补齐。</div>'
+                        : plan.stages.map(stage => `
+                            <div class="nc-studio-repair-stage">
+                                <div class="nc-studio-repair-stage-head">
+                                    <b>${this._esc(stage.label)}</b>
+                                    <span class="nc-studio-badge">${stage.mode === 'parallel' ? '并行 ∥' : '串行'}</span>
+                                    <span class="nc-studio-hint">${stage.tasks.length} 项</span>
+                                </div>
+                                ${stage.tasks.map(task => `
+                                    <div class="nc-studio-repair-task nc-studio-repair-task--p${task.priority}">
+                                        <span class="nc-studio-badge nc-studio-badge--${task.priority === 1 ? 'bad' : task.priority === 2 ? 'warn' : ''}">P${task.priority}</span>
+                                        <div style="flex:1">
+                                            <b>${this._esc(task.title)}</b>
+                                            <div class="nc-studio-hint">${this._esc(task.action)}</div>
+                                            <div class="nc-studio-hint">验收：${this._esc(task.acceptance)}</div>
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `).join('')}
+                </div>
+            ` : '';
             return `
                 <div class="nc-studio-score">
                     <div class="nc-studio-score-num">${audit.score}</div>
@@ -37635,6 +37904,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                 ${gate}
                 <div class="nc-studio-dims">${bars}</div>
                 <div class="nc-studio-findings">${findings}</div>
+                ${planHTML}
             `;
         }
 
@@ -38855,6 +39125,9 @@ ${JSON.stringify(structuredInput, null, 2)}
         /** 六形态要素对齐与内容质量 */
         elements: (typeof FormElements !== 'undefined') ? FormElements : null,
 
+        /** 长上下文预算装配 */
+        contextBudget: (typeof ContextBudget !== 'undefined') ? ContextBudget : null,
+
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
 
@@ -38879,14 +39152,21 @@ ${JSON.stringify(structuredInput, null, 2)}
             const formatSpec = (typeof FormatSystem !== 'undefined' && FormatSystem)
                 ? FormatSystem.formatPrompt(FormatSystem.loadProfiles()[format], format, { note: opts.note })
                 : '';
-            const cardParts = [];
+            const sections = [];
+            if (formatSpec) sections.push({ id: 'format-spec', priority: 0, content: formatSpec, required: true });
             if (typeof CharacterCards !== 'undefined' && Array.isArray(opts.cards)) {
-                for (const card of opts.cards) {
+                opts.cards.forEach((card, index) => {
                     const text = CharacterCards.injectionFor(card, opts.trigger || 'preGenerate');
-                    if (text) cardParts.push(text);
-                }
+                    if (text) sections.push({ id: `card-${index}`, priority: 10 + index, content: text, required: false });
+                });
             }
-            return [formatSpec, ...cardParts].filter(Boolean).join('\n\n');
+            if (typeof ContextBudget !== 'undefined' && opts.maxTokens) {
+                return ContextBudget.assemble(sections, opts.maxTokens);
+            }
+            return {
+                text: sections.map(section => section.content).join('\n\n'),
+                report: null,
+            };
         },
 
         /** 统一资源与路由底层能力 */

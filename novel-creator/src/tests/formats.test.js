@@ -108,6 +108,35 @@ test('六形态审计与发布门禁给出可解释结果', () => {
     assert.ok(gate.repairs.every(step => typeof step.repair === 'string' && step.repair.length > 0));
 });
 
+test('门禁未通过项可折叠成串行结构→并行内容/素材→复检的补齐计划', () => {
+    const { FormatSystem: F } = setup();
+    const chapters = [
+        { num: 1, parent: null, title: '开场', content: '“你好。”' },
+        { num: 2, parent: 1, interactionResult: '走', title: '走廊', content: '他走过去。' },
+    ];
+    const graph = F.chaptersToGraph(chapters);
+    const profiles = F.defaultFormatProfiles();
+    const audit = F.auditChapterFormats(graph, [], profiles);
+    const policies = {};
+    for (const id of F.FORMAT_IDS) policies[id] = profiles[id].gate;
+    const gate = F.evaluateFormatGate(audit, { policies });
+    const item = gate.items.find(entry => entry.format === 'galgame');
+    const plan = F.buildFormatRepairPlan(audit.galgame, item);
+    assert.equal(plan.format, 'galgame');
+    assert.ok(plan.tasks.length > 0);
+    assert.ok(plan.stages.some(stage => stage.id === 'media' && stage.mode === 'parallel'));
+    assert.ok(plan.stages.some(stage => stage.id === 'review' && stage.mode === 'serial'));
+    assert.ok(plan.tasks.every(task => task.acceptance && task.action));
+    assert.ok(plan.criticalPath.some(id => id.includes('review')));
+
+    const passed = F.buildFormatRepairPlan(
+        Object.assign({}, audit.galgame, { score: 100 }),
+        { passed: true, reasons: [], minScore: 80, allowedStatuses: ['ready'], score: 100 },
+    );
+    assert.equal(passed.tasks.length, 0);
+    assert.ok(passed.summary.includes('无需补齐'));
+});
+
 test('规格快照可在本机存储中往返', () => {
     const { FormatSystem: F, sandbox } = setup();
     const profiles = F.defaultFormatProfiles();

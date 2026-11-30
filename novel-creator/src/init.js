@@ -36,6 +36,9 @@
         /** 六形态要素对齐与内容质量 */
         elements: (typeof FormElements !== 'undefined') ? FormElements : null,
 
+        /** 长上下文预算装配 */
+        contextBudget: (typeof ContextBudget !== 'undefined') ? ContextBudget : null,
+
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
 
@@ -60,14 +63,21 @@
             const formatSpec = (typeof FormatSystem !== 'undefined' && FormatSystem)
                 ? FormatSystem.formatPrompt(FormatSystem.loadProfiles()[format], format, { note: opts.note })
                 : '';
-            const cardParts = [];
+            const sections = [];
+            if (formatSpec) sections.push({ id: 'format-spec', priority: 0, content: formatSpec, required: true });
             if (typeof CharacterCards !== 'undefined' && Array.isArray(opts.cards)) {
-                for (const card of opts.cards) {
+                opts.cards.forEach((card, index) => {
                     const text = CharacterCards.injectionFor(card, opts.trigger || 'preGenerate');
-                    if (text) cardParts.push(text);
-                }
+                    if (text) sections.push({ id: `card-${index}`, priority: 10 + index, content: text, required: false });
+                });
             }
-            return [formatSpec, ...cardParts].filter(Boolean).join('\n\n');
+            if (typeof ContextBudget !== 'undefined' && opts.maxTokens) {
+                return ContextBudget.assemble(sections, opts.maxTokens);
+            }
+            return {
+                text: sections.map(section => section.content).join('\n\n'),
+                report: null,
+            };
         },
 
         /** 统一资源与路由底层能力 */

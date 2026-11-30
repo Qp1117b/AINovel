@@ -2067,9 +2067,10 @@
                     const injected = window.NovelCreator.buildGenerationContext(activeFormat, {
                         cards: boundCards,
                         trigger: 'preGenerate',
+                        maxTokens: 900,
                     });
-                    if (injected) {
-                        message = `${injected}\n\n------\n\n${message}`;
+                    if (injected && injected.text) {
+                        message = `${injected.text}\n\n------\n\n${message}`;
                     }
                 } catch (_) {
                     // 注入失败不应阻断原本的生成流程

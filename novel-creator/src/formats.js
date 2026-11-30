@@ -1385,6 +1385,115 @@
             return `${report.score} 分 · ${report.grade}${top ? ` · ${top.message}` : ' · 无突出问题'}`;
         }
 
+        // ==================== 可编排的补齐计划 ====================
+
+        const REPAIR_STAGES = [
+            { id: 'structure', label: '先修结构', mode: 'serial' },
+            { id: 'content', label: '并行补内容', mode: 'parallel' },
+            { id: 'media', label: '并行补素材', mode: 'parallel' },
+            { id: 'review', label: '复跑门禁', mode: 'serial' },
+        ];
+
+        const STRUCTURE_CHECKS = new Set([
+            'scenes', 'mainline', 'structure', 'choices', 'choice-density',
+            'variables', 'endings', 'conditions', 'titles',
+        ]);
+        const MEDIA_CHECKS = new Set([
+            'images', 'media', 'captions', 'backgrounds', 'standings',
+            'bgm', 'voice', 'shots', 'visuals', 'audio',
+        ]);
+
+        function repairStageOf(checkId) {
+            if (checkId === 'score' || checkId === 'status' || checkId === 'review') return 'review';
+            if (STRUCTURE_CHECKS.has(checkId)) return 'structure';
+            if (MEDIA_CHECKS.has(checkId)) return 'media';
+            return 'content';
+        }
+
+        function repairAcceptance(audit, checkId, reason) {
+            const target = audit.target || {};
+            const coverage = `${Math.round((target.mediaCoverage || 0) * 100)}%`;
+            if (checkId === 'body') return `正文 ≥ ${target.bodyChars} 字`;
+            if (['images', 'media', 'visuals'].includes(checkId)) return `图片覆盖 ≥ ${coverage}`;
+            if (['backgrounds', 'standings'].includes(checkId)) return `背景/立绘覆盖 ≥ ${coverage}`;
+            if (['shots', 'scenes'].includes(checkId)) return `镜头/场景 ≥ ${target.shots}`;
+            if (checkId === 'choices') return '每个选择都有 choice 边与可见后果';
+            if (checkId === 'choice-density') return '至少每 4 个场景有 1 个选择';
+            if (checkId === 'variables') return '至少 1 个状态变量被选择改变';
+            if (checkId === 'endings') return '至少 1 个可到达的终止场景';
+            if (checkId === 'conditions') return '至少 1 条条件分支';
+            if (checkId === 'dialogue') return '引号对白占比 ≥ 18%';
+            if (checkId === 'subtitle-rate') return '字幕 ≤ 10 字/秒';
+            if (checkId === 'density') return '每场景 ≥ 60 字可交互内容';
+            if (checkId === 'placeholder') return '占位文本为 0 处';
+            if (checkId === 'rhythm') return '平均句长 ≤ 50 字，长句占比 ≤ 30%';
+            if (checkId === 'repetition') return '完全重复句占比 ≤ 8%';
+            return reason ? reason.detail : '';
+        }
+
+        /**
+         * 把门禁未通过项折叠成可编排的补齐路径：
+         * 结构串行 → 内容/素材并行 → 复跑门禁。
+         * 输出是计划，不自动改写内容。
+         */
+        function buildFormatRepairPlan(audit, item) {
+            if (!audit || !item) return null;
+            const tasks = (item.reasons || [])
+                .filter((reason) => reason.checkId !== 'score' && reason.checkId !== 'status')
+                .map((reason) => {
+                    const stage = repairStageOf(reason.checkId);
+                    return {
+                        id: `${audit.format}:${reason.checkId}`,
+                        checkId: reason.checkId,
+                        title: reason.label,
+                        stage,
+                        priority: priorityOf(reason),
+                        action: reason.repair,
+                        acceptance: repairAcceptance(audit, reason.checkId, reason),
+                        parallel: stage === 'content' || stage === 'media',
+                    };
+                });
+            if (!item.passed || tasks.length > 0) {
+                tasks.push({
+                    id: `${audit.format}:review`,
+                    checkId: 'review',
+                    title: '复跑门禁',
+                    stage: 'review',
+                    priority: item.passed ? 2 : 1,
+                    action: '补齐后重新审校该形态；只有分数与状态同时达到门槛才导出正式版。',
+                    acceptance: `≥ ${item.minScore} 分 · ${item.allowedStatuses.join(' / ')}`,
+                    parallel: false,
+                });
+            }
+            const stages = REPAIR_STAGES
+                .map((stage) => Object.assign({}, stage, { tasks: tasks.filter((task) => task.stage === stage.id) }))
+                .filter((stage) => stage.tasks.length > 0);
+            const summary = stages.length === 0
+                ? '当前形态已通过门禁，无需补齐。'
+                : stages.map((stage) => `${stage.label}${stage.mode === 'parallel' ? ' ∥' : ''}`).join(' → ');
+            const criticalPath = tasks.filter((task) => task.priority === 1).map((task) => task.id);
+            for (const task of tasks) {
+                if (task.checkId === 'review' && !criticalPath.includes(task.id)) criticalPath.push(task.id);
+            }
+            return {
+                format: audit.format,
+                formatName: audit.name,
+                score: item.score,
+                minScore: item.minScore,
+                allowedStatuses: item.allowedStatuses.slice(),
+                passed: item.passed,
+                summary,
+                target: {
+                    bodyChars: (audit.target || {}).bodyChars || 0,
+                    mediaCoverage: (audit.target || {}).mediaCoverage || 0,
+                    shots: (audit.target || {}).shots || 0,
+                },
+                stages,
+                tasks,
+                criticalPath,
+            };
+        }
+
         // ==================== 持久化 ====================
 
         function loadProfiles() {
@@ -1450,6 +1559,8 @@
             auditStatusLabel,
             evaluateFormatGate,
             qualitySummary,
+            REPAIR_STAGES,
+            buildFormatRepairPlan,
             loadProfiles,
             saveProfiles,
             snapshotForChapter,

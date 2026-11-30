@@ -343,6 +343,33 @@
                         ${gateItem.passed ? '' : `<div class="nc-studio-hint">${gateItem.reasons.slice(0, 4).map((reason) => this._esc(reason.repair)).join('<br>')}</div>`}
                     </div>`
                 : '';
+            const plan = gateItem ? FormatSystem.buildFormatRepairPlan(audit, gateItem) : null;
+            const planHTML = plan ? `
+                <div class="nc-studio-card" style="margin-top:10px">
+                    <div class="nc-studio-card-title">编排式补齐 <span class="nc-studio-hint">${this._esc(plan.summary)}</span></div>
+                    ${plan.stages.length === 0
+                        ? '<div class="nc-studio-ok">已通过门禁，无需补齐。</div>'
+                        : plan.stages.map(stage => `
+                            <div class="nc-studio-repair-stage">
+                                <div class="nc-studio-repair-stage-head">
+                                    <b>${this._esc(stage.label)}</b>
+                                    <span class="nc-studio-badge">${stage.mode === 'parallel' ? '并行 ∥' : '串行'}</span>
+                                    <span class="nc-studio-hint">${stage.tasks.length} 项</span>
+                                </div>
+                                ${stage.tasks.map(task => `
+                                    <div class="nc-studio-repair-task nc-studio-repair-task--p${task.priority}">
+                                        <span class="nc-studio-badge nc-studio-badge--${task.priority === 1 ? 'bad' : task.priority === 2 ? 'warn' : ''}">P${task.priority}</span>
+                                        <div style="flex:1">
+                                            <b>${this._esc(task.title)}</b>
+                                            <div class="nc-studio-hint">${this._esc(task.action)}</div>
+                                            <div class="nc-studio-hint">验收：${this._esc(task.acceptance)}</div>
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `).join('')}
+                </div>
+            ` : '';
             return `
                 <div class="nc-studio-score">
                     <div class="nc-studio-score-num">${audit.score}</div>
@@ -354,6 +381,7 @@
                 ${gate}
                 <div class="nc-studio-dims">${bars}</div>
                 <div class="nc-studio-findings">${findings}</div>
+                ${planHTML}
             `;
         }
 
