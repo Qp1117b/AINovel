@@ -7969,6 +7969,179 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
     })();
 
 
+    // ║  模块 46：生成资产登记                                            ║
+    // ║  AssetRegistry — 把生成的语音/视频/图片 ID 回灌到质量审计与导出        ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module AssetRegistry
+     *
+     * 生成模块把音频/视频存进 IndexedDB 后，旧的质量审计看不到这些产物。
+     * 本模块用轻量索引记录 assetId → 章节/场景/角色/用途，
+     * ContentQuality.collectAssets() 会把索引转成 FormatSystem 认识的媒体形状。
+     */
+
+    const AssetRegistry = (() => {
+        const STORAGE_KEY = 'novelCreator.assetLinks.v1';
+        const MAX_ENTRIES = 500;
+
+        function str(value, fallback) {
+            return typeof value === 'string' ? value : (fallback === undefined ? '' : fallback);
+        }
+
+        function num(value, fallback) {
+            const parsed = typeof value === 'number' ? value : Number(value);
+            return Number.isFinite(parsed) ? parsed : fallback;
+        }
+
+        function record(value) {
+            return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        }
+
+        function store() {
+            try {
+                if (typeof localStorage !== 'undefined' && localStorage) return localStorage;
+            } catch (_) {
+                // 隐私模式下降级为内存
+            }
+            return null;
+        }
+
+        let memory = [];
+
+        function read() {
+            const local = store();
+            if (!local) return memory.slice();
+            try {
+                const raw = local.getItem(STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed.filter(item => item && item.id).slice(-MAX_ENTRIES) : [];
+            } catch (_) {
+                return [];
+            }
+        }
+
+        function write(list) {
+            const trimmed = list.slice(-MAX_ENTRIES);
+            memory = trimmed;
+            const local = store();
+            if (!local) return true;
+            try {
+                local.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function link(id, meta) {
+            const key = str(id);
+            if (!key) return false;
+            const source = record(meta);
+            const list = read();
+            const index = list.findIndex(item => item.id === key);
+            const entry = Object.assign({}, index >= 0 ? list[index] : {}, source, {
+                id: key,
+                kind: str(source.kind, index >= 0 ? str(list[index].kind) : 'image'),
+                role: str(source.role, index >= 0 ? str(list[index].role) : 'illustration'),
+                chapter: num(source.chapter, index >= 0 ? num(list[index].chapter, 0) : 0, 0),
+                sceneId: str(source.sceneId, index >= 0 ? str(list[index].sceneId) : ''),
+                label: str(source.label, index >= 0 ? str(list[index].label) : ''),
+                prompt: str(source.prompt, index >= 0 ? str(list[index].prompt) : ''),
+                url: str(source.url, index >= 0 ? str(list[index].url) : ''),
+                registeredAt: num(source.registeredAt, Date.now()),
+            });
+            if (index >= 0) list[index] = entry;
+            else list.push(entry);
+            return write(list);
+        }
+
+        function linkMany(entries) {
+            let count = 0;
+            for (const item of Array.isArray(entries) ? entries : []) {
+                const source = record(item);
+                if (link(source.id, source)) count += 1;
+            }
+            return count;
+        }
+
+        function unlink(id) {
+            const key = str(id);
+            return write(read().filter(item => item.id !== key));
+        }
+
+        function clear(chapter) {
+            if (chapter === undefined || chapter === null || chapter === '') return write([]);
+            const number = num(chapter, -1);
+            return write(read().filter(item => num(item.chapter, -1) !== number));
+        }
+
+        function list() {
+            return read();
+        }
+
+        function forChapter(chapter) {
+            const number = num(chapter, -1);
+            return read().filter(item => num(item.chapter, -1) === number);
+        }
+
+        function forScene(sceneId) {
+            const key = str(sceneId);
+            if (!key) return [];
+            return read().filter(item => item.sceneId === key);
+        }
+
+        /** 转成 FormatSystem / ContentQuality 认识的媒体形状 */
+        function toMedia() {
+            return read().map(entry => ({
+                id: entry.id,
+                chapter: num(entry.chapter, 0),
+                kind: str(entry.kind, 'image'),
+                role: str(entry.role, 'illustration'),
+                url: str(entry.url) || `idb:${entry.id}`,
+                prompt: str(entry.prompt, str(entry.label)),
+                metadata: {
+                    source: 'asset-registry',
+                    sceneId: str(entry.sceneId),
+                    label: str(entry.label),
+                    registeredAt: num(entry.registeredAt, 0),
+                },
+            }));
+        }
+
+        function summary() {
+            const entries = read();
+            const byKind = {};
+            const chapters = new Set();
+            for (const entry of entries) {
+                const kind = str(entry.kind, 'image');
+                byKind[kind] = (byKind[kind] || 0) + 1;
+                if (num(entry.chapter, 0) > 0) chapters.add(num(entry.chapter, 0));
+            }
+            return {
+                exists: entries.length > 0,
+                total: entries.length,
+                byKind,
+                chapters: [...chapters].sort((a, b) => a - b),
+                lastAt: entries.length > 0 ? num(entries[entries.length - 1].registeredAt, 0) : 0,
+            };
+        }
+
+        return {
+            STORAGE_KEY,
+            link,
+            linkMany,
+            unlink,
+            clear,
+            list,
+            forChapter,
+            forScene,
+            toMedia,
+            summary,
+        };
+    })();
+
+
     // ║  模块 41：形态内容质量                                            ║
     // ║  ContentQuality — 从章节正文抽取真实媒体/演出/游戏结构并评分         ║
     // ╚══════════════════════════════════════════════════════════════════╝
@@ -8118,6 +8291,10 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
             }
 
             for (const asset of outputsOf(opts.outputs)) assets.push(asset);
+            // 生成模块落库后的产物（语音 / 视频 / 图片）通过注册表回灌
+            if (opts.registry !== false && typeof AssetRegistry !== 'undefined' && AssetRegistry.toMedia) {
+                for (const asset of AssetRegistry.toMedia()) assets.push(asset);
+            }
             return assets;
         }
 
@@ -44213,6 +44390,15 @@ ${JSON.stringify(structuredInput, null, 2)}
             this._notify(`Galgame 播放器已导出：${timelines.length} 场景`, 'ok');
         }
 
+        _registerGenerated(entries) {
+            if (typeof AssetRegistry === 'undefined' || !Array.isArray(entries)) return 0;
+            const chapter = WORKFLOW_STATE.currentChapter || Number(this.chapterNum) || 1;
+            const clean = entries
+                .filter(item => item && item.savedId && !String(item.savedId).startsWith('data:'))
+                .map(item => Object.assign({ chapter }, item));
+            return AssetRegistry.linkMany(clean);
+        }
+
         async _generateVoices() {
             if (typeof AudioGenerator === 'undefined' || !this.runtimeGal || this.voiceGenerating) {
                 this._notify('请先生成预演，或已有语音任务在运行', 'warn');
@@ -44252,7 +44438,20 @@ ${JSON.stringify(structuredInput, null, 2)}
                     },
                 });
                 this.voiceGen = summary;
-                this._notify(`语音生成完成：${summary.done}/${summary.total} 句成功`, summary.done === summary.total ? 'ok' : 'warn');
+                const linked = this._registerGenerated((summary.results || [])
+                    .filter(item => item.status === 'done')
+                    .map(item => ({
+                        id: item.savedId,
+                        kind: 'audio',
+                        role: 'voice',
+                        sceneId: item.sceneId,
+                        label: `${item.speaker}：${String(item.text).slice(0, 24)}`,
+                        prompt: item.text,
+                    })));
+                this._notify(
+                    `语音生成完成：${summary.done}/${summary.total} 句成功 · 已登记 ${linked} 项`,
+                    summary.done === summary.total ? 'ok' : 'warn'
+                );
             } catch (error) {
                 this.voiceGen = { done: 0, total: lines.length, results: [] };
                 this._notify(`语音生成失败：${error.message}`, 'bad');
@@ -44294,7 +44493,23 @@ ${JSON.stringify(structuredInput, null, 2)}
                     },
                 });
                 this.videoGen.summary = summary;
-                this._notify(`视频生成完成：${summary.done}/${summary.total} 镜成功`, summary.done === summary.total ? 'ok' : 'warn');
+                const linked = this._registerGenerated((summary.results || [])
+                    .filter(item => item.status === 'done')
+                    .map(item => {
+                        const shot = shots.find(entry => Number(entry.index) === item.index) || {};
+                        return {
+                            id: item.savedId,
+                            kind: 'video',
+                            role: 'clip',
+                            sceneId: item.sceneId,
+                            label: item.title || shot.title || `镜头 ${item.index + 1}`,
+                            prompt: shot.prompt || item.title || '',
+                        };
+                    }));
+                this._notify(
+                    `视频生成完成：${summary.done}/${summary.total} 镜成功 · 已登记 ${linked} 项`,
+                    summary.done === summary.total ? 'ok' : 'warn'
+                );
             } catch (error) {
                 this.videoGen.summary = { done: 0, total: shots.length, failed: shots.length, results: [] };
                 this._notify(`视频生成失败：${error.message}`, 'bad');
@@ -45192,6 +45407,7 @@ ${JSON.stringify(structuredInput, null, 2)}
             const failed = checks.filter((check) => check.status === 'fail').length;
             const warned = checks.filter((check) => check.status === 'warn').length;
             const overall = failed > 0 ? 'fail' : warned > 0 ? 'warn' : 'pass';
+            const assetSummary = (typeof AssetRegistry !== 'undefined') ? AssetRegistry.summary() : null;
             return `
                 <div class="nc-studio-grid">
                     <div class="nc-studio-col">
@@ -45236,6 +45452,9 @@ ${JSON.stringify(structuredInput, null, 2)}
                         </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">形态内容质量 <span class="nc-studio-hint">从正文还原真实产物</span></div>
+                            ${assetSummary && assetSummary.exists
+                                ? `<div class="nc-studio-hint">已登记生成资产 ${assetSummary.total} 项：${Object.entries(assetSummary.byKind).map(([kind, count]) => `${kind} ${count}`).join(' · ')}（已计入下方质量分数）</div>`
+                                : '<div class="nc-studio-hint">尚无生成资产登记；语音/视频生成成功后会自动登记。</div>'}
                             ${this.contentQuality ? FormatSystem.FORMAT_IDS.map((id) => {
                                 const report = this.contentQuality[id];
                                 const errors = (report.findings || []).filter(item => item.level === 'error').length;
@@ -46086,6 +46305,9 @@ ${JSON.stringify(structuredInput, null, 2)}
 
         /** 形态内容质量：真实媒体/演出/游戏结构还原与评分 */
         contentQuality: (typeof ContentQuality !== 'undefined') ? ContentQuality : null,
+
+        /** 生成资产登记：把 IndexedDB 产物回灌到质量审计与导出 */
+        assetRegistry: (typeof AssetRegistry !== 'undefined') ? AssetRegistry : null,
 
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,

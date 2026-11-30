@@ -37,6 +37,7 @@ const MODULE_ORDER = [
     'game-runtime.js',      // 互动小说/游戏：选项条件 / 可达性 / 路径模拟 / 独立 HTML
     'godot-export.js',      // 游戏形态：Godot 4 场景骨架 / GDScript 状态机导出
     'book-export.js',       // 成书导出：TXT / Markdown / 独立 HTML / EPUB 3
+    'asset-registry.js',    // 生成资产登记：把 IndexedDB 产物回灌到质量审计
     'content-quality.js',   // 形态内容质量：真实媒体/演出/游戏结构还原与评分
     'character-cards.js',   // 角色卡 chara_card_v2 / 自定义函数 / 接口契约
     'mapping-manager.js',

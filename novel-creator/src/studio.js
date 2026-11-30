@@ -771,6 +771,15 @@
             this._notify(`Galgame 播放器已导出：${timelines.length} 场景`, 'ok');
         }
 
+        _registerGenerated(entries) {
+            if (typeof AssetRegistry === 'undefined' || !Array.isArray(entries)) return 0;
+            const chapter = WORKFLOW_STATE.currentChapter || Number(this.chapterNum) || 1;
+            const clean = entries
+                .filter(item => item && item.savedId && !String(item.savedId).startsWith('data:'))
+                .map(item => Object.assign({ chapter }, item));
+            return AssetRegistry.linkMany(clean);
+        }
+
         async _generateVoices() {
             if (typeof AudioGenerator === 'undefined' || !this.runtimeGal || this.voiceGenerating) {
                 this._notify('请先生成预演，或已有语音任务在运行', 'warn');
@@ -810,7 +819,20 @@
                     },
                 });
                 this.voiceGen = summary;
-                this._notify(`语音生成完成：${summary.done}/${summary.total} 句成功`, summary.done === summary.total ? 'ok' : 'warn');
+                const linked = this._registerGenerated((summary.results || [])
+                    .filter(item => item.status === 'done')
+                    .map(item => ({
+                        id: item.savedId,
+                        kind: 'audio',
+                        role: 'voice',
+                        sceneId: item.sceneId,
+                        label: `${item.speaker}：${String(item.text).slice(0, 24)}`,
+                        prompt: item.text,
+                    })));
+                this._notify(
+                    `语音生成完成：${summary.done}/${summary.total} 句成功 · 已登记 ${linked} 项`,
+                    summary.done === summary.total ? 'ok' : 'warn'
+                );
             } catch (error) {
                 this.voiceGen = { done: 0, total: lines.length, results: [] };
                 this._notify(`语音生成失败：${error.message}`, 'bad');
@@ -852,7 +874,23 @@
                     },
                 });
                 this.videoGen.summary = summary;
-                this._notify(`视频生成完成：${summary.done}/${summary.total} 镜成功`, summary.done === summary.total ? 'ok' : 'warn');
+                const linked = this._registerGenerated((summary.results || [])
+                    .filter(item => item.status === 'done')
+                    .map(item => {
+                        const shot = shots.find(entry => Number(entry.index) === item.index) || {};
+                        return {
+                            id: item.savedId,
+                            kind: 'video',
+                            role: 'clip',
+                            sceneId: item.sceneId,
+                            label: item.title || shot.title || `镜头 ${item.index + 1}`,
+                            prompt: shot.prompt || item.title || '',
+                        };
+                    }));
+                this._notify(
+                    `视频生成完成：${summary.done}/${summary.total} 镜成功 · 已登记 ${linked} 项`,
+                    summary.done === summary.total ? 'ok' : 'warn'
+                );
             } catch (error) {
                 this.videoGen.summary = { done: 0, total: shots.length, failed: shots.length, results: [] };
                 this._notify(`视频生成失败：${error.message}`, 'bad');
@@ -1750,6 +1788,7 @@
             const failed = checks.filter((check) => check.status === 'fail').length;
             const warned = checks.filter((check) => check.status === 'warn').length;
             const overall = failed > 0 ? 'fail' : warned > 0 ? 'warn' : 'pass';
+            const assetSummary = (typeof AssetRegistry !== 'undefined') ? AssetRegistry.summary() : null;
             return `
                 <div class="nc-studio-grid">
                     <div class="nc-studio-col">
@@ -1794,6 +1833,9 @@
                         </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">形态内容质量 <span class="nc-studio-hint">从正文还原真实产物</span></div>
+                            ${assetSummary && assetSummary.exists
+                                ? `<div class="nc-studio-hint">已登记生成资产 ${assetSummary.total} 项：${Object.entries(assetSummary.byKind).map(([kind, count]) => `${kind} ${count}`).join(' · ')}（已计入下方质量分数）</div>`
+                                : '<div class="nc-studio-hint">尚无生成资产登记；语音/视频生成成功后会自动登记。</div>'}
                             ${this.contentQuality ? FormatSystem.FORMAT_IDS.map((id) => {
                                 const report = this.contentQuality[id];
                                 const errors = (report.findings || []).filter(item => item.level === 'error').length;

@@ -147,6 +147,10 @@
             }
 
             for (const asset of outputsOf(opts.outputs)) assets.push(asset);
+            // 生成模块落库后的产物（语音 / 视频 / 图片）通过注册表回灌
+            if (opts.registry !== false && typeof AssetRegistry !== 'undefined' && AssetRegistry.toMedia) {
+                for (const asset of AssetRegistry.toMedia()) assets.push(asset);
+            }
             return assets;
         }
 

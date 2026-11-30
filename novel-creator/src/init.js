@@ -66,6 +66,9 @@
         /** 形态内容质量：真实媒体/演出/游戏结构还原与评分 */
         contentQuality: (typeof ContentQuality !== 'undefined') ? ContentQuality : null,
 
+        /** 生成资产登记：把 IndexedDB 产物回灌到质量审计与导出 */
+        assetRegistry: (typeof AssetRegistry !== 'undefined') ? AssetRegistry : null,
+
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
 
