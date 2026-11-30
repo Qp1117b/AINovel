@@ -38,7 +38,7 @@ test('开启后按画布、精细度与质量折算图像参数', () => {
     assert.equal(result.params.height, 1344);
     assert.equal(result.params.size, '2368x1344');
     assert.equal(result.params.sampler, 'Euler a');
-    assert.equal(result.params.quality, 'standard');
+    assert.equal(result.params.quality, 'hd');
     assert.ok(result.params.steps >= 8 && result.params.steps <= 60);
     assert.ok(result.params.cfg_scale >= 1 && result.params.cfg_scale <= 20);
     assert.equal(base.width, 512, '原配置不能被修改');
@@ -118,6 +118,38 @@ test('非法 profile 不抛错，normalizeFormatProfile 补齐新字段', () => 
     assert.equal(normalized.values.applyToGeneration, false);
     assert.equal(normalized.values.genSteps, 28);
     assert.equal(normalized.values.genCfg, 7);
+});
+
+test('画质预设的渲染属性在六种形态都不会被规范化丢掉', () => {
+    for (const format of F.FORMAT_IDS) {
+        const preset = F.applyQualityPreset(format, F.normalizeFormatProfile(format, null), 'ultra');
+        const normalized = F.normalizeFormatProfile(format, preset);
+        assert.equal(normalized.quality, 'ultra', format);
+        assert.equal(normalized.values.imageQuality, 100, `${format} 输出质量`);
+        assert.equal(normalized.values.resolutionScale, 1.5, `${format} 渲染倍率`);
+        assert.equal(normalized.values.encodingPreset, 'quality', `${format} 编码预设`);
+    }
+});
+
+test('每种形态的字段定义没有重复 key', () => {
+    for (const format of F.FORMAT_IDS) {
+        const spec = F.FORMAT_PROFILE_SPECS ? F.FORMAT_PROFILE_SPECS[format] : null;
+        if (!spec) continue;
+        const keys = spec.groups.reduce((all, group) => all.concat(group.fields.map(field => field.key)), []);
+        assert.equal(new Set(keys).size, keys.length, `${format} 字段重复`);
+    }
+});
+
+test('超清档位的渲染倍率与质量真正进入视频参数', () => {
+    const base = F.normalizeFormatProfile('video', null);
+    const preset = F.applyQualityPreset('video', base, 'ultra');
+    preset.values = Object.assign({}, preset.values, { applyToGeneration: true });
+    const result = B.resolve('video', preset, 'video', {});
+    const align = (value) => Math.floor(value / 64) * 64;
+    assert.equal(result.params.width, align(preset.width * 1.5));
+    assert.equal(result.params.height, align(preset.height * 1.5));
+    assert.equal(result.params.quality, 100);
+    assert.equal(result.applied, true);
 });
 
 test('形态提示词包含新的生成参数组，可被上下文预算截断', () => {

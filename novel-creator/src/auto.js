@@ -2256,6 +2256,16 @@
                 key: 'denoisingStrength', label: '图生图重绘幅度', type: 'range', default: 0.55, min: 0, max: 1, step: 0.05,
                 hint: '仅在图生图 / 变体生成时使用；值越大越偏离原图',
             },
+            { key: 'imageQuality', label: '输出质量', type: 'range', default: 85, min: 30, max: 100, step: 5, unit: '%' },
+            { key: 'resolutionScale', label: '渲染倍率', type: 'range', default: 1, min: 0.5, max: 2, step: 0.25, unit: '×' },
+            {
+                key: 'encodingPreset', label: '编码预设', type: 'select', default: 'balanced',
+                options: [
+                    { value: 'fast', label: '速度优先' },
+                    { value: 'balanced', label: '均衡' },
+                    { value: 'quality', label: '质量优先' },
+                ],
+            },
             {
                 key: 'genSampler', label: '采样器', type: 'select', default: 'auto',
                 options: [
@@ -2276,7 +2286,14 @@
             },
         ];
         for (const formatId of FORMAT_IDS) {
-            FORMAT_PROFILE_SPECS[formatId].groups.push({ title: '生成参数', fields: GENERATION_FIELDS });
+            // 有些形态本来就有 imageQuality / resolutionScale / encodingPreset，
+            // 这里只补缺失的字段，避免同一 profile 出现重复控件。
+            const existing = new Set();
+            for (const group of FORMAT_PROFILE_SPECS[formatId].groups) {
+                for (const field of group.fields) existing.add(field.key);
+            }
+            const fields = GENERATION_FIELDS.filter(field => !existing.has(field.key));
+            if (fields.length > 0) FORMAT_PROFILE_SPECS[formatId].groups.push({ title: '生成参数', fields });
         }
 
         const BODY_BASE = {
