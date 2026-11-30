@@ -47,6 +47,14 @@
             this.workflowPlan = null;
             this.workflowReplay = null;
 
+            // 互动试玩
+            this.playVars = {};
+            this.playGame = null;
+            this.playAnalysis = null;
+            this.playSimulation = null;
+            this.playState = null;
+            this.playTrail = [];
+
             // 状态机
             this.machine = (typeof StateMachine !== 'undefined')
                 ? StateMachine.interpret(StateMachine.buildNovelMachine())
@@ -96,7 +104,7 @@
                             <span class="nc-studio-mark">🧪</span>
                             <div>
                                 <div class="nc-studio-title-main">专业工作室</div>
-                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 演出 · 工作流 · 状态机 · 体检</div>
+                                <div class="nc-studio-title-sub">六形态 · 要素 · 角色卡 · 资源 · 画布 · 演出 · 互动 · 工作流 · 状态机 · 体检</div>
                             </div>
                         </div>
                         <nav class="nc-studio-tabs">
@@ -106,6 +114,7 @@
                             ${this._tabButton('resources', '资源与路由')}
                             ${this._tabButton('canvas', '画布')}
                             ${this._tabButton('runtime', '演出预演')}
+                            ${this._tabButton('play', '互动试玩')}
                             ${this._tabButton('workflow', '工作流')}
                             ${this._tabButton('machine', '状态机')}
                             ${this._tabButton('health', '体检')}
@@ -157,6 +166,7 @@
             else if (this.tab === 'resources') body.innerHTML = this._renderResources();
             else if (this.tab === 'canvas') body.innerHTML = this._renderCanvas();
             else if (this.tab === 'runtime') body.innerHTML = this._renderRuntime();
+            else if (this.tab === 'play') body.innerHTML = this._renderPlay();
             else if (this.tab === 'workflow') body.innerHTML = this._renderWorkflow();
             else if (this.tab === 'machine') body.innerHTML = this._renderMachine();
             else body.innerHTML = this._renderHealth();
@@ -183,6 +193,16 @@
                     if (el) el.textContent = '';
                 }
             }, 5000);
+        }
+
+        _downloadFile(content, filename, type) {
+            const blob = new Blob([content], { type: type || 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            link.click();
+            URL.revokeObjectURL(url);
         }
 
         // ==================== 六形态 ====================
@@ -656,6 +676,149 @@
                             <div class="nc-studio-card-title">SRT 预览</div>
                             <pre class="nc-studio-pre">${this._esc(srt.slice(0, 1200) || '（无字幕）')}</pre>
                         </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ==================== 互动试玩 ====================
+
+        _parsePlayVars(text) {
+            const vars = {};
+            for (const raw of String(text || '').split(/\r?\n/)) {
+                const line = raw.trim();
+                if (!line) continue;
+                const match = /^([^=:：]+)\s*[=:：]\s*(.*)$/.exec(line);
+                if (!match) continue;
+                const key = match[1].trim();
+                if (!key) continue;
+                const value = match[2].trim();
+                if (value === 'true' || value === 'false') vars[key] = value === 'true';
+                else if (value !== '' && Number.isFinite(Number(value))) vars[key] = Number(value);
+                else vars[key] = value.replace(/^["'「]|["'」]$/g, '');
+            }
+            return vars;
+        }
+
+        _playVarsText() {
+            const entries = Object.entries(this.playVars || {});
+            if (entries.length === 0) return '';
+            return entries.map(([key, value]) => `${key}=${value}`).join('\n');
+        }
+
+        _buildPlayGame() {
+            if (typeof GameRuntime === 'undefined') return null;
+            const graph = this._currentGraph();
+            const game = GameRuntime.buildGameGraph(graph, {
+                title: `互动试玩 · 第 ${this.chapterNum || '1'} 章`,
+                variables: this.playVars,
+            });
+            this.playGame = game;
+            this.playAnalysis = GameRuntime.analyze(game);
+            this.playSimulation = null;
+            this.playState = GameRuntime.initialState(game);
+            this.playTrail = [];
+            return game;
+        }
+
+        _renderPlay() {
+            if (typeof GameRuntime === 'undefined') return '<div class="nc-studio-empty">互动运行时模块未加载</div>';
+            const game = this.playGame;
+            const analysis = this.playAnalysis;
+            const sim = this.playSimulation;
+            const state = this.playState;
+            const scene = game && state ? game.scenes.find((item) => item.id === state.sceneId) : null;
+            const choices = game && state ? GameRuntime.availableChoices(game, state) : [];
+            const summary = analysis
+                ? `${analysis.sceneCount} 场景 · ${analysis.totalChoices} 选项 · ${analysis.endings.length} 结局 · ${analysis.conditionalChoices} 个条件选项`
+                : '尚未解析当前章节';
+
+            const analysisRows = analysis ? [
+                { label: '不可达场景', items: analysis.unreachable, tone: 'bad' },
+                { label: '死路场景', items: analysis.deadEnds, tone: 'bad' },
+                { label: '断链选项', items: analysis.dangling.map((item) => `${item.sceneId}→${item.target || '?'}`), tone: 'bad' },
+                { label: '回环', items: analysis.loops.map((item) => `${item.to} 回到 ${item.from}`), tone: 'warn' },
+            ].map((row) => `
+                <div class="nc-studio-gate-row">
+                    <span>${this._esc(row.label)}</span>
+                    <span class="nc-studio-badge nc-studio-badge--${row.items.length === 0 ? 'ok' : row.tone}">${row.items.length === 0 ? '通过' : row.items.length}</span>
+                    <span class="nc-studio-hint">${this._esc(row.items.slice(0, 6).join('、'))}</span>
+                </div>
+            `).join('') : '';
+
+            const simHTML = sim ? `
+                <div class="nc-studio-card">
+                    <div class="nc-studio-card-title">路径模拟 · ${sim.luck === 'lucky' ? '顺利（检定取最大）' : sim.luck === 'unlucky' ? '不顺（检定取最小）' : '固定种子'}${sim.truncated ? ' · 已截断' : ''}</div>
+                    <div class="nc-studio-hint">可达结局 ${sim.endingsFound.length}/${(game.endings || []).length}：${this._esc(sim.endingsFound.join('、') || '—')} ｜ 探索节点 ${sim.visitedNodes}</div>
+                    ${sim.endingsMissing.length ? `<div class="nc-studio-finding nc-studio-finding--warn"><b>缺失</b><span>${this._esc(sim.endingsMissing.join('、'))} 在当前条件下走不到</span></div>` : ''}
+                    ${sim.paths.slice(0, 8).map((path, index) => `<div class="nc-studio-hint">路径 ${index + 1}：${this._esc(path.join(' → '))}</div>`).join('') || '<div class="nc-studio-hint">没有可走通的路径</div>'}
+                </div>
+            ` : '';
+
+            const playHTML = !game ? '' : `
+                <div class="nc-studio-card">
+                    <div class="nc-studio-card-title">逐句试玩 ${scene ? `· ${this._esc(scene.title)}` : ''} <span class="nc-studio-hint">第 ${state ? state.steps : 0} 步</span></div>
+                    ${!scene
+                        ? '<div class="nc-studio-empty">没有可试玩的场景，请先检查章节结构与选项目标</div>'
+                        : `
+                            ${scene.prose.map((line) => `<p class="nc-studio-p">${this._esc(line)}</p>`).join('') || '<div class="nc-studio-hint">（本场景没有正文）</div>'}
+                            ${state.endingLabel ? `<div class="nc-studio-ok">已到达结局：${this._esc(state.endingLabel)}</div>` : ''}
+                            <div class="nc-studio-col" style="gap:8px;margin-top:10px">
+                                ${choices.map((item, index) => `
+                                    <button class="nc-btn nc-btn-sm ${item.enabled ? 'nc-btn-secondary' : ''}" data-action="play-choose" data-index="${index}" ${item.enabled ? '' : 'disabled'}>
+                                        ${this._esc(item.choice.text)}
+                                        ${item.choice.conditionRaw ? `<span class="nc-studio-hint"> [${this._esc(item.choice.conditionRaw)}]</span>` : ''}
+                                        ${item.choice.ending ? `<span class="nc-studio-badge">结局</span>` : ''}
+                                    </button>
+                                `).join('') || '<div class="nc-studio-hint">本场景没有可选项</div>'}
+                            </div>
+                            <div class="nc-studio-row" style="margin-top:10px">
+                                ${this.playTrail.length > 0 ? '<button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="play-back">回退一步</button>' : ''}
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="play-restart">重新开始</button>
+                            </div>
+                            <div class="nc-studio-hint">变量：${this._esc(Object.entries(state.vars).map(([key, value]) => `${key}=${value}`).join(' · ') || '—')} ｜ 物品：${this._esc(state.inventory.join('、') || '—')}</div>
+                        `}
+                </div>
+            `;
+
+            return `
+                <div class="nc-studio-grid">
+                    <div class="nc-studio-col">
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">互动小说 / 游戏运行时 <span class="nc-studio-hint">${this._esc(summary)}</span></div>
+                            <p class="nc-studio-p">把当前章节解析成可运行的选项图：支持选项条件、变量增减、物品、骰子检定、结局与回环。预览、试玩与导出共用同一份数据。</p>
+                            <div class="nc-studio-row">
+                                <button class="nc-btn nc-btn-primary nc-btn-sm" data-action="play-parse">解析当前章节</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="play-simulate" data-luck="lucky">试运行 · 顺利</button>
+                                <button class="nc-btn nc-btn-secondary nc-btn-sm" data-action="play-simulate" data-luck="unlucky">试运行 · 不顺</button>
+                            </div>
+                            <label class="nc-studio-field" style="margin-top:12px">
+                                <span>初始变量（每行 key=value）</span>
+                                <textarea class="nc-studio-input" id="nc-play-vars" rows="5" spellcheck="false" placeholder="勇气=1&#10;好感=0">${this._esc(this._playVarsText())}</textarea>
+                            </label>
+                            <div class="nc-studio-hint">写法：<code>[set 勇气 += 1]</code> · <code>[give 钥匙]</code> · <code>[if 勇气 >= 2 && has("钥匙")]</code> · <code>d20 >= 12</code> · <code>-> end:雨停</code></div>
+                        </div>
+                        ${analysis ? `
+                            <div class="nc-studio-card">
+                                <div class="nc-studio-card-title">结构检查</div>
+                                ${analysisRows}
+                                ${game.warnings.length ? `<div class="nc-studio-finding nc-studio-finding--warn"><b>提醒</b><span>${this._esc(game.warnings.slice(0, 3).join('；'))}</span></div>` : ''}
+                            </div>
+                        ` : ''}
+                        ${simHTML}
+                    </div>
+                    <div class="nc-studio-col">
+                        ${playHTML || '<div class="nc-studio-card"><div class="nc-studio-empty">解析后可以在这里逐句试玩</div></div>'}
+                        ${game ? `
+                            <div class="nc-studio-card">
+                                <div class="nc-studio-card-title">导出</div>
+                                <div class="nc-studio-row">
+                                    <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="play-export-html">独立 HTML（离线可玩）</button>
+                                    <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="play-export-json">游戏图 JSON</button>
+                                </div>
+                                <div class="nc-studio-hint">独立 HTML 内置存档位、回退与变量面板，双击即可在浏览器里玩，不依赖酒馆。</div>
+                            </div>
+                        ` : ''}
                     </div>
                 </div>
             `;
@@ -1185,6 +1348,60 @@
                 link.click();
                 URL.revokeObjectURL(url);
                 this._notify('SRT 字幕已导出', 'ok');
+            } else if (action === 'play-parse') {
+                const game = this._buildPlayGame();
+                this._render();
+                this._notify(game ? `已解析：${game.scenes.length} 场景 / ${game.endings.length} 结局` : '互动运行时未加载', game ? 'ok' : 'bad');
+            } else if (action === 'play-simulate') {
+                if (!this.playGame) this._buildPlayGame();
+                if (!this.playGame) return;
+                const luck = target.getAttribute('data-luck') || 'lucky';
+                this.playSimulation = GameRuntime.simulate(this.playGame, { luck });
+                this._render();
+                const sim = this.playSimulation;
+                this._notify(
+                    sim.endingsMissing.length > 0
+                        ? `有 ${sim.endingsMissing.length} 个结局在当前条件下走不到`
+                        : `走通 ${sim.endingsFound.length} 个结局`,
+                    sim.endingsMissing.length > 0 ? 'warn' : 'ok'
+                );
+            } else if (action === 'play-choose') {
+                if (!this.playGame || !this.playState) return;
+                const index = Number(target.getAttribute('data-index'));
+                try {
+                    const next = GameRuntime.step(this.playGame, this.playState, index);
+                    this.playTrail.push(this.playState);
+                    this.playState = next;
+                    this._render();
+                } catch (error) {
+                    this._notify(error.message, 'warn');
+                }
+            } else if (action === 'play-back') {
+                if (this.playTrail.length === 0) return;
+                this.playState = this.playTrail.pop();
+                this._render();
+            } else if (action === 'play-restart') {
+                if (!this.playGame) return;
+                this.playState = GameRuntime.initialState(this.playGame);
+                this.playTrail = [];
+                this._render();
+            } else if (action === 'play-export-html') {
+                if (!this.playGame) this._buildPlayGame();
+                if (!this.playGame) return;
+                const profile = this.profiles.interactive || {};
+                const html = GameRuntime.exportPlayableHtml(this.playGame, {
+                    showVariables: profile.values ? profile.values.showVariables !== false : true,
+                    allowBack: profile.values ? profile.values.allowBack !== false : true,
+                    saveSlots: profile.values ? profile.values.saveSlots : 6,
+                    choiceLayout: profile.values ? profile.values.choiceLayout : 'stacked',
+                });
+                this._downloadFile(html, 'novel-creator-interactive.html', 'text/html;charset=utf-8');
+                this._notify('独立 HTML 已导出', 'ok');
+            } else if (action === 'play-export-json') {
+                if (!this.playGame) this._buildPlayGame();
+                if (!this.playGame) return;
+                this._downloadFile(GameRuntime.exportJson(this.playGame), 'novel-creator-game.json', 'application/json;charset=utf-8');
+                this._notify('游戏图 JSON 已导出', 'ok');
             } else if (action === 'align-elements') {
                 this._runElementAlignment();
                 this._render();
@@ -1430,6 +1647,10 @@
             }
             if (el.id === 'nc-workflow-text') {
                 this.workflowText = el.value;
+                return;
+            }
+            if (el.id === 'nc-play-vars') {
+                this.playVars = this._parsePlayVars(el.value);
                 return;
             }
             if (el.hasAttribute('data-card')) {
