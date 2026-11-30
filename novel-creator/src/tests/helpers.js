@@ -43,6 +43,7 @@ function loadModules(files, extra) {
             RuntimeStages: typeof RuntimeStages !== 'undefined' ? RuntimeStages : null,
             GameRuntime: typeof GameRuntime !== 'undefined' ? GameRuntime : null,
             BookExport: typeof BookExport !== 'undefined' ? BookExport : null,
+            ContentQuality: typeof ContentQuality !== 'undefined' ? ContentQuality : null,
             CharacterCards: typeof CharacterCards !== 'undefined' ? CharacterCards : null,
             WorkflowSpec: typeof WorkflowSpec !== 'undefined' ? WorkflowSpec : null,
             WorkflowRunner: typeof WorkflowRunner !== 'undefined' ? WorkflowRunner : null,

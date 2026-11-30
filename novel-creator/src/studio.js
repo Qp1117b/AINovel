@@ -63,6 +63,9 @@
             this.exportOptions = { title: '', author: '', includeToc: true, embedImages: true };
             this.exportWarnings = [];
 
+            // 形态内容质量
+            this.contentQuality = null;
+
             // 状态机
             this.machine = (typeof StateMachine !== 'undefined')
                 ? StateMachine.interpret(StateMachine.buildNovelMachine())
@@ -1544,6 +1547,27 @@
             return checks;
         }
 
+        _artifactSummary(report) {
+            const artifact = (report && report.artifacts && typeof report.artifacts === 'object') ? report.artifacts : {};
+            const format = report && report.format;
+            if (format === 'galgame' || format === 'interactive') {
+                const directives = Object.entries(artifact.directives || {});
+                return `演出指令 ${directives.reduce((sum, item) => sum + item[1], 0)} 条 · 台词 ${artifact.lines || 0} 行`
+                    + (directives.length > 0 ? ` · ${directives.slice(0, 3).map(([key, value]) => `${key} ${value}`).join(' / ')}` : '');
+            }
+            if (format === 'video') {
+                return `镜头 ${artifact.shots || 0} · 字幕 ${artifact.cues || 0} · 覆盖率 ${Math.round((artifact.subtitleCoverage || 0) * 100)}%`;
+            }
+            if (format === 'game') {
+                const game = artifact.game || {};
+                return `场景 ${game.scenes || 0} · 选择 ${game.choices || 0} · 结局 ${game.endings || 0} · 不可达 ${game.unreachable || 0}`;
+            }
+            if (format === 'illustrated' || format === 'text') {
+                return `图片 ${artifact.images || 0} · 图注 ${artifact.captioned || 0} · 标题 ${artifact.headings || 0}`;
+            }
+            return `章节 ${artifact.chapters || 0} · 媒体 ${artifact.assets || 0}`;
+        }
+
         _renderHealth() {
             const checks = this._healthChecks();
             const failed = checks.filter((check) => check.status === 'fail').length;
@@ -1590,6 +1614,18 @@
                                     <span class="nc-studio-hint">${item.passed ? '通过' : item.threshold}</span>
                                 </div>`;
                             }).join('') : '<div class="nc-studio-empty">先运行一次审计。</div>'}
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">形态内容质量 <span class="nc-studio-hint">从正文还原真实产物</span></div>
+                            ${this.contentQuality ? FormatSystem.FORMAT_IDS.map((id) => {
+                                const report = this.contentQuality[id];
+                                const errors = (report.findings || []).filter(item => item.level === 'error').length;
+                                return `<div class="nc-studio-gate-row">
+                                    <span>${FormatSystem.FORMAT_ICONS[id]} ${FormatSystem.FORMAT_LABELS[id]}</span>
+                                    <span class="nc-studio-badge nc-studio-badge--${errors > 0 ? 'bad' : 'ok'}">${report.score}</span>
+                                    <span class="nc-studio-hint">${this._esc(this._artifactSummary(report))}</span>
+                                </div>`;
+                            }).join('') : '<div class="nc-studio-empty">点「审计全部章节」后显示形态产物指标。</div>'}
                         </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">优先补齐</div>
@@ -2204,13 +2240,25 @@
         _runAudit(all) {
             const chapters = this._chapters();
             const selected = !all && this.chapterNum !== '' ? chapters.filter((chapter) => String(chapter.num) === String(this.chapterNum)) : chapters;
-            const graph = FormatSystem.chaptersToGraph(selected.length > 0 ? selected : chapters, { title: '旧版章节投影' });
-            this.audit = FormatSystem.auditChapterFormats(graph, [], this.profiles);
+            const source = selected.length > 0 ? selected : chapters;
+            const graph = FormatSystem.chaptersToGraph(source, { title: '旧版章节投影' });
+            // 关键修复：旧版章节不写 chapter.media，审计要从正文/演出指令/输出里还原真实资产
+            const assets = (typeof ContentQuality !== 'undefined' && ContentQuality.collectAssets)
+                ? ContentQuality.collectAssets(source, { outputs: WORKFLOW_STATE.outputs })
+                : [];
+            this.audit = FormatSystem.auditChapterFormats(graph, assets, this.profiles);
             const policies = {};
             for (const id of FormatSystem.FORMAT_IDS) policies[id] = this.profiles[id].gate;
             this.gate = FormatSystem.evaluateFormatGate(this.audit, { policies });
+            if (typeof ContentQuality !== 'undefined' && ContentQuality.compare) {
+                this.contentQuality = ContentQuality.compare(source, this.profiles, {
+                    graph,
+                    assets,
+                    outputs: WORKFLOW_STATE.outputs,
+                });
+            }
             const total = selected.length;
-            this._notify(total > 0 ? `已审计 ${total} 章` : '没有章节可审计', total > 0 ? 'ok' : 'warn');
+            this._notify(total > 0 ? `已审计 ${total} 章 · 还原 ${assets.length} 项媒体` : '没有章节可审计', total > 0 ? 'ok' : 'warn');
         }
 
         _loadOverrides() {

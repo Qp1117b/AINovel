@@ -34,6 +34,7 @@ const MODULE_ORDER = [
     'runtime-stages.js',    // Galgame 舞台时间线 / 视频分镜调度 / 字幕 cue
     'game-runtime.js',      // 互动小说/游戏：选项条件 / 可达性 / 路径模拟 / 独立 HTML
     'book-export.js',       // 成书导出：TXT / Markdown / 独立 HTML / EPUB 3
+    'content-quality.js',   // 形态内容质量：真实媒体/演出/游戏结构还原与评分
     'character-cards.js',   // 角色卡 chara_card_v2 / 自定义函数 / 接口契约
     'mapping-manager.js',
     'worldbook.js',

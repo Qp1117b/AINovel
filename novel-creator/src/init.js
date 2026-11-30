@@ -51,6 +51,9 @@
         /** 成书导出（TXT / Markdown / HTML / EPUB） */
         bookExport: (typeof BookExport !== 'undefined') ? BookExport : null,
 
+        /** 形态内容质量：真实媒体/演出/游戏结构还原与评分 */
+        contentQuality: (typeof ContentQuality !== 'undefined') ? ContentQuality : null,
+
         /** 角色卡规范与函数接口 */
         cards: (typeof CharacterCards !== 'undefined') ? CharacterCards : null,
 
