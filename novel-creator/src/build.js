@@ -48,6 +48,7 @@ const MODULE_ORDER = [
     'modal.js',
     'snapshot.js',
     'media-store.js',
+    'audio-generator.js',   // TTS：MiniMax Speech / OpenAI 兼容 + 角色卡音色桥接
     'styles.js',
     'ui.js',
     'config-editor.js',

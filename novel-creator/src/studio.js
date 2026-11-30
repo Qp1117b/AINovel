@@ -70,6 +70,10 @@
             this.videoGen = null;
             this.videoGenerating = false;
 
+            // 语音生成
+            this.voiceGen = null;
+            this.voiceGenerating = false;
+
             // 状态机
             this.machine = (typeof StateMachine !== 'undefined')
                 ? StateMachine.interpret(StateMachine.buildNovelMachine())
@@ -767,6 +771,55 @@
             this._notify(`Galgame 播放器已导出：${timelines.length} 场景`, 'ok');
         }
 
+        async _generateVoices() {
+            if (typeof AudioGenerator === 'undefined' || !this.runtimeGal || this.voiceGenerating) {
+                this._notify('请先生成预演，或已有语音任务在运行', 'warn');
+                return;
+            }
+            const config = AudioGenerator.findConfig(CONFIG.apiConfigs);
+            if (!config) {
+                this._notify('没有找到 type=audio 的 TTS 配置，请使用 MiniMax Speech 或 OpenAI 兼容服务', 'bad');
+                return;
+            }
+            const voices = AudioGenerator.cardsToVoices(this.cards);
+            const lines = [];
+            for (const item of this.runtimeGal) {
+                for (const entry of item.timeline.entries) {
+                    lines.push({
+                        index: lines.length,
+                        sceneId: item.scene.sceneId,
+                        speaker: entry.speaker || '旁白',
+                        text: entry.text || '',
+                    });
+                }
+            }
+            if (lines.length === 0) {
+                this._notify('没有可配音的台词', 'warn');
+                return;
+            }
+            this.voiceGenerating = true;
+            this.voiceGen = { done: 0, total: lines.length, results: [] };
+            this._render();
+            try {
+                const summary = await AudioGenerator.generateLines(lines, {
+                    config,
+                    voices,
+                    concurrency: 2,
+                    onEvent: () => {
+                        if (this.root && this.tab === 'runtime') this._render();
+                    },
+                });
+                this.voiceGen = summary;
+                this._notify(`语音生成完成：${summary.done}/${summary.total} 句成功`, summary.done === summary.total ? 'ok' : 'warn');
+            } catch (error) {
+                this.voiceGen = { done: 0, total: lines.length, results: [] };
+                this._notify(`语音生成失败：${error.message}`, 'bad');
+            } finally {
+                this.voiceGenerating = false;
+                this._render();
+            }
+        }
+
         async _generateVideoShots() {
             if (typeof VideoGenerator === 'undefined' || !this.runtimeVideo || this.videoGenerating) {
                 this._notify('请先生成预演，或已有生成任务在运行', 'warn');
@@ -869,7 +922,12 @@
                             ${galRows || '<div class="nc-studio-empty">没有场景</div>'}
                             <div class="nc-studio-row" style="margin-top:8px">
                                 <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="runtime-export-galgame">导出独立 HTML 播放器</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="runtime-generate-voice">为台词生成语音</button>
                             </div>
+                            ${this.voiceGen ? `
+                                <div class="nc-studio-hint" style="margin-top:8px">语音进度：${this.voiceGen.done}/${this.voiceGen.total} 句${this.voiceGenerating ? '（进行中）' : ''}</div>
+                                ${this.voiceGen.results.slice(0, 6).map(item => `<div class="nc-studio-hint">${this._esc(item.speaker)}：${item.status === 'done' ? this._esc(item.savedId) : this._esc(item.error || item.status)}</div>`).join('')}
+                            ` : ''}
                         </div>
                     </div>
                     <div class="nc-studio-col">
@@ -1908,6 +1966,8 @@
                 this._exportVideoPackage();
             } else if (action === 'runtime-generate-video') {
                 this._generateVideoShots();
+            } else if (action === 'runtime-generate-voice') {
+                this._generateVoices();
             } else if (action === 'play-parse') {
                 const game = this._buildPlayGame();
                 this._render();

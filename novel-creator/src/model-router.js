@@ -47,7 +47,7 @@
         const AUDIO_PRESETS = [
             { id: 'openai-tts', name: 'OpenAI TTS', baseUrl: 'https://api.openai.com/v1', path: '/audio/speech', models: ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'], note: '多语言语音', requiresKey: true },
             { id: 'elevenlabs', name: 'ElevenLabs', baseUrl: 'https://api.elevenlabs.io/v1', path: '/text-to-speech', models: ['eleven_multilingual_v2', 'eleven_turbo_v2_5'], note: '角色音色克隆', requiresKey: true },
-            { id: 'minimax-speech', name: 'MiniMax 语音', baseUrl: 'https://api.minimax.chat/v1', path: '/t2a_v2', models: ['speech-02-hd', 'speech-02-turbo'], note: '中文角色音色丰富', requiresKey: true },
+            { id: 'minimax-speech', name: 'MiniMax Speech', baseUrl: 'https://api.minimax.io/v1', path: '/t2a_v2', models: ['speech-2.8-hd', 'speech-2.8-turbo', 'speech-2.6-hd'], note: '中文角色音色丰富，国内可用 api.minimax.chat', requiresKey: true },
             { id: 'siliconflow-audio', name: 'SiliconFlow 语音', baseUrl: 'https://api.siliconflow.cn/v1', path: '/audio/speech', models: ['FunAudioLLM/CosyVoice2-0.5B'], note: '开源 CosyVoice', requiresKey: true },
             { id: 'azure-speech', name: 'Azure 语音', baseUrl: 'https://eastasia.tts.speech.microsoft.com', path: '/cognitiveservices/v1', models: ['zh-CN-XiaoxiaoNeural'], note: '企业级 TTS', requiresKey: true },
             { id: 'fish-audio', name: 'Fish Audio', baseUrl: 'https://api.fish.audio/v1', path: '/tts', models: ['fish-speech-1.5'], note: '声音克隆', requiresKey: true },

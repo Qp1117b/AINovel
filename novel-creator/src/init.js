@@ -51,6 +51,9 @@
         /** 视频 API 生成调度 */
         videoGenerator: (typeof VideoGenerator !== 'undefined') ? VideoGenerator : null,
 
+        /** TTS 语音生成与角色卡音色桥接 */
+        audioGenerator: (typeof AudioGenerator !== 'undefined') ? AudioGenerator : null,
+
         /** 互动小说 / 游戏运行时 */
         gameRuntime: (typeof GameRuntime !== 'undefined') ? GameRuntime : null,
 
