@@ -73,6 +73,12 @@
                     if (this.root && this.tab === 'machine') this._render();
                 });
             }
+            // 真实章节执行的状态变化也刷新状态机页
+            if (typeof ExecutionControl !== 'undefined' && ExecutionControl.setListener) {
+                ExecutionControl.setListener(() => {
+                    if (this.root && this.tab === 'machine') this._render();
+                });
+            }
 
             this.toast = '';
             this._toastTimer = null;
@@ -1059,10 +1065,46 @@
             this._render();
         }
 
+        async _resumeExecution() {
+            if (typeof ExecutionControl === 'undefined' || typeof Workflow === 'undefined') {
+                this._notify('执行控制模块未加载', 'bad');
+                return;
+            }
+            const info = ExecutionControl.checkpointInfo();
+            if (!info.exists) {
+                this._notify('没有可恢复的检查点', 'warn');
+                return;
+            }
+            const chapters = this._chapters();
+            const chapter = chapters.length > 0 ? Math.max(...chapters.map(item => item.num)) + 1 : 1;
+            if (info.chapter !== chapter) {
+                this._notify(`检查点是第 ${info.chapter} 章，当前应写第 ${chapter} 章，已取消恢复`, 'bad');
+                return;
+            }
+            if (typeof UI !== 'undefined' && typeof UI.calculateAgentsFromSelection === 'function') {
+                const selected = UI.calculateAgentsFromSelection().slice().sort().join(',');
+                const saved = info.agents.slice().sort().join(',');
+                if (selected !== saved) {
+                    this._notify('当前 Agent 选择与检查点不一致，请先恢复原配置再继续', 'bad');
+                    return;
+                }
+            }
+            WORKFLOW_STATE.studioResume = true;
+            this.close();
+            try {
+                await Workflow.executeOneChapter();
+            } catch (error) {
+                this._notify(`恢复执行失败：${error.message}`, 'bad');
+            }
+        }
+
         _renderMachine() {
             if (!this.machine) return '<div class="nc-studio-empty">状态机模块未加载</div>';
             const snapshot = this.machine.getSnapshot();
             const events = this.machine.availableEvents;
+            const exec = (typeof ExecutionControl !== 'undefined' && ExecutionControl.snapshot)
+                ? ExecutionControl.snapshot() : null;
+            const cp = exec ? exec.checkpoint : { exists: false };
             const buttons = events.map(event => `
                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="machine-send" data-event="${this._esc(event)}">${this._esc(event)}</button>
             `).join('');
@@ -1070,6 +1112,14 @@
             const states = this.machine.stateNames.map(name => `
                 <span class="nc-studio-badge nc-studio-badge--${name === snapshot.value ? 'ok' : ''}">${this._esc(name)}</span>
             `).join(' ');
+            const execLog = exec ? exec.journal.slice(-14).map((entry) =>
+                `<div class="nc-studio-hint">${new Date(entry.at).toLocaleTimeString()} · ${this._esc(entry.event)} → ${this._esc(entry.state)}</div>`
+            ).join('') : '';
+            const execBadge = !exec || !exec.active
+                ? '未运行'
+                : exec.aborted ? '已终止' : exec.state === 'error' ? '异常' : exec.state === 'done' ? '已完成'
+                    : exec.paused ? '已暂停' : `执行中 · ${exec.context.message || ''}`;
+            const progress = exec ? exec.progress : { percent: 0, doneAgents: 0, totalAgents: 0, doneStages: 0, totalStages: 0 };
 
             return `
                 <div class="nc-studio-grid">
@@ -1079,7 +1129,7 @@
                             <div class="nc-studio-health nc-studio-health--${snapshot.status === 'paused' ? 'warn' : snapshot.status === 'stopped' ? 'fail' : 'pass'}">
                                 <div class="nc-studio-health-dot"></div>
                                 <div><div class="nc-studio-health-title">${this._esc(snapshot.value)} · ${this._esc(snapshot.status)}</div>
-                                <div class="nc-studio-hint">小说创作流程机 · 不依赖酒馆</div></div>
+                                <div class="nc-studio-hint">演示机 · 不依赖酒馆</div></div>
                             </div>
                             <div class="nc-studio-row">
                                 <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="machine-start">start</button>
@@ -1088,6 +1138,36 @@
                                 <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="machine-stop">stop</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="machine-reset">reset</button>
                             </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">真实执行 · 章节工作流</div>
+                            <div class="nc-studio-health nc-studio-health--${!exec || !exec.active ? 'warn' : exec.aborted || exec.state === 'error' ? 'fail' : exec.paused ? 'warn' : 'pass'}">
+                                <div class="nc-studio-health-dot"></div>
+                                <div>
+                                    <div class="nc-studio-health-title">${this._esc(execBadge)}</div>
+                                    <div class="nc-studio-hint">${exec && exec.run ? `第 ${this._esc(exec.run.chapter)} 章 · ${this._esc(exec.run.format)}${exec.run.resumed ? ' · 恢复执行' : ''}` : '尚未启动章节工作流'}</div>
+                                </div>
+                            </div>
+                            <div class="nc-studio-hint">Agent ${progress.doneAgents}/${progress.totalAgents} · 阶段 ${progress.doneStages}/${progress.totalStages}</div>
+                            <div class="nc-studio-bar"><i style="width:${progress.percent}%"></i></div>
+                            <div class="nc-studio-row" style="margin-top:10px">
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="exec-pause">暂停执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="exec-resume">继续执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="exec-abort">终止执行</button>
+                            </div>
+                            <div class="nc-studio-hint" style="margin-top:8px">暂停门只在 Agent 开始前生效，已在运行的 Agent 会等本轮结束后停下。</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">断点续跑</div>
+                            ${cp.exists ? `
+                                <div class="nc-studio-hint">第 ${this._esc(cp.chapter)} 章 · ${this._esc(cp.format)} · 已完成 ${cp.doneAgents}/${cp.totalAgents} 个 Agent（${cp.percent}%）</div>
+                                <div class="nc-studio-hint">更新于 ${new Date(cp.updatedAt).toLocaleString()} · 输出 ${cp.hasOutputs ? '已保存' : '缺失'} · 状态书快照 ${cp.hasSnapshot ? '已保存' : '缺失'}</div>
+                                <div class="nc-studio-row" style="margin-top:10px">
+                                    <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="exec-resume-run">恢复这一章</button>
+                                    <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="exec-clear">清除检查点</button>
+                                </div>
+                                ${!cp.canResume ? '<div class="nc-studio-hint">⚠️ 检查点没有 Agent 输出，恢复后只能重跑全部阶段。</div>' : ''}
+                            ` : '<div class="nc-studio-hint">暂无检查点。执行中断或失败时会自动写入。</div>'}
                         </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">可用事件</div>
@@ -1107,12 +1187,20 @@
                             <pre class="nc-studio-pre">${this._esc(JSON.stringify(snapshot.context, null, 2))}</pre>
                         </div>
                         <div class="nc-studio-card">
-                            <div class="nc-studio-card-title">事件日志</div>
+                            <div class="nc-studio-card-title">演示事件日志</div>
                             <div class="nc-studio-checks">${log || '<div class="nc-studio-hint">暂无事件</div>'}</div>
                         </div>
                         <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">真实执行事件</div>
+                            <div class="nc-studio-checks">${execLog || '<div class="nc-studio-hint">暂无事件</div>'}</div>
+                        </div>
+                        ${exec && exec.warnings.length ? `<div class="nc-studio-card">
+                            <div class="nc-studio-card-title">执行提醒</div>
+                            ${exec.warnings.map(warning => `<div class="nc-studio-hint">⚠ ${this._esc(warning)}</div>`).join('')}
+                        </div>` : ''}
+                        <div class="nc-studio-card">
                             <div class="nc-studio-card-title">接口约定</div>
-                            <p class="nc-studio-p">actor.getSnapshot() / send(event) / subscribe(fn) / serialize()；runner 按当前状态调用 handler 并把返回事件送回。所有逻辑同步可测，异步副作用在 runner 里。</p>
+                            <p class="nc-studio-p">actor.getSnapshot() / send(event) / subscribe(fn) / serialize()；事件 payload 会传给 guard 与 assign。真实执行由 ExecutionControl 在每个阶段/Agent 边界驱动同一套状态机，检查点落在 localStorage。</p>
                         </div>
                     </div>
                 </div>
@@ -1668,6 +1756,33 @@
                 this._render();
             } else if (action === 'machine-demo') {
                 this._runMachineDemo();
+            } else if (action === 'exec-pause') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.pause();
+                    this._notify('已请求暂停：下一个 Agent 开始前生效', 'warn');
+                    this._render();
+                }
+            } else if (action === 'exec-resume') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.resume();
+                    this._notify('已继续执行', 'ok');
+                    this._render();
+                }
+            } else if (action === 'exec-abort') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.abort('工作室终止');
+                    if (typeof WORKFLOW_STATE !== 'undefined') WORKFLOW_STATE.shouldStop = true;
+                    this._notify('已终止执行', 'warn');
+                    this._render();
+                }
+            } else if (action === 'exec-clear') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.clearCheckpoint();
+                    this._notify('检查点已清除', 'ok');
+                    this._render();
+                }
+            } else if (action === 'exec-resume-run') {
+                this._resumeExecution();
             } else if (action === 'toggle-deployment') {
                 const id = target.getAttribute('data-id');
                 const deployment = this.deployments.find((item) => item.id === id);

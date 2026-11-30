@@ -80,6 +80,33 @@ test('guard 决定分支，事件历史可被订阅', () => {
     unsubscribe();
 });
 
+test('事件 payload 会传给 guard / assign / 订阅者', () => {
+    const machine = S.createMachine({
+        initial: 'check',
+        context: { value: 0 },
+        states: {
+            check: {
+                on: {
+                    SET: {
+                        target: 'check',
+                        guard: (ctx, event) => event.value > 0,
+                        actions: { type: 'assign', assign: (ctx, event) => ({ value: event.value }) },
+                    },
+                },
+            },
+        },
+    });
+    const seen = [];
+    const actor = S.interpret(machine);
+    actor.subscribe((snapshot, meta) => {
+        if (meta && meta.event && meta.event.value) seen.push(meta.event.value);
+    });
+    actor.start();
+    actor.send({ type: 'SET', value: 42 });
+    assert.equal(actor.context.value, 42);
+    assert.deepEqual(seen, [42]);
+});
+
 test('runner 按状态调用 handler 并返回终止快照', async () => {
     const actor = S.interpret(S.buildNovelMachine());
     const handlers = {

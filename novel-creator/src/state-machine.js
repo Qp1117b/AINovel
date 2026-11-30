@@ -80,13 +80,15 @@
 
             function send(event) {
                 const type = typeof event === 'string' ? event : event && event.type;
+                // 保留完整事件对象：guard / assign / 订阅者都应看到 payload，而不只是 type
+                const payload = typeof event === 'string' ? { type: event } : (event || { type });
                 if (!type) return snapshot();
                 const state = definition.states[value] || {};
                 const on = state.on || {};
                 const transition = on[type] || on['*'];
                 const previous = value;
                 if (!transition) {
-                    notify(previous, { type });
+                    notify(previous, payload);
                     return snapshot();
                 }
                 const branches = Array.isArray(transition) ? transition : [transition];
@@ -97,18 +99,18 @@
                     break;
                 }
                 if (!chosen) {
-                    notify(previous, { type });
+                    notify(previous, payload);
                     return snapshot();
                 }
                 const target = typeof chosen === 'string' ? chosen : (chosen.target || chosen.targetState);
                 if (target && definition.states[target]) {
-                    runActions(state.exit, { type });
+                    runActions(state.exit, payload);
                     value = target;
-                    runActions(definition.states[target].entry, { type });
+                    runActions(definition.states[target].entry, payload);
                 }
-                runActions(typeof chosen === 'string' ? null : chosen.actions, { type });
+                runActions(typeof chosen === 'string' ? null : chosen.actions, payload);
                 if (TERMINAL_STATES.includes(value)) status = 'done';
-                notify(previous, { type });
+                notify(previous, payload);
                 return snapshot();
             }
 

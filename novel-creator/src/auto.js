@@ -32784,11 +32784,32 @@ ${JSON.stringify(structuredInput, null, 2)}
 
             await activateAllExistingStateBooks();
 
-            WORKFLOW_STATE.outputs = {};
-
             const chapters = Storage.loadChapters();
             const nextChapterNum = chapters.length > 0 ? Math.max(...chapters.map(c => c.num)) + 1 : 1;
             WORKFLOW_STATE.currentChapter = nextChapterNum;
+
+            // ===== 工作室执行控制：状态机桥接 + 断点续跑 =====
+            // 纯附加层：未开启恢复时行为与旧版完全一致。
+            const execRuntime = (typeof ExecutionControl !== 'undefined' && ExecutionControl.isAvailable())
+                ? ExecutionControl : null;
+            const plannedStages = (CONFIG.WORKFLOW_STAGES || [])
+                .map(stage => ({
+                    stage: stage.stage,
+                    name: stage.name,
+                    mode: stage.mode,
+                    agents: (stage.agents || []).filter(key => agents.includes(key)),
+                }))
+                .filter(stage => stage.agents.length > 0);
+            const resumeData = (execRuntime && WORKFLOW_STATE.studioResume)
+                ? execRuntime.consumeResume(nextChapterNum, agents, plannedStages)
+                : null;
+            WORKFLOW_STATE.studioResume = false;
+
+            WORKFLOW_STATE.outputs = {};
+            if (resumeData && resumeData.outputs) {
+                Object.assign(WORKFLOW_STATE.outputs, resumeData.outputs);
+                UI.updateProgress(`→ 已从检查点恢复 ${Object.keys(resumeData.outputs).length} 份 Agent 输出`);
+            }
 
 
             // 计算全局提示词（如果有）
@@ -32824,17 +32845,49 @@ ${JSON.stringify(structuredInput, null, 2)}
             const preSnapshot = await Snapshot.create();
             WORKFLOW_STATE.currentUserInput = userInput;
 
+            if (resumeData && resumeData.snapshot && resumeData.completedAgents.length > 0) {
+                // 中断前已有 Agent 改过状态书：先回到本章开始时的状态，再只跑剩余阶段。
+                try {
+                    UI.updateProgress('→ 从检查点还原章节开始时的状态书...');
+                    await Snapshot.restore(resumeData.snapshot);
+                } catch (error) {
+                    UI.updateProgress(`⚠️ 状态书还原失败，将按当前状态继续：${error.message}`, true);
+                }
+            }
+
             const sortedStages = CONFIG.WORKFLOW_STAGES.sort((a, b) => a.stage - b.stage);
             let aborted = false;
+
+            if (execRuntime) {
+                execRuntime.beginRun({
+                    chapter: nextChapterNum,
+                    agents,
+                    stages: sortedStages.map(stage => ({
+                        stage: stage.stage,
+                        name: stage.name,
+                        mode: stage.mode,
+                        agents: stage.agents.filter(key => agents.includes(key)),
+                    })),
+                    format: WORKFLOW_STATE.activeFormat || 'text',
+                    snapshot: preSnapshot,
+                    resume: Boolean(resumeData),
+                });
+            }
 
             try {
                 for (const stage of sortedStages) {
                     const stageAgents = stage.agents.filter(key => agents.includes(key));
                     if (stageAgents.length === 0) continue;
 
+                    if (execRuntime && execRuntime.shouldSkipStage(stage.stage)) {
+                        UI.updateProgress(`=== 阶段${stage.stage}: ${stage.name} 已从检查点跳过 ===`);
+                        continue;
+                    }
+
                     console.time(`阶段 ${stage.stage}: ${stage.name}`);
 
                     UI.updateProgress(`=== 阶段${stage.stage}: ${stage.name} ${stage.mode === 'parallel' ? '(并行)' : ''} ===`);
+                    if (execRuntime) execRuntime.stageStart(stage.stage, stage.name, stage.mode);
 
                     if (stage.mode === 'serial') {
                         // 串行执行：按 order 排序后依次执行
@@ -32842,9 +32895,18 @@ ${JSON.stringify(structuredInput, null, 2)}
                             (CONFIG.AGENTS[a]?.order || 999) - (CONFIG.AGENTS[b]?.order || 999)
                         );
                         for (const agentKey of sorted) {
+                            if (execRuntime && execRuntime.shouldSkipAgent(stage.stage, agentKey)) {
+                                UI.updateProgress(`  ↷ ${agentKey} 已从检查点跳过`);
+                                continue;
+                            }
+                            if (execRuntime) {
+                                await execRuntime.waitForGate(agentKey, () => WORKFLOW_STATE.shouldStop, () => new UserInterruptError());
+                                execRuntime.agentStart(agentKey);
+                            }
                             console.time(`Agent ${agentKey}`);
                             await this._executeAgentByRole(agentKey, false, { userInput, isParallel: false });
                             console.timeEnd(`Agent ${agentKey}`);
+                            if (execRuntime) execRuntime.agentDone(agentKey);
 
                             if (WORKFLOW_STATE.shouldStop) {
                                 throw new UserInterruptError();
@@ -32855,9 +32917,20 @@ ${JSON.stringify(structuredInput, null, 2)}
                         const parallelAgents = stageAgents.sort((a, b) =>
                             (CONFIG.AGENTS[a]?.order || 999) - (CONFIG.AGENTS[b]?.order || 999)
                         );
-                        UI.updateProgress(`  并行执行: ${parallelAgents.map(k => CONFIG.AGENTS[k].name).join(', ')}`);
+                        const runnable = parallelAgents.filter((key) => {
+                            if (execRuntime && execRuntime.shouldSkipAgent(stage.stage, key)) {
+                                UI.updateProgress(`  ↷ ${key} 已从检查点跳过`);
+                                return false;
+                            }
+                            return true;
+                        });
+                        UI.updateProgress(`  并行执行: ${runnable.map(k => CONFIG.AGENTS[k].name).join(', ') || '无（已全部跳过）'}`);
 
-                        const parallelPromises = parallelAgents.map(async (agentKey) => {
+                        const parallelPromises = runnable.map(async (agentKey) => {
+                            if (execRuntime) {
+                                await execRuntime.waitForGate(agentKey, () => WORKFLOW_STATE.shouldStop, () => new UserInterruptError());
+                                execRuntime.agentStart(agentKey);
+                            }
                             console.time(`并行 Agent ${agentKey}`);
                             await this._executeAgentByRole(agentKey, false, {
                                 userInput,
@@ -32865,6 +32938,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                                 parallelBeforeSnapshot: null // 并行阶段没有 before 快照
                             });
                             console.timeEnd(`并行 Agent ${agentKey}`);
+                            if (execRuntime) execRuntime.agentDone(agentKey);
                         });
 
                         await Promise.all(parallelPromises);
@@ -32888,6 +32962,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                         }
                     }
 
+                    if (execRuntime) execRuntime.stageDone(stage.stage);
                     console.timeEnd(`阶段 ${stage.stage}: ${stage.name}`);
 
                     if (WORKFLOW_STATE.shouldStop) {
@@ -32895,6 +32970,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     }
                 }
 
+                if (execRuntime) execRuntime.allDone();
                 if (WORKFLOW_STATE.shouldStop) throw new UserInterruptError();
                 if (WORKFLOW_STATE.discarded) throw new AbortChapterError();
 
@@ -32986,6 +33062,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     // ---------- 结束修改 ----------
 
                     UI.updateProgress('→ 保存章节...');
+                    if (execRuntime) execRuntime.syncOutputs(WORKFLOW_STATE.outputs);
                     const snapshot = await Snapshot.create();
 
                     const chapterData = { title, content: cleanContent };
@@ -33014,6 +33091,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     if (saveSuccess) {
                         UI.updateProgress(`📚 第${nextChapterNum}章已保存: ${title}`);
                         UI.updateCurrentChapterNum();
+                        if (execRuntime) execRuntime.saved();
 
 
                         // ===== 分支系统：更新当前分支最新章节 =====
@@ -33024,6 +33102,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     } else {
                         UI.updateProgress(`⚠️ 第${nextChapterNum}章保存可能失败`, true);
                         console.warn('[DEBUG][executeWorkflow] 章节保存失败');
+                        if (execRuntime) execRuntime.fail('章节保存失败');
                     }
 
                     // 更新跨章记忆
@@ -33054,6 +33133,10 @@ ${JSON.stringify(structuredInput, null, 2)}
             } catch (error) {
                 console.error('[DEBUG][executeWorkflow] 捕获到异常:', error);
                 console.timeEnd('executeWorkflow 总耗时');
+                if (execRuntime) {
+                    if (error.name === 'UserInterruptError') execRuntime.abort('用户中断');
+                    else execRuntime.fail(error && error.message ? error.message : String(error));
+                }
                 if (error.name === 'ExistingBranchError') {
                     WORKFLOW_STATE.discarded = true;
                     return { success: false, aborted: false, branchConflict: true };
@@ -33090,6 +33173,9 @@ ${JSON.stringify(structuredInput, null, 2)}
                     }
                 }
 
+                if (execRuntime) {
+                    execRuntime.finish({ discarded: Boolean(WORKFLOW_STATE.discarded), aborted: Boolean(aborted) });
+                }
             }
         },
 
@@ -39681,13 +39767,15 @@ ${JSON.stringify(structuredInput, null, 2)}
 
             function send(event) {
                 const type = typeof event === 'string' ? event : event && event.type;
+                // 保留完整事件对象：guard / assign / 订阅者都应看到 payload，而不只是 type
+                const payload = typeof event === 'string' ? { type: event } : (event || { type });
                 if (!type) return snapshot();
                 const state = definition.states[value] || {};
                 const on = state.on || {};
                 const transition = on[type] || on['*'];
                 const previous = value;
                 if (!transition) {
-                    notify(previous, { type });
+                    notify(previous, payload);
                     return snapshot();
                 }
                 const branches = Array.isArray(transition) ? transition : [transition];
@@ -39698,18 +39786,18 @@ ${JSON.stringify(structuredInput, null, 2)}
                     break;
                 }
                 if (!chosen) {
-                    notify(previous, { type });
+                    notify(previous, payload);
                     return snapshot();
                 }
                 const target = typeof chosen === 'string' ? chosen : (chosen.target || chosen.targetState);
                 if (target && definition.states[target]) {
-                    runActions(state.exit, { type });
+                    runActions(state.exit, payload);
                     value = target;
-                    runActions(definition.states[target].entry, { type });
+                    runActions(definition.states[target].entry, payload);
                 }
-                runActions(typeof chosen === 'string' ? null : chosen.actions, { type });
+                runActions(typeof chosen === 'string' ? null : chosen.actions, payload);
                 if (TERMINAL_STATES.includes(value)) status = 'done';
-                notify(previous, { type });
+                notify(previous, payload);
                 return snapshot();
             }
 
@@ -39901,6 +39989,642 @@ ${JSON.stringify(structuredInput, null, 2)}
     })();
 
 
+    // ║  模块 38：执行控制                                                ║
+    // ║  ExecutionControl — 状态机桥接 / 阶段事件 / 暂停门 / 断点续跑      ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module ExecutionControl
+     *
+     * 把 StateMachine 接到旧版 Workflow.executeWorkflow 的真实阶段循环上：
+     *   - 每个阶段/Agent 的边界都会驱动 actor 并写入事件日志
+     *   - waitForGate() 在 Agent 开始前形成暂停门，支持暂停/继续/终止
+     *   - 检查点写入 localStorage，记录已完成阶段、Agent 输出与章节开始时的状态书快照
+     *   - 恢复时按签名校验章节与 Agent 配置，跳过已完成 Agent，并把输出/状态书还原到中断处
+     *
+     * 不依赖 DOM、TavernHelper 或任何网络 API；所有外部副作用由调用方提供。
+     */
+
+    const ExecutionControl = (() => {
+        const CHECKPOINT_KEY = 'novelCreator.executionCheckpoint.v1';
+        const MAX_JOURNAL = 100;
+        const MAX_SNAPSHOT_CHARS = 900000;
+        const MAX_CHECKPOINT_CHARS = 1800000;
+
+        let actor = null;
+        let run = null;
+        let paused = false;
+        let aborted = false;
+        let gateWaiters = [];
+        let journal = [];
+        let lastCheckpoint = null;
+        let listener = null;
+        const warnings = [];
+
+        function hasStateMachine() {
+            return typeof StateMachine !== 'undefined' && StateMachine && typeof StateMachine.createMachine === 'function';
+        }
+
+        function storage() {
+            try {
+                if (typeof localStorage !== 'undefined' && localStorage) return localStorage;
+            } catch (_) {
+                // 隐私模式可能直接抛错
+            }
+            return null;
+        }
+
+        function text(value, fallback) {
+            if (typeof value === 'string') return value;
+            if (value === null || value === undefined) return fallback || '';
+            return String(value);
+        }
+
+        function number(value, fallback) {
+            const parsed = typeof value === 'number' ? value : Number(value);
+            return Number.isFinite(parsed) ? parsed : fallback;
+        }
+
+        function pushWarning(message) {
+            warnings.push(message);
+            if (warnings.length > 20) warnings.shift();
+        }
+
+        function normalizeStage(source) {
+            const item = source && typeof source === 'object' ? source : {};
+            const agents = Array.isArray(item.agents) ? item.agents.map((key) => text(key)).filter(Boolean) : [];
+            return {
+                stage: number(item.stage, 0),
+                name: text(item.name, `阶段 ${number(item.stage, 0)}`),
+                mode: item.mode === 'parallel' ? 'parallel' : 'serial',
+                agents: [...new Set(agents)].sort(),
+                done: Boolean(item.done),
+            };
+        }
+
+        function signatureOf(agents, stages) {
+            const agentPart = [...new Set((Array.isArray(agents) ? agents : []).map((key) => text(key)))].sort().join(',');
+            const stagePart = (Array.isArray(stages) ? stages : [])
+                .map(normalizeStage)
+                .map((stage) => `${stage.stage}:${stage.mode}:${stage.agents.join('+')}`)
+                .join(';');
+            return `${agentPart}|${stagePart}`;
+        }
+
+        // ==================== 状态机定义 ====================
+
+        function createExecutionMachine(context) {
+            const patch = (fn) => ({ type: 'assign', assign: fn });
+            const complete = (list, key) => list.includes(key) ? list : [...list, key];
+            return StateMachine.createMachine({
+                id: 'novel-execution',
+                initial: 'idle',
+                context: Object.assign({
+                    chapter: 0,
+                    format: 'text',
+                    stage: 0,
+                    stageName: '',
+                    mode: 'serial',
+                    agent: '',
+                    agentVisits: 0,
+                    completedStages: [],
+                    completedAgents: [],
+                    resumed: false,
+                    message: '',
+                }, context || {}),
+                states: {
+                    idle: {
+                        on: {
+                            START: { target: 'preflight', actions: patch(() => ({ message: '开始预检' })) },
+                        },
+                    },
+                    preflight: {
+                        on: {
+                            OK: { target: 'planning', actions: patch(() => ({ message: '预检通过' })) },
+                            FAIL: { target: 'error', actions: patch((ctx, event) => ({ message: text(event && event.message, '预检失败') })) },
+                            ABORT: { target: 'aborted', actions: patch(() => ({ message: '已终止' })) },
+                        },
+                    },
+                    planning: {
+                        on: {
+                            READY: { target: 'generating', actions: patch(() => ({ message: '进入阶段执行' })) },
+                            RESTORE: {
+                                target: 'planning',
+                                actions: patch((ctx, event) => ({
+                                    completedStages: Array.isArray(event.completedStages) ? event.completedStages : ctx.completedStages,
+                                    completedAgents: Array.isArray(event.completedAgents) ? event.completedAgents : ctx.completedAgents,
+                                    message: '从检查点恢复',
+                                })),
+                            },
+                            FAIL: { target: 'error', actions: patch((ctx, event) => ({ message: text(event && event.message, '计划失败') })) },
+                            ABORT: { target: 'aborted' },
+                        },
+                    },
+                    generating: {
+                        on: {
+                            STAGE_START: {
+                                target: 'generating',
+                                actions: patch((ctx, event) => ({
+                                    stage: number(event && event.stage, ctx.stage),
+                                    stageName: text(event && event.name, ctx.stageName),
+                                    mode: text(event && event.mode, ctx.mode),
+                                    agent: '',
+                                    message: `进入阶段 ${text(event && event.name, '')}`,
+                                })),
+                            },
+                            AGENT_START: {
+                                target: 'generating',
+                                actions: patch((ctx, event) => ({
+                                    agent: text(event && event.agent),
+                                    agentVisits: ctx.agentVisits + 1,
+                                    message: `执行 ${text(event && event.agent)}`,
+                                })),
+                            },
+                            AGENT_DONE: {
+                                target: 'generating',
+                                actions: patch((ctx, event) => ({
+                                    agent: '',
+                                    completedAgents: complete(ctx.completedAgents, text(event && event.agent)),
+                                    message: `${text(event && event.agent)} 完成`,
+                                })),
+                            },
+                            STAGE_DONE: {
+                                target: 'generating',
+                                actions: patch((ctx, event) => ({
+                                    completedStages: complete(ctx.completedStages, number(event && event.stage, ctx.stage)),
+                                    agent: '',
+                                    message: `阶段 ${number(event && event.stage, ctx.stage)} 完成`,
+                                })),
+                            },
+                            RESTORE: {
+                                target: 'generating',
+                                actions: patch((ctx, event) => ({
+                                    completedStages: Array.isArray(event.completedStages) ? event.completedStages : ctx.completedStages,
+                                    completedAgents: Array.isArray(event.completedAgents) ? event.completedAgents : ctx.completedAgents,
+                                    message: '从检查点恢复',
+                                })),
+                            },
+                            PAUSE: { target: 'paused', actions: patch(() => ({ message: '暂停' })) },
+                            ALL_DONE: { target: 'saving', actions: patch(() => ({ message: '全部阶段完成' })) },
+                            FAIL: { target: 'error', actions: patch((ctx, event) => ({ message: text(event && event.message, '执行失败') })) },
+                            ABORT: { target: 'aborted', actions: patch(() => ({ message: '已终止' })) },
+                        },
+                    },
+                    paused: {
+                        on: {
+                            RESUME: { target: 'generating', actions: patch(() => ({ message: '继续执行' })) },
+                            ABORT: { target: 'aborted', actions: patch(() => ({ message: '已终止' })) },
+                            FAIL: { target: 'error', actions: patch((ctx, event) => ({ message: text(event && event.message, '执行失败') })) },
+                        },
+                    },
+                    saving: {
+                        on: {
+                            SAVED: { target: 'done', actions: patch(() => ({ message: '章节已保存' })) },
+                            FAIL: { target: 'error', actions: patch((ctx, event) => ({ message: text(event && event.message, '保存失败') })) },
+                            ABORT: { target: 'aborted' },
+                        },
+                    },
+                    error: {
+                        on: {
+                            RETRY: { target: 'planning', actions: patch(() => ({ message: '重试' })) },
+                            ABORT: { target: 'aborted' },
+                        },
+                    },
+                    done: {
+                        on: { RESET: { target: 'idle', actions: patch(() => ({ message: '就绪' })) } },
+                    },
+                    aborted: {
+                        on: { RESET: { target: 'idle', actions: patch(() => ({ message: '就绪' })) } },
+                    },
+                },
+            });
+        }
+
+        function attachListener(instance) {
+            instance.subscribe((snapshot, meta) => {
+                const event = meta && meta.event ? meta.event.type : 'SNAPSHOT';
+                journal.push({
+                    at: Date.now(),
+                    event,
+                    from: meta ? meta.from : null,
+                    state: snapshot.value,
+                    status: snapshot.status,
+                });
+                if (journal.length > MAX_JOURNAL) journal.shift();
+                if (typeof listener === 'function') {
+                    try { listener(snapshot, meta); } catch (_) { /* UI 刷新失败不影响执行 */ }
+                }
+            });
+        }
+
+        // ==================== 检查点 ====================
+
+        function loadCheckpoint() {
+            const store = storage();
+            if (!store) return null;
+            try {
+                const raw = store.getItem(CHECKPOINT_KEY);
+                if (!raw) return null;
+                const data = JSON.parse(raw);
+                if (!data || data.version !== 1) return null;
+                if (!Number.isFinite(data.chapter) || typeof data.signature !== 'string') return null;
+                if (!Array.isArray(data.stages) || !Array.isArray(data.agents)) return null;
+                return data;
+            } catch (error) {
+                pushWarning(`检查点读取失败：${error.message}`);
+                return null;
+            }
+        }
+
+        function saveCheckpoint() {
+            if (!run) return null;
+            const data = {
+                version: 1,
+                chapter: run.chapter,
+                format: run.format,
+                signature: run.signature,
+                agents: run.agents.slice(),
+                stages: run.stages.map((stage) => Object.assign({}, stage)),
+                completedAgents: (run.completedAgents || []).slice(),
+                completedStages: run.stages.filter((stage) => stage.done).map((stage) => stage.stage),
+                outputs: Object.assign({}, run.outputs || {}),
+                snapshot: run.snapshot || null,
+                actor: actor ? actor.serialize() : null,
+                updatedAt: Date.now(),
+            };
+            const store = storage();
+            if (!store) {
+                pushWarning('当前环境没有 localStorage，检查点仅保存在内存中');
+                lastCheckpoint = data;
+                return data;
+            }
+            let serialized = JSON.stringify(data);
+            if (serialized.length > MAX_CHECKPOINT_CHARS && data.snapshot) {
+                data.snapshot = null;
+                data.snapshotOmitted = true;
+                serialized = JSON.stringify(data);
+                pushWarning('状态书快照过大，检查点已省略快照（输出与进度仍保留）');
+            }
+            if (serialized.length > MAX_CHECKPOINT_CHARS) {
+                const outputs = {};
+                for (const [key, value] of Object.entries(data.outputs)) {
+                    const piece = text(value);
+                    outputs[key] = piece.length > 80000 ? `${piece.slice(0, 80000)}\n…（已截断）` : piece;
+                }
+                data.outputs = outputs;
+                serialized = JSON.stringify(data);
+                pushWarning('输出过大，检查点中的长输出已截断');
+            }
+            try {
+                store.setItem(CHECKPOINT_KEY, serialized);
+                lastCheckpoint = data;
+            } catch (error) {
+                pushWarning(`检查点写入失败：${error.message}`);
+                lastCheckpoint = data;
+            }
+            return data;
+        }
+
+        function clearCheckpoint() {
+            lastCheckpoint = null;
+            const store = storage();
+            if (!store) return;
+            try { store.removeItem(CHECKPOINT_KEY); } catch (_) { /* 忽略 */ }
+        }
+
+        function checkpointInfo() {
+            const data = lastCheckpoint || loadCheckpoint();
+            if (!data) return { exists: false, canResume: false };
+            const totalAgents = data.agents.length;
+            const doneAgents = (data.completedAgents || []).length;
+            return {
+                exists: true,
+                chapter: data.chapter,
+                format: text(data.format, 'text'),
+                agents: data.agents.slice(),
+                stages: Array.isArray(data.stages) ? data.stages.map(normalizeStage) : [],
+                completedAgents: (data.completedAgents || []).slice(),
+                completedStages: (data.completedStages || []).slice(),
+                totalAgents,
+                totalStages: Array.isArray(data.stages) ? data.stages.length : 0,
+                doneAgents,
+                percent: totalAgents > 0 ? Math.round((doneAgents / totalAgents) * 100) : 0,
+                updatedAt: data.updatedAt || 0,
+                signature: data.signature,
+                hasSnapshot: Boolean(data.snapshot),
+                hasOutputs: Boolean(data.outputs && Object.keys(data.outputs).length > 0),
+                canResume: Boolean(data.outputs && Object.keys(data.outputs).length > 0),
+                warnings: warnings.slice(-5),
+            };
+        }
+
+        /** 开始真正执行前调用：校验检查点是否属于当前章节和 Agent 组合 */
+        function consumeResume(chapter, agents, stages) {
+            const data = loadCheckpoint();
+            if (!data) return null;
+            if (data.chapter !== number(chapter, 0)) return null;
+            const expected = signatureOf(agents, stages);
+            if (data.signature !== expected) return null;
+            lastCheckpoint = data;
+            return {
+                chapter: data.chapter,
+                outputs: Object.assign({}, data.outputs || {}),
+                snapshot: data.snapshot || null,
+                completedAgents: (data.completedAgents || []).slice(),
+                completedStages: (data.completedStages || []).slice(),
+            };
+        }
+
+        // ==================== 执行控制 ====================
+
+        function beginRun(options) {
+            if (!hasStateMachine()) return null;
+            const opts = options || {};
+            const chapter = number(opts.chapter, 1);
+            const agents = Array.isArray(opts.agents) ? opts.agents.map((key) => text(key)) : [];
+            const stages = Array.isArray(opts.stages) ? opts.stages.map(normalizeStage) : [];
+            const resumeData = opts.resume ? (lastCheckpoint || consumeResume(chapter, agents, stages)) : null;
+
+            run = {
+                chapter,
+                agents: [...new Set(agents)],
+                stages: stages.map((stage) => Object.assign({}, stage, { agents: stage.agents.slice() })),
+                format: text(opts.format, 'text'),
+                signature: signatureOf(agents, stages),
+                outputs: {},
+                snapshot: opts.snapshot || null,
+                completedAgents: resumeData ? resumeData.completedAgents.slice() : [],
+                startedAt: Date.now(),
+                updatedAt: Date.now(),
+                resumed: Boolean(resumeData),
+            };
+            if (resumeData && resumeData.outputs) run.outputs = Object.assign({}, resumeData.outputs);
+            if (resumeData && resumeData.snapshot) run.snapshot = resumeData.snapshot;
+            if (resumeData) {
+                for (const stage of run.stages) {
+                    if (resumeData.completedStages.includes(stage.stage)) stage.done = true;
+                }
+            }
+
+            paused = false;
+            aborted = false;
+            gateWaiters = [];
+            journal = [];
+
+            actor = StateMachine.interpret(createExecutionMachine({
+                chapter,
+                format: run.format,
+                resumed: run.resumed,
+                totalStages: run.stages.length,
+                totalAgents: run.agents.length,
+                completedStages: resumeData ? resumeData.completedStages.slice() : [],
+                completedAgents: resumeData ? resumeData.completedAgents.slice() : [],
+            }));
+            attachListener(actor);
+            actor.start();
+            actor.send({ type: 'START' });
+            actor.send({ type: 'OK' });
+            actor.send({ type: 'READY' });
+            if (resumeData) {
+                actor.send({
+                    type: 'RESTORE',
+                    completedStages: resumeData.completedStages,
+                    completedAgents: resumeData.completedAgents,
+                });
+            }
+            saveCheckpoint();
+            return snapshot();
+        }
+
+        function releaseGate() {
+            const waiters = gateWaiters;
+            gateWaiters = [];
+            for (const waiter of waiters) {
+                if (aborted) waiter.reject(new Error(waiter.reason || '用户终止执行'));
+                else waiter.resolve();
+            }
+        }
+
+        function waitForGate(agentKey, shouldAbort, errorFactory) {
+            const makeError = (message) => {
+                if (typeof errorFactory === 'function') {
+                    try { return errorFactory(message); } catch (_) { /* 退回通用错误 */ }
+                }
+                return new Error(message);
+            };
+            if (aborted) return Promise.reject(makeError('用户终止执行'));
+            if (typeof shouldAbort === 'function' && shouldAbort()) {
+                abort('用户中断');
+                return Promise.reject(makeError('用户终止执行'));
+            }
+            if (!paused) return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                gateWaiters.push({
+                    agentKey: text(agentKey),
+                    resolve,
+                    reject: (reason) => reject(makeError(reason || '用户终止执行')),
+                });
+            });
+        }
+
+        function pause() {
+            if (!actor || aborted) return snapshot();
+            if (actor.value === 'done' || actor.value === 'aborted' || actor.value === 'error') return snapshot();
+            paused = true;
+            actor.send({ type: 'PAUSE' });
+            saveCheckpoint();
+            return snapshot();
+        }
+
+        function resume() {
+            if (!actor) return snapshot();
+            paused = false;
+            if (actor.value === 'paused') actor.send({ type: 'RESUME' });
+            releaseGate();
+            saveCheckpoint();
+            return snapshot();
+        }
+
+        function abort(reason) {
+            aborted = true;
+            paused = false;
+            if (actor) actor.send({ type: 'ABORT' });
+            for (const waiter of gateWaiters) waiter.reject(new Error(text(reason, '用户终止执行')));
+            gateWaiters = [];
+            if (run) {
+                run.updatedAt = Date.now();
+                saveCheckpoint();
+            }
+            return snapshot();
+        }
+
+        function stageStart(stage, name, mode) {
+            if (!actor) return;
+            actor.send({ type: 'STAGE_START', stage, name, mode });
+        }
+
+        function agentStart(agentKey) {
+            if (!actor) return;
+            actor.send({ type: 'AGENT_START', agent: agentKey });
+        }
+
+        function agentDone(agentKey) {
+            if (!run) return;
+            const key = text(agentKey);
+            if (key && !run.completedAgents.includes(key)) run.completedAgents.push(key);
+            run.updatedAt = Date.now();
+            if (actor) actor.send({ type: 'AGENT_DONE', agent: key });
+            saveCheckpoint();
+        }
+
+        function stageDone(stage) {
+            if (!run) return;
+            const numberStage = number(stage, 0);
+            const definition = run.stages.find((item) => item.stage === numberStage);
+            if (definition) definition.done = true;
+            run.updatedAt = Date.now();
+            if (actor) actor.send({ type: 'STAGE_DONE', stage: numberStage });
+            saveCheckpoint();
+        }
+
+        function shouldSkipStage(stage) {
+            if (!run || !run.resumed) return false;
+            const numberStage = number(stage, 0);
+            const definition = run.stages.find((item) => item.stage === numberStage);
+            if (!definition) return false;
+            return definition.done || definition.agents.every((key) => run.completedAgents.includes(key));
+        }
+
+        function shouldSkipAgent(stage, agentKey) {
+            if (!run || !run.resumed) return false;
+            return run.completedAgents.includes(text(agentKey));
+        }
+
+        function syncOutputs(outputs) {
+            if (!run) return;
+            const source = outputs && typeof outputs === 'object' ? outputs : {};
+            const safe = {};
+            for (const [key, value] of Object.entries(source)) {
+                if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') safe[key] = value;
+                else {
+                    try { safe[key] = JSON.stringify(value); } catch (_) { safe[key] = ''; }
+                }
+            }
+            run.outputs = safe;
+            run.updatedAt = Date.now();
+            saveCheckpoint();
+        }
+
+        function allDone() {
+            if (actor) actor.send({ type: 'ALL_DONE' });
+        }
+
+        function saved() {
+            if (actor) actor.send({ type: 'SAVED' });
+            clearCheckpoint();
+        }
+
+        function fail(message) {
+            if (actor) actor.send({ type: 'FAIL', message: text(message, '执行失败') });
+            if (run) {
+                run.updatedAt = Date.now();
+                saveCheckpoint();
+            }
+        }
+
+        function finish(options) {
+            const opts = options || {};
+            if (!run) return snapshot();
+            run.updatedAt = Date.now();
+            if (opts.discarded || opts.aborted) {
+                abort('章节已废弃');
+                clearCheckpoint();
+            } else if (actor && !['done', 'aborted', 'error'].includes(actor.value)) {
+                // 正常退出但没走到 saved()：保留检查点，允许下一次恢复
+                saveCheckpoint();
+            }
+            return snapshot();
+        }
+
+        function reset() {
+            clearCheckpoint();
+            actor = null;
+            run = null;
+            paused = false;
+            aborted = false;
+            gateWaiters = [];
+            journal = [];
+            lastCheckpoint = null;
+        }
+
+        function snapshot() {
+            const snap = actor ? actor.getSnapshot() : null;
+            const context = snap ? snap.context : {};
+            const totalAgents = run ? run.agents.length : (context.totalAgents || 0);
+            const totalStages = run ? run.stages.length : (context.totalStages || 0);
+            const doneAgents = Array.isArray(context.completedAgents) ? context.completedAgents.length : 0;
+            const doneStages = Array.isArray(context.completedStages) ? context.completedStages.length : 0;
+            return {
+                active: Boolean(actor),
+                state: snap ? snap.value : 'idle',
+                status: snap ? snap.status : 'ready',
+                context,
+                paused,
+                aborted,
+                availableEvents: actor ? actor.availableEvents.slice() : [],
+                progress: {
+                    totalAgents,
+                    doneAgents,
+                    totalStages,
+                    doneStages,
+                    percent: totalAgents > 0 ? Math.round((doneAgents / totalAgents) * 100) : 0,
+                },
+                journal: journal.slice(-40),
+                checkpoint: checkpointInfo(),
+                run: run ? {
+                    chapter: run.chapter,
+                    format: run.format,
+                    resumed: run.resumed,
+                    startedAt: run.startedAt,
+                    updatedAt: run.updatedAt,
+                } : null,
+                warnings: warnings.slice(-5),
+            };
+        }
+
+        return {
+            CHECKPOINT_KEY,
+            setListener(fn) { listener = typeof fn === 'function' ? fn : null; },
+            isAvailable: hasStateMachine,
+            signatureOf,
+            beginRun,
+            waitForGate,
+            pause,
+            resume,
+            abort,
+            stageStart,
+            agentStart,
+            agentDone,
+            stageDone,
+            shouldSkipStage,
+            shouldSkipAgent,
+            syncOutputs,
+            allDone,
+            saved,
+            fail,
+            finish,
+            consumeResume,
+            loadCheckpoint,
+            saveCheckpoint,
+            clearCheckpoint,
+            checkpointInfo,
+            snapshot,
+            getJournal: () => journal.slice(),
+            reset,
+        };
+    })();
+
+
     // ║  模块 33：专业工作室面板                                           ║
     // ║  StudioPanel — 六形态 / 要素 / 角色卡 / 资源 / 画布 / 工作流 / 状态机 / 体检 ║
     // ╚══════════════════════════════════════════════════════════════════╝
@@ -39973,6 +40697,12 @@ ${JSON.stringify(structuredInput, null, 2)}
                 this.machine.subscribe((snapshot, meta) => {
                     this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
                     if (this.machineEvents.length > 60) this.machineEvents.shift();
+                    if (this.root && this.tab === 'machine') this._render();
+                });
+            }
+            // 真实章节执行的状态变化也刷新状态机页
+            if (typeof ExecutionControl !== 'undefined' && ExecutionControl.setListener) {
+                ExecutionControl.setListener(() => {
                     if (this.root && this.tab === 'machine') this._render();
                 });
             }
@@ -40962,10 +41692,46 @@ ${JSON.stringify(structuredInput, null, 2)}
             this._render();
         }
 
+        async _resumeExecution() {
+            if (typeof ExecutionControl === 'undefined' || typeof Workflow === 'undefined') {
+                this._notify('执行控制模块未加载', 'bad');
+                return;
+            }
+            const info = ExecutionControl.checkpointInfo();
+            if (!info.exists) {
+                this._notify('没有可恢复的检查点', 'warn');
+                return;
+            }
+            const chapters = this._chapters();
+            const chapter = chapters.length > 0 ? Math.max(...chapters.map(item => item.num)) + 1 : 1;
+            if (info.chapter !== chapter) {
+                this._notify(`检查点是第 ${info.chapter} 章，当前应写第 ${chapter} 章，已取消恢复`, 'bad');
+                return;
+            }
+            if (typeof UI !== 'undefined' && typeof UI.calculateAgentsFromSelection === 'function') {
+                const selected = UI.calculateAgentsFromSelection().slice().sort().join(',');
+                const saved = info.agents.slice().sort().join(',');
+                if (selected !== saved) {
+                    this._notify('当前 Agent 选择与检查点不一致，请先恢复原配置再继续', 'bad');
+                    return;
+                }
+            }
+            WORKFLOW_STATE.studioResume = true;
+            this.close();
+            try {
+                await Workflow.executeOneChapter();
+            } catch (error) {
+                this._notify(`恢复执行失败：${error.message}`, 'bad');
+            }
+        }
+
         _renderMachine() {
             if (!this.machine) return '<div class="nc-studio-empty">状态机模块未加载</div>';
             const snapshot = this.machine.getSnapshot();
             const events = this.machine.availableEvents;
+            const exec = (typeof ExecutionControl !== 'undefined' && ExecutionControl.snapshot)
+                ? ExecutionControl.snapshot() : null;
+            const cp = exec ? exec.checkpoint : { exists: false };
             const buttons = events.map(event => `
                 <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="machine-send" data-event="${this._esc(event)}">${this._esc(event)}</button>
             `).join('');
@@ -40973,6 +41739,14 @@ ${JSON.stringify(structuredInput, null, 2)}
             const states = this.machine.stateNames.map(name => `
                 <span class="nc-studio-badge nc-studio-badge--${name === snapshot.value ? 'ok' : ''}">${this._esc(name)}</span>
             `).join(' ');
+            const execLog = exec ? exec.journal.slice(-14).map((entry) =>
+                `<div class="nc-studio-hint">${new Date(entry.at).toLocaleTimeString()} · ${this._esc(entry.event)} → ${this._esc(entry.state)}</div>`
+            ).join('') : '';
+            const execBadge = !exec || !exec.active
+                ? '未运行'
+                : exec.aborted ? '已终止' : exec.state === 'error' ? '异常' : exec.state === 'done' ? '已完成'
+                    : exec.paused ? '已暂停' : `执行中 · ${exec.context.message || ''}`;
+            const progress = exec ? exec.progress : { percent: 0, doneAgents: 0, totalAgents: 0, doneStages: 0, totalStages: 0 };
 
             return `
                 <div class="nc-studio-grid">
@@ -40982,7 +41756,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                             <div class="nc-studio-health nc-studio-health--${snapshot.status === 'paused' ? 'warn' : snapshot.status === 'stopped' ? 'fail' : 'pass'}">
                                 <div class="nc-studio-health-dot"></div>
                                 <div><div class="nc-studio-health-title">${this._esc(snapshot.value)} · ${this._esc(snapshot.status)}</div>
-                                <div class="nc-studio-hint">小说创作流程机 · 不依赖酒馆</div></div>
+                                <div class="nc-studio-hint">演示机 · 不依赖酒馆</div></div>
                             </div>
                             <div class="nc-studio-row">
                                 <button class="nc-btn nc-btn-xs nc-btn-primary" data-action="machine-start">start</button>
@@ -40991,6 +41765,36 @@ ${JSON.stringify(structuredInput, null, 2)}
                                 <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="machine-stop">stop</button>
                                 <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="machine-reset">reset</button>
                             </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">真实执行 · 章节工作流</div>
+                            <div class="nc-studio-health nc-studio-health--${!exec || !exec.active ? 'warn' : exec.aborted || exec.state === 'error' ? 'fail' : exec.paused ? 'warn' : 'pass'}">
+                                <div class="nc-studio-health-dot"></div>
+                                <div>
+                                    <div class="nc-studio-health-title">${this._esc(execBadge)}</div>
+                                    <div class="nc-studio-hint">${exec && exec.run ? `第 ${this._esc(exec.run.chapter)} 章 · ${this._esc(exec.run.format)}${exec.run.resumed ? ' · 恢复执行' : ''}` : '尚未启动章节工作流'}</div>
+                                </div>
+                            </div>
+                            <div class="nc-studio-hint">Agent ${progress.doneAgents}/${progress.totalAgents} · 阶段 ${progress.doneStages}/${progress.totalStages}</div>
+                            <div class="nc-studio-bar"><i style="width:${progress.percent}%"></i></div>
+                            <div class="nc-studio-row" style="margin-top:10px">
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="exec-pause">暂停执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-secondary" data-action="exec-resume">继续执行</button>
+                                <button class="nc-btn nc-btn-xs nc-btn-danger" data-action="exec-abort">终止执行</button>
+                            </div>
+                            <div class="nc-studio-hint" style="margin-top:8px">暂停门只在 Agent 开始前生效，已在运行的 Agent 会等本轮结束后停下。</div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">断点续跑</div>
+                            ${cp.exists ? `
+                                <div class="nc-studio-hint">第 ${this._esc(cp.chapter)} 章 · ${this._esc(cp.format)} · 已完成 ${cp.doneAgents}/${cp.totalAgents} 个 Agent（${cp.percent}%）</div>
+                                <div class="nc-studio-hint">更新于 ${new Date(cp.updatedAt).toLocaleString()} · 输出 ${cp.hasOutputs ? '已保存' : '缺失'} · 状态书快照 ${cp.hasSnapshot ? '已保存' : '缺失'}</div>
+                                <div class="nc-studio-row" style="margin-top:10px">
+                                    <button class="nc-btn nc-btn-xs nc-btn--teal" data-action="exec-resume-run">恢复这一章</button>
+                                    <button class="nc-btn nc-btn-xs nc-btn-ghost" data-action="exec-clear">清除检查点</button>
+                                </div>
+                                ${!cp.canResume ? '<div class="nc-studio-hint">⚠️ 检查点没有 Agent 输出，恢复后只能重跑全部阶段。</div>' : ''}
+                            ` : '<div class="nc-studio-hint">暂无检查点。执行中断或失败时会自动写入。</div>'}
                         </div>
                         <div class="nc-studio-card">
                             <div class="nc-studio-card-title">可用事件</div>
@@ -41010,12 +41814,20 @@ ${JSON.stringify(structuredInput, null, 2)}
                             <pre class="nc-studio-pre">${this._esc(JSON.stringify(snapshot.context, null, 2))}</pre>
                         </div>
                         <div class="nc-studio-card">
-                            <div class="nc-studio-card-title">事件日志</div>
+                            <div class="nc-studio-card-title">演示事件日志</div>
                             <div class="nc-studio-checks">${log || '<div class="nc-studio-hint">暂无事件</div>'}</div>
                         </div>
                         <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">真实执行事件</div>
+                            <div class="nc-studio-checks">${execLog || '<div class="nc-studio-hint">暂无事件</div>'}</div>
+                        </div>
+                        ${exec && exec.warnings.length ? `<div class="nc-studio-card">
+                            <div class="nc-studio-card-title">执行提醒</div>
+                            ${exec.warnings.map(warning => `<div class="nc-studio-hint">⚠ ${this._esc(warning)}</div>`).join('')}
+                        </div>` : ''}
+                        <div class="nc-studio-card">
                             <div class="nc-studio-card-title">接口约定</div>
-                            <p class="nc-studio-p">actor.getSnapshot() / send(event) / subscribe(fn) / serialize()；runner 按当前状态调用 handler 并把返回事件送回。所有逻辑同步可测，异步副作用在 runner 里。</p>
+                            <p class="nc-studio-p">actor.getSnapshot() / send(event) / subscribe(fn) / serialize()；事件 payload 会传给 guard 与 assign。真实执行由 ExecutionControl 在每个阶段/Agent 边界驱动同一套状态机，检查点落在 localStorage。</p>
                         </div>
                     </div>
                 </div>
@@ -41571,6 +42383,33 @@ ${JSON.stringify(structuredInput, null, 2)}
                 this._render();
             } else if (action === 'machine-demo') {
                 this._runMachineDemo();
+            } else if (action === 'exec-pause') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.pause();
+                    this._notify('已请求暂停：下一个 Agent 开始前生效', 'warn');
+                    this._render();
+                }
+            } else if (action === 'exec-resume') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.resume();
+                    this._notify('已继续执行', 'ok');
+                    this._render();
+                }
+            } else if (action === 'exec-abort') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.abort('工作室终止');
+                    if (typeof WORKFLOW_STATE !== 'undefined') WORKFLOW_STATE.shouldStop = true;
+                    this._notify('已终止执行', 'warn');
+                    this._render();
+                }
+            } else if (action === 'exec-clear') {
+                if (typeof ExecutionControl !== 'undefined') {
+                    ExecutionControl.clearCheckpoint();
+                    this._notify('检查点已清除', 'ok');
+                    this._render();
+                }
+            } else if (action === 'exec-resume-run') {
+                this._resumeExecution();
             } else if (action === 'toggle-deployment') {
                 const id = target.getAttribute('data-id');
                 const deployment = this.deployments.find((item) => item.id === id);
@@ -42000,6 +42839,27 @@ ${JSON.stringify(structuredInput, null, 2)}
 
         /** 轻量状态机 */
         stateMachine: (typeof StateMachine !== 'undefined') ? StateMachine : null,
+
+        /** 真实执行控制：阶段事件 / 暂停门 / 断点续跑 */
+        executionControl: (typeof ExecutionControl !== 'undefined') ? ExecutionControl : null,
+
+        /** 从最近检查点恢复当前章节工作流 */
+        resumeExecution: async () => {
+            if (typeof ExecutionControl === 'undefined' || typeof Workflow === 'undefined') return null;
+            const info = ExecutionControl.checkpointInfo();
+            if (!info.exists) {
+                if (typeof Notify !== 'undefined' && Notify.warning) Notify.warning('没有可恢复的检查点');
+                return null;
+            }
+            const chapters = (typeof Storage !== 'undefined') ? Storage.loadChapters() : [];
+            const chapter = chapters.length > 0 ? Math.max(...chapters.map(item => item.num)) + 1 : 1;
+            if (info.chapter !== chapter) {
+                if (typeof Notify !== 'undefined' && Notify.error) Notify.error(`检查点是第 ${info.chapter} 章，当前是第 ${chapter} 章`);
+                return null;
+            }
+            WORKFLOW_STATE.studioResume = true;
+            return Workflow.executeOneChapter();
+        },
 
         /** 创建一条不依赖酒馆的小说流程机 */
         createNovelMachine: (context) => {

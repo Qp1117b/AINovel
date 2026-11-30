@@ -57,6 +57,27 @@
         /** 轻量状态机 */
         stateMachine: (typeof StateMachine !== 'undefined') ? StateMachine : null,
 
+        /** 真实执行控制：阶段事件 / 暂停门 / 断点续跑 */
+        executionControl: (typeof ExecutionControl !== 'undefined') ? ExecutionControl : null,
+
+        /** 从最近检查点恢复当前章节工作流 */
+        resumeExecution: async () => {
+            if (typeof ExecutionControl === 'undefined' || typeof Workflow === 'undefined') return null;
+            const info = ExecutionControl.checkpointInfo();
+            if (!info.exists) {
+                if (typeof Notify !== 'undefined' && Notify.warning) Notify.warning('没有可恢复的检查点');
+                return null;
+            }
+            const chapters = (typeof Storage !== 'undefined') ? Storage.loadChapters() : [];
+            const chapter = chapters.length > 0 ? Math.max(...chapters.map(item => item.num)) + 1 : 1;
+            if (info.chapter !== chapter) {
+                if (typeof Notify !== 'undefined' && Notify.error) Notify.error(`检查点是第 ${info.chapter} 章，当前是第 ${chapter} 章`);
+                return null;
+            }
+            WORKFLOW_STATE.studioResume = true;
+            return Workflow.executeOneChapter();
+        },
+
         /** 创建一条不依赖酒馆的小说流程机 */
         createNovelMachine: (context) => {
             if (typeof StateMachine === 'undefined') return null;

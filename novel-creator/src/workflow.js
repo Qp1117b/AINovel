@@ -1728,11 +1728,32 @@
 
             await activateAllExistingStateBooks();
 
-            WORKFLOW_STATE.outputs = {};
-
             const chapters = Storage.loadChapters();
             const nextChapterNum = chapters.length > 0 ? Math.max(...chapters.map(c => c.num)) + 1 : 1;
             WORKFLOW_STATE.currentChapter = nextChapterNum;
+
+            // ===== 工作室执行控制：状态机桥接 + 断点续跑 =====
+            // 纯附加层：未开启恢复时行为与旧版完全一致。
+            const execRuntime = (typeof ExecutionControl !== 'undefined' && ExecutionControl.isAvailable())
+                ? ExecutionControl : null;
+            const plannedStages = (CONFIG.WORKFLOW_STAGES || [])
+                .map(stage => ({
+                    stage: stage.stage,
+                    name: stage.name,
+                    mode: stage.mode,
+                    agents: (stage.agents || []).filter(key => agents.includes(key)),
+                }))
+                .filter(stage => stage.agents.length > 0);
+            const resumeData = (execRuntime && WORKFLOW_STATE.studioResume)
+                ? execRuntime.consumeResume(nextChapterNum, agents, plannedStages)
+                : null;
+            WORKFLOW_STATE.studioResume = false;
+
+            WORKFLOW_STATE.outputs = {};
+            if (resumeData && resumeData.outputs) {
+                Object.assign(WORKFLOW_STATE.outputs, resumeData.outputs);
+                UI.updateProgress(`→ 已从检查点恢复 ${Object.keys(resumeData.outputs).length} 份 Agent 输出`);
+            }
 
 
             // 计算全局提示词（如果有）
@@ -1768,17 +1789,49 @@
             const preSnapshot = await Snapshot.create();
             WORKFLOW_STATE.currentUserInput = userInput;
 
+            if (resumeData && resumeData.snapshot && resumeData.completedAgents.length > 0) {
+                // 中断前已有 Agent 改过状态书：先回到本章开始时的状态，再只跑剩余阶段。
+                try {
+                    UI.updateProgress('→ 从检查点还原章节开始时的状态书...');
+                    await Snapshot.restore(resumeData.snapshot);
+                } catch (error) {
+                    UI.updateProgress(`⚠️ 状态书还原失败，将按当前状态继续：${error.message}`, true);
+                }
+            }
+
             const sortedStages = CONFIG.WORKFLOW_STAGES.sort((a, b) => a.stage - b.stage);
             let aborted = false;
+
+            if (execRuntime) {
+                execRuntime.beginRun({
+                    chapter: nextChapterNum,
+                    agents,
+                    stages: sortedStages.map(stage => ({
+                        stage: stage.stage,
+                        name: stage.name,
+                        mode: stage.mode,
+                        agents: stage.agents.filter(key => agents.includes(key)),
+                    })),
+                    format: WORKFLOW_STATE.activeFormat || 'text',
+                    snapshot: preSnapshot,
+                    resume: Boolean(resumeData),
+                });
+            }
 
             try {
                 for (const stage of sortedStages) {
                     const stageAgents = stage.agents.filter(key => agents.includes(key));
                     if (stageAgents.length === 0) continue;
 
+                    if (execRuntime && execRuntime.shouldSkipStage(stage.stage)) {
+                        UI.updateProgress(`=== 阶段${stage.stage}: ${stage.name} 已从检查点跳过 ===`);
+                        continue;
+                    }
+
                     console.time(`阶段 ${stage.stage}: ${stage.name}`);
 
                     UI.updateProgress(`=== 阶段${stage.stage}: ${stage.name} ${stage.mode === 'parallel' ? '(并行)' : ''} ===`);
+                    if (execRuntime) execRuntime.stageStart(stage.stage, stage.name, stage.mode);
 
                     if (stage.mode === 'serial') {
                         // 串行执行：按 order 排序后依次执行
@@ -1786,9 +1839,18 @@
                             (CONFIG.AGENTS[a]?.order || 999) - (CONFIG.AGENTS[b]?.order || 999)
                         );
                         for (const agentKey of sorted) {
+                            if (execRuntime && execRuntime.shouldSkipAgent(stage.stage, agentKey)) {
+                                UI.updateProgress(`  ↷ ${agentKey} 已从检查点跳过`);
+                                continue;
+                            }
+                            if (execRuntime) {
+                                await execRuntime.waitForGate(agentKey, () => WORKFLOW_STATE.shouldStop, () => new UserInterruptError());
+                                execRuntime.agentStart(agentKey);
+                            }
                             console.time(`Agent ${agentKey}`);
                             await this._executeAgentByRole(agentKey, false, { userInput, isParallel: false });
                             console.timeEnd(`Agent ${agentKey}`);
+                            if (execRuntime) execRuntime.agentDone(agentKey);
 
                             if (WORKFLOW_STATE.shouldStop) {
                                 throw new UserInterruptError();
@@ -1799,9 +1861,20 @@
                         const parallelAgents = stageAgents.sort((a, b) =>
                             (CONFIG.AGENTS[a]?.order || 999) - (CONFIG.AGENTS[b]?.order || 999)
                         );
-                        UI.updateProgress(`  并行执行: ${parallelAgents.map(k => CONFIG.AGENTS[k].name).join(', ')}`);
+                        const runnable = parallelAgents.filter((key) => {
+                            if (execRuntime && execRuntime.shouldSkipAgent(stage.stage, key)) {
+                                UI.updateProgress(`  ↷ ${key} 已从检查点跳过`);
+                                return false;
+                            }
+                            return true;
+                        });
+                        UI.updateProgress(`  并行执行: ${runnable.map(k => CONFIG.AGENTS[k].name).join(', ') || '无（已全部跳过）'}`);
 
-                        const parallelPromises = parallelAgents.map(async (agentKey) => {
+                        const parallelPromises = runnable.map(async (agentKey) => {
+                            if (execRuntime) {
+                                await execRuntime.waitForGate(agentKey, () => WORKFLOW_STATE.shouldStop, () => new UserInterruptError());
+                                execRuntime.agentStart(agentKey);
+                            }
                             console.time(`并行 Agent ${agentKey}`);
                             await this._executeAgentByRole(agentKey, false, {
                                 userInput,
@@ -1809,6 +1882,7 @@
                                 parallelBeforeSnapshot: null // 并行阶段没有 before 快照
                             });
                             console.timeEnd(`并行 Agent ${agentKey}`);
+                            if (execRuntime) execRuntime.agentDone(agentKey);
                         });
 
                         await Promise.all(parallelPromises);
@@ -1832,6 +1906,7 @@
                         }
                     }
 
+                    if (execRuntime) execRuntime.stageDone(stage.stage);
                     console.timeEnd(`阶段 ${stage.stage}: ${stage.name}`);
 
                     if (WORKFLOW_STATE.shouldStop) {
@@ -1839,6 +1914,7 @@
                     }
                 }
 
+                if (execRuntime) execRuntime.allDone();
                 if (WORKFLOW_STATE.shouldStop) throw new UserInterruptError();
                 if (WORKFLOW_STATE.discarded) throw new AbortChapterError();
 
@@ -1930,6 +2006,7 @@
                     // ---------- 结束修改 ----------
 
                     UI.updateProgress('→ 保存章节...');
+                    if (execRuntime) execRuntime.syncOutputs(WORKFLOW_STATE.outputs);
                     const snapshot = await Snapshot.create();
 
                     const chapterData = { title, content: cleanContent };
@@ -1958,6 +2035,7 @@
                     if (saveSuccess) {
                         UI.updateProgress(`📚 第${nextChapterNum}章已保存: ${title}`);
                         UI.updateCurrentChapterNum();
+                        if (execRuntime) execRuntime.saved();
 
 
                         // ===== 分支系统：更新当前分支最新章节 =====
@@ -1968,6 +2046,7 @@
                     } else {
                         UI.updateProgress(`⚠️ 第${nextChapterNum}章保存可能失败`, true);
                         console.warn('[DEBUG][executeWorkflow] 章节保存失败');
+                        if (execRuntime) execRuntime.fail('章节保存失败');
                     }
 
                     // 更新跨章记忆
@@ -1998,6 +2077,10 @@
             } catch (error) {
                 console.error('[DEBUG][executeWorkflow] 捕获到异常:', error);
                 console.timeEnd('executeWorkflow 总耗时');
+                if (execRuntime) {
+                    if (error.name === 'UserInterruptError') execRuntime.abort('用户中断');
+                    else execRuntime.fail(error && error.message ? error.message : String(error));
+                }
                 if (error.name === 'ExistingBranchError') {
                     WORKFLOW_STATE.discarded = true;
                     return { success: false, aborted: false, branchConflict: true };
@@ -2034,6 +2117,9 @@
                     }
                 }
 
+                if (execRuntime) {
+                    execRuntime.finish({ discarded: Boolean(WORKFLOW_STATE.discarded), aborted: Boolean(aborted) });
+                }
             }
         },
 

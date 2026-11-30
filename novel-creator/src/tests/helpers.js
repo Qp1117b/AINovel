@@ -45,6 +45,7 @@ function loadModules(files, extra) {
             CharacterCards: typeof CharacterCards !== 'undefined' ? CharacterCards : null,
             WorkflowSpec: typeof WorkflowSpec !== 'undefined' ? WorkflowSpec : null,
             StateMachine: typeof StateMachine !== 'undefined' ? StateMachine : null,
+            ExecutionControl: typeof ExecutionControl !== 'undefined' ? ExecutionControl : null,
             CanvasTools: typeof CanvasTools !== 'undefined' ? CanvasTools : null,
             ResourceHub: typeof ResourceHub !== 'undefined' ? ResourceHub : null,
         };
