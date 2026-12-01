@@ -28,7 +28,7 @@
                 };
             }
 
-            // 只要存在任何一个API配置不可用，allPassed 即为 false
+            // API 连通性只是警告：单个供应商不可用不应该让整个面板打不开
             let apiAllOk = true;
             if (results.apiStatus) {
                 for (const [id, status] of Object.entries(results.apiStatus)) {
@@ -38,8 +38,11 @@
                     }
                 }
             }
+            results.apiAllOk = apiAllOk;
 
-            results.allPassed = configLoaded && results.agents?.allExist === true && apiAllOk;
+            // Agent 角色卡缺失也只是警告；真正的必选检查在 executeOneChapter 里做。
+            // 这里只要求“配置已加载”，否则用户连修复配置的面板都打不开。
+            results.allPassed = configLoaded;
             return results;
         },
 
@@ -226,10 +229,8 @@
                 }
             }
 
-            // 最终判断：只要有任何失败，就返回错误信息
-            if (results.configLoaded && results.agents?.allExist === true && (!results.apiStatus || Object.values(results.apiStatus).every(s => s.ok))) {
-                return null;
-            }
+            // 配置已加载即可打开面板；API / Agent 角色卡问题在正文里作为提醒展示
+            if (results.configLoaded) return null;
 
             return errors.join('\n');
         }

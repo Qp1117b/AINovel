@@ -142,9 +142,11 @@
         // ---------- 2. 校验 apiConfigs ----------
         let imageConfigCount = 0;
         let hasValidApiConfigs = true;
-        const audioModes = ['music-generation', 'voice-cloning', 'audio-editing'];
+        const audioModes = ['tts', 'music-generation', 'voice-cloning', 'audio-editing', 'music', 'voice', 'audio'];
+        const videoModes = ['text2video', 'image2video', 'reference2video', 'video'];
         const imageModes = new Set();          // 记录已出现的图像 mode
         const audioModeSet = new Set();        // 记录已出现的音频 mode，用于唯一性校验
+        const videoModeSet = new Set();        // 记录已出现的视频 mode
 
         (function validateApiConfigBase() {
 
@@ -167,8 +169,8 @@
                     continue;
                 }
 
-                if (!config.type || !['text', 'image', 'audio'].includes(config.type)) {
-                    addError(`apiConfigs.${id} 缺少 type 字段或 type 无效（必须为 "text"、"image" 或 "audio"）`);
+                if (!config.type || !['text', 'image', 'audio', 'video'].includes(config.type)) {
+                    addError(`apiConfigs.${id} 缺少 type 字段或 type 无效（必须为 "text"、"image"、"audio" 或 "video"）`);
                     continue;
                 }
 
@@ -222,6 +224,19 @@
                         addError(`apiConfigs 中 mode 为 "${config.mode}" 的 audio 配置只能有一个`);
                     } else {
                         audioModeSet.add(config.mode);
+                    }
+                }
+
+                // 视频类型：mode 有效且同类唯一
+                if (config.type === 'video') {
+                    if (!config.mode) {
+                        addError(`apiConfigs.${id} 缺少必填字段 mode（当 type 为 video 时）`);
+                    } else if (!videoModes.includes(config.mode)) {
+                        addError(`apiConfigs.${id} mode 必须是 "${videoModes.join('", "')}" 之一`);
+                    } else if (videoModeSet.has(config.mode)) {
+                        addError(`apiConfigs.${id} mode 为 "${config.mode}" 的 video 配置只能有一个`);
+                    } else {
+                        videoModeSet.add(config.mode);
                     }
                 }
 
@@ -466,21 +481,16 @@
                     }
                 }
 
-                // 检查 inputs 中的重复必然相同内容源
+                // 检查 inputs 中的重复项：仅提示，不阻断。
+                // W1 / W1.last / W1.raw 是不同内容源，不能按前缀合并。
                 if (agent.inputs && Array.isArray(agent.inputs)) {
                     const seen = new Set();
                     for (const src of agent.inputs) {
-                        if (src === 'auto' || src === 'user' || src.startsWith('read.') || src.startsWith('save.')) {
-                            continue;
+                        if (src === 'auto' || src === 'user') continue;
+                        if (seen.has(src)) {
+                            console.warn(`[validateConfig] Agent ${key} 的 inputs 中 "${src}" 重复出现，将按原样执行`);
                         }
-                        let core = src;
-                        if (src.endsWith('.last')) core = src.slice(0, -5);
-                        else if (src.endsWith('.raw')) core = src.slice(0, -4);
-                        if (seen.has(core)) {
-                            addError(`Agent ${key} 的 inputs 中包含重复的必然内容源 "${core}"（源自 "${src}"），每个源最多出现一次`);
-                        } else {
-                            seen.add(core);
-                        }
+                        seen.add(src);
                     }
                 }
 
@@ -563,8 +573,18 @@
 
     // ==================== 从 JSON 加载配置 ====================
 
-    function loadConfigFromJson(json, fileName, fileSize) {
-        const validation = validateConfig(json);
+    function loadConfigFromJson(json, fileName, fileSize, options) {
+        const opts = options || {};
+        let source = json;
+        if (opts.strict !== true && typeof ConfigCompat !== 'undefined' && ConfigCompat.normalize) {
+            const migrated = ConfigCompat.normalize(json, opts);
+            source = migrated.config;
+            CONFIG.configMigrationReport = migrated.report;
+            if (migrated.report.fixed.length > 0 || migrated.report.skipped.length > 0) {
+                console.warn('[ConfigCompat]', ConfigCompat.describe(migrated.report), migrated.report);
+            }
+        }
+        const validation = validateConfig(source);
         if (!validation.valid) {
             console.error('[validateConfig] 配置校验失败:', validation.errors);
             const errorMessage = validation.errors.map(err => `• ${err}`).join('\n');
@@ -572,22 +592,22 @@
             return false;
         }
 
-        // 保存原始配置值
-        CONFIG.MAX_STATE_BOOKS = Number(json.maxStateBooks);
-        CONFIG.STATE_TYPE_LIMIT = Number(json.stateTypeLimit);
-        CONFIG.MAX_CONSECUTIVE_REFLOWS = Number(json.maxConsecutiveReflows);
-        CONFIG.MAX_REFLOOP_DEPTH = Number(json.maxReflowDepth);
-        CONFIG.MAX_IMAGES_PER_BOOK = json.maxImagesPerBook !== undefined ? Number(json.maxImagesPerBook) : CONFIG.STATE_TYPE_LIMIT;
-        CONFIG.MAX_AUDIOS_PER_BOOK = json.maxAudiosPerBook !== undefined ? Number(json.maxAudiosPerBook) : CONFIG.MAX_IMAGES_PER_BOOK;
+        // 保存原始配置值（使用归一化后的 source，而不是原始 json）
+        CONFIG.MAX_STATE_BOOKS = Number(source.maxStateBooks);
+        CONFIG.STATE_TYPE_LIMIT = Number(source.stateTypeLimit);
+        CONFIG.MAX_CONSECUTIVE_REFLOWS = Number(source.maxConsecutiveReflows);
+        CONFIG.MAX_REFLOOP_DEPTH = Number(source.maxReflowDepth);
+        CONFIG.MAX_IMAGES_PER_BOOK = source.maxImagesPerBook !== undefined ? Number(source.maxImagesPerBook) : CONFIG.STATE_TYPE_LIMIT;
+        CONFIG.MAX_AUDIOS_PER_BOOK = source.maxAudiosPerBook !== undefined ? Number(source.maxAudiosPerBook) : CONFIG.MAX_IMAGES_PER_BOOK;
 
         // 解析 apiConfigs
-        CONFIG.apiConfigs = json.apiConfigs || {};
+        CONFIG.apiConfigs = source.apiConfigs || {};
 
         CONFIG.stages = []; // 设为空数组，避免旧代码报错，但后续不应使用
 
-        if (json.agents) {
+        if (source.agents) {
             const newAgents = {};
-            for (const [key, agent] of Object.entries(json.agents)) {
+            for (const [key, agent] of Object.entries(source.agents)) {
                 // 处理 inputMode
                 let inputMode = agent.inputMode || [];
                 if (!Array.isArray(inputMode)) inputMode = [inputMode];
@@ -640,8 +660,8 @@
             CONFIG.AGENTS = newAgents;
         }
 
-        if (json.workflowStages && Array.isArray(json.workflowStages)) {
-            CONFIG.WORKFLOW_STAGES = json.workflowStages.map(stage => ({
+        if (source.workflowStages && Array.isArray(source.workflowStages)) {
+            CONFIG.WORKFLOW_STAGES = source.workflowStages.map(stage => ({
                 stage: stage.stage,
                 name: stage.name,
                 agents: stage.agents,
@@ -652,11 +672,11 @@
             }));
         }
 
-        if (json.categories) {
-            CONFIG.categories = json.categories;
+        if (source.categories) {
+            CONFIG.categories = source.categories;
         }
-        if (json.categoryGroups && Array.isArray(json.categoryGroups)) {
-            CONFIG.categoryGroups = json.categoryGroups;
+        if (source.categoryGroups && Array.isArray(source.categoryGroups)) {
+            CONFIG.categoryGroups = source.categoryGroups;
         }
 
         WORKFLOW_STATE.currentConfigFile = { name: fileName, size: fileSize };
@@ -670,7 +690,7 @@
         }
 
 
-        const enforceUniqueBranches = json.enforceUniqueBranches === true; // 默认为 false
+        const enforceUniqueBranches = source.enforceUniqueBranches === true; // 默认为 false
 
         // 重置全部状态，然后写入本次配置相关的字段
         // （使用 StateStore.reset 避免对 const Proxy 整体重赋值）
@@ -679,9 +699,9 @@
         StateStore.set('currentConfigFile', _savedConfigFile);            // 恢复刚写入的文件信息
         StateStore.set('selectionState', newSelection);
         StateStore.set('enforceUniqueBranches', enforceUniqueBranches);
-        StateStore.set('configVersion', json.version || CONFIG.VERSION);
-        StateStore.set('configDescription', json.description || '');
-        StateStore.set('configMode', json.mode || 'normal');
+        StateStore.set('configVersion', source.version || CONFIG.VERSION);
+        StateStore.set('configDescription', source.description || '');
+        StateStore.set('configMode', source.mode || 'normal');
 
         Storage.saveSelectionState(newSelection);
         AgentStateManager.init();

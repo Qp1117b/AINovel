@@ -23,6 +23,7 @@ const MODULE_ORDER = [
     'state.js',
     'utils.js',
     'config-parser.js',
+    'config-compat.js',    // 配置兼容层：类型/mode 推断、重复源去重、坏配置隔离
     'indexeddb.js',
     'storage.js',
     'formats.js',           // 六形态规格 / 质量审计 / 发布门禁 / 编排式补齐

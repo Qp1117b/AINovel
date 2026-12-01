@@ -9,6 +9,19 @@
 
     window.NovelCreator = {
         version: CONFIG.VERSION,
+
+        /** 主面板 UI 对象（切换视图、打开面板等） */
+        ui: (typeof UI !== 'undefined') ? UI : null,
+
+        /** 从控制台载入配置对象；返回是否成功 */
+        loadConfig: (json, fileName, fileSize) => loadConfigFromJson(json, fileName || 'console.json', fileSize || 0),
+
+        /** 打开主面板（默认强制重新检测，不会被上次失败状态挡住） */
+        openPanel: (force = true) => openPanelWithCheck(force),
+
+        /** 运行时配置（只读查看用，修改请走 loadConfig） */
+        config: (typeof CONFIG !== 'undefined') ? CONFIG : null,
+
         // Agent 工坊入口
         openAgentWorkshop: () => {
             if (typeof AgentWorkshop !== 'undefined') {
@@ -21,14 +34,24 @@
         },
 
         // ===== 专业工作室 =====
-        openStudio: () => {
+        openStudio: (view) => {
             if (typeof StudioPanel === 'undefined') {
                 Notify.error('专业工作室模块未加载');
                 return null;
             }
+            const target = typeof view === 'string' ? view : 'formats';
+            const panel = document.getElementById(CONFIG.UI.panelId);
+            if (panel && typeof UI !== 'undefined' && UI.switchView) {
+                UI.switchView(target);
+                return UI._studioPanel || window.NCStudio || null;
+            }
             if (!window.NCStudio) window.NCStudio = new StudioPanel();
+            window.NCStudio.tab = target;
             return window.NCStudio.open();
         },
+
+        /** 配置兼容层：迁移报告与归一化 */
+        configCompat: (typeof ConfigCompat !== 'undefined') ? ConfigCompat : null,
 
         /** 六形态底层能力：规格 / 质量 / 审计 / 门禁，可在控制台直接调用 */
         formats: (typeof FormatSystem !== 'undefined') ? FormatSystem : null,

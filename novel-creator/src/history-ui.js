@@ -323,7 +323,7 @@
                 }
 
                 // 创建ZIP
-                const zip = new JSZip();
+                const zip = BookExport.createZip();
                 zip.file('chapters.json', JSON.stringify(chapterBackup, null, 2));
 
 

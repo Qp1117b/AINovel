@@ -194,6 +194,54 @@
             return output;
         }
 
+        /** 把 string / Blob / ArrayBuffer / TypedArray 统一成 Uint8Array */
+        async function entryBytes(data) {
+            if (data == null) return new Uint8Array(0);
+            if (typeof data === 'string') return utf8Encode(data);
+            if (data instanceof Uint8Array) return data;
+            if (typeof Blob !== 'undefined' && data instanceof Blob) {
+                return new Uint8Array(await data.arrayBuffer());
+            }
+            if (typeof ArrayBuffer !== 'undefined' && data instanceof ArrayBuffer) {
+                return new Uint8Array(data);
+            }
+            if (ArrayBuffer.isView(data)) {
+                return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            }
+            if (Array.isArray(data)) return new Uint8Array(data);
+            return utf8Encode(String(data));
+        }
+
+        /**
+         * 迷你 ZIP 写入器，兼容旧代码里的 JSZip 调用方式：
+         *   const zip = BookExport.createZip();
+         *   zip.file('a.json', text);
+         *   zip.folder('images').file('1.png', blob);
+         *   const blob = await zip.generateAsync({ type: 'blob' });
+         * 只做 store（不压缩），足以应付导出备份与 Galgame 工程包。
+         */
+        function createZip(prefix, sharedEntries) {
+            const base = prefix || '';
+            const entries = sharedEntries || [];
+            return {
+                file(name, data) {
+                    entries.push({ name: `${base}${str(name)}`, data });
+                    return this;
+                },
+                folder(name) {
+                    const clean = str(name).replace(/^\/+|\/+$/g, '');
+                    return createZip(clean ? `${base}${clean}/` : base, entries);
+                },
+                async generateAsync() {
+                    const list = [];
+                    for (const entry of entries) {
+                        list.push({ name: entry.name, data: await entryBytes(entry.data) });
+                    }
+                    return new Blob([zipStore(list)], { type: 'application/zip' });
+                },
+            };
+        }
+
         // ==================== 内容清洗 ====================
 
         function attrOf(attrs, name) {
@@ -736,6 +784,7 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
             utf8Encode,
             crc32,
             zipStore,
+            createZip,
             sanitizeHtml,
             stripHtml,
             normalizeChapters,

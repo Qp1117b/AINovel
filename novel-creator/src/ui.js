@@ -14,6 +14,25 @@
         _lastAgentKey: null,
 
         /**
+         * 面板统一视图（原「专业工作室」不再单独开覆盖层，
+         * 而是作为主面板的一级标签与创作台并列）。
+         */
+        VIEWS: [
+            { id: 'workbench', label: '🖋 创作台', hint: '预选 / Agent / 工作流 / 输入' },
+            { id: 'formats', label: '🎬 六形态', hint: '形态规格、质量档位与发布门禁' },
+            { id: 'elements', label: '🧩 形态要素', hint: '六形态构成要素对齐与补齐' },
+            { id: 'cards', label: '🧑 角色卡', hint: '角色卡、自定义函数与接口契约' },
+            { id: 'resources', label: '🔌 资源与路由', hint: '统一供应商、部署优先级与连通性' },
+            { id: 'canvas', label: '🎮 画布', hint: 'Galgame 画布与专业工具' },
+            { id: 'runtime', label: '🎞 演出预演', hint: '演出阶段与镜头预演' },
+            { id: 'play', label: '🕹 互动试玩', hint: '互动分支试玩与存档' },
+            { id: 'export', label: '📦 成书导出', hint: 'TXT / MD / HTML / EPUB3' },
+            { id: 'workflow', label: '🔁 工作流', hint: '串行 / 并行 / 复用模板的 DAG' },
+            { id: 'machine', label: '⚙️ 状态机', hint: '脱离酒馆的轻量流程机' },
+            { id: 'health', label: '🩺 体检', hint: '配置、API、存储与门禁诊断' },
+        ],
+
+        /**
          * 加载自定义配色样式CSS文件
          * 弹出文件选择器，读取CSS内容并创建 <style> 标签覆盖默认样式
          */
@@ -523,6 +542,15 @@
                 this._renderAPIStatus(panel);
             });
 
+            // 恢复上次打开的一级视图；没有记录时停在创作台
+            let savedView = 'workbench';
+            try { savedView = sessionStorage.getItem('nc-panel-view') || 'workbench'; } catch (_) { }
+            if (savedView !== 'workbench' && UI.VIEWS.some(view => view.id === savedView)) {
+                UI.switchView(savedView);
+            } else {
+                UI.switchView('workbench');
+            }
+
             // 渲染完成后，检查是否处于等待输入状态，并更新按钮
             if (WORKFLOW_STATE.awaitingInput) {
                 const mode = WORKFLOW_STATE.pendingInputMode || 'txt';
@@ -614,8 +642,13 @@
             </div>
         </div>
 
+        <!-- 一级视图导航：创作台 + 原专业工作室各页 -->
+        <nav class="nc-panel-nav" id="nc-panel-nav">
+            ${this.VIEWS.map(view => `<button class="nc-panel-nav-btn" data-view="${view.id}" title="${escapeHtml(view.hint)}">${view.label}</button>`).join('')}
+        </nav>
+
         <!-- 面板主体 - 四栏布局，占2/3高度 -->
-        <div class="nc-panel-body nc-flex-item--grow2">
+        <div class="nc-panel-body nc-flex-item--grow2" data-view="workbench">
             <!-- 左侧：层次树形预选菜单 -->
             <div class="nc-card nc-card--accent">
                 <div class="nc-card-title">🎯 预选配置</div>
@@ -676,6 +709,9 @@
                 </div>
             </div>
         </div>
+
+        <!-- 工作室视图容器：由 StudioPanel.mount() 按标签渲染 -->
+        <div class="nc-panel-body nc-panel-body--studio nc-hidden" data-view="studio"></div>
 
         <div class="nc-panel-footer nc-flex--row-10-middle">
             <div class="nc-flex-item--footer-left">
@@ -869,6 +905,11 @@
         // ==================== 绑定面板事件 ====================
 
         _bindPanelEvents(panel) {
+            // 一级视图导航（创作台 / 六形态 / 角色卡 / …）
+            panel.querySelectorAll('.nc-panel-nav-btn').forEach(btn => {
+                btn.addEventListener('click', () => this.switchView(btn.getAttribute('data-view')));
+            });
+
             // 基本按钮事件
             panel.querySelector('#nc-start-btn').addEventListener('click', () => {
                 console.time('start-btn-click');
@@ -1291,31 +1332,15 @@
                 UI.closeAll();
                 UI.showGalgameEditor();
             });
-            // 找到放置的位置，例如在 `#nc-interactive-player-btn` 旁边
-            const studioBtn = document.createElement('button');
-            studioBtn.id = 'nc-studio-btn';
-            studioBtn.className = 'nc-btn nc-btn-primary nc-btn-sm';
-            studioBtn.textContent = '🧪 专业工作室';
-            studioBtn.title = '六形态规格 / 质量门禁 / 统一资源路由 / 体检';
-            studioBtn.addEventListener('click', () => {
-                if (typeof StudioPanel === 'undefined') {
-                    Notify.error('专业工作室模块未加载');
-                    return;
-                }
-                if (!window.NCStudio) window.NCStudio = new StudioPanel();
-                window.NCStudio.open();
-            });
 
             const toolbarCenter = panel.querySelector('.nc-panel-footer > div:nth-child(2)'); // 中间按钮组
             if (toolbarCenter) {
                 toolbarCenter.appendChild(galBtn);
-                toolbarCenter.appendChild(studioBtn);
             } else {
                 // 降级：直接添加到尾部
                 const footer = panel.querySelector('.nc-panel-footer');
                 if (footer) {
                     footer.appendChild(galBtn);
-                    footer.appendChild(studioBtn);
                 }
             }
         },
@@ -2593,6 +2618,7 @@
          * >1023px 时移除选项卡栏，恢复 grid 布局
          */
         _initTabBar(panel) {
+            if (UI.currentView && UI.currentView !== 'workbench') return;
             const BREAKPOINT = 1023;
             const body = panel.querySelector('.nc-panel-body');
             if (!body) return;
@@ -2660,6 +2686,47 @@
             try { sessionStorage.setItem('nc-active-tab', tabIdx); } catch (_) { }
         },
 
+        /**
+         * 切换主面板一级视图。
+         * workbench → 原有四栏创作台；其余 id → 内嵌 StudioPanel 对应页。
+         */
+        switchView(viewId) {
+            const panel = document.getElementById(CONFIG.UI.panelId);
+            const id = viewId || 'workbench';
+            if (!panel) return;
+            UI.currentView = id;
+
+            const isStudio = id !== 'workbench';
+            const workbench = panel.querySelector('.nc-panel-body[data-view="workbench"]');
+            const studioHost = panel.querySelector('.nc-panel-body[data-view="studio"]');
+            if (!workbench || !studioHost) return;
+
+            panel.querySelectorAll('.nc-panel-nav-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.getAttribute('data-view') === id);
+            });
+
+            workbench.classList.toggle('nc-hidden', isStudio);
+            studioHost.classList.toggle('nc-hidden', !isStudio);
+
+            // 移动端的工作台卡片选项卡栏只在创作台显示
+            const mobileBar = panel.querySelector('.nc-tab-bar');
+            if (mobileBar) mobileBar.style.display = isStudio ? 'none' : '';
+
+            if (isStudio) {
+                if (typeof StudioPanel === 'undefined') {
+                    studioHost.innerHTML = '<div class="nc-studio-empty">专业工作室模块未加载</div>';
+                    return;
+                }
+                if (!UI._studioPanel) UI._studioPanel = new StudioPanel();
+                if (!window.NCStudio) window.NCStudio = UI._studioPanel;
+                UI._studioPanel.mount(studioHost, id);
+            } else {
+                UI._initTabBar(panel);
+            }
+
+            try { sessionStorage.setItem('nc-panel-view', id); } catch (_) { }
+        },
+
 
         /**
          * 导出数据（章节、世界书、工作流输出等）为 ZIP 压缩包
@@ -2670,7 +2737,7 @@
 
 
             try {
-                const zip = new JSZip();
+                const zip = BookExport.createZip();
                 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
                 // ========== 1. 章节备份 ==========
@@ -5708,7 +5775,7 @@
 
         _exportGalgameProject: async function (projectName, nodes) {
 
-            const zip = new JSZip();
+            const zip = BookExport.createZip();
 
             // 收集所有引用的章节
             const chapters = Storage.loadChapters();

@@ -84,6 +84,7 @@
             activeChapterNum: { default: undefined, group: 'ui' },
             currentBranchStart: { default: undefined, group: 'ui' },
             currentBranchLatest: { default: undefined, group: 'ui' },
+            activeFormat: { default: 'text', group: 'ui' },
             galProject: { default: null, group: 'ui' },
             galProjectId: { default: null, group: 'ui' },
 

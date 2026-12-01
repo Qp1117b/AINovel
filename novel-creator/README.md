@@ -7,7 +7,7 @@
 >
 > 本工作分支 `feat/tavern-legacy-studio` 在旧版之上**追加**专业工作室层（六形态规格/质量门禁/要素对齐（含画质/质量/精细度/渲染折算为真实生成参数）、角色卡规范与函数（条件/插值/跨卡调度/v1 迁移/游戏状态桥接）、形态内容质量与媒体资产还原（含生成资产登记回灌）、工作流 DAG 串并行与复用及其可执行引擎、脱离酒馆的轻量状态机及其对真实章节流程的桥接/暂停门/断点续跑、统一资源与多模型路由、Galgame 画布增强、Galgame/视频演出预演与可交付产物（独立播放器、视频 API 生成调度、角色语音 TTS、镜头清单 + FFmpeg 脚本）、互动小说与游戏运行时及独立导出（含 Godot 4 项目骨架）、TXT/Markdown/HTML/EPUB 成书导出、体检），不改写原有 Agent 写作主流程。详见 [专业工作室使用指南](docs/专业工作室使用指南.md)。
 > 构建：`cd novel-creator/src && npm run build`（原生 Windows `node`，已去掉硬编码 nvm 路径；`build.js` 会剥掉模块 BOM 再拼接）。
-> 测试：`cd novel-creator/src && npm test`（`node:test` + `vm`，187 个用例，无需浏览器）。
+> 测试：`cd novel-creator/src && npm test`（`node:test` + `vm`，196 个用例，无需浏览器）。
 > 当前 Node：v24.14.1；产物 `auto.js` 约 1.7 MB / 3.7 万行。
 
 Automated novel creation system with multi-agent workflow, supporting both illustrated novels and interactive fiction.

@@ -20,6 +20,8 @@
     class StudioPanel {
         constructor() {
             this.root = null;
+            this.host = null;
+            this.embedded = false;
             this.tab = 'formats';
             this.format = 'text';
             this.chapterNum = '';
@@ -85,19 +87,20 @@
                 this.machine.subscribe((snapshot, meta) => {
                     this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
                     if (this.machineEvents.length > 60) this.machineEvents.shift();
-                    if (this.root && this.tab === 'machine') this._render();
+                    if ((this.root || this.host) && this.tab === 'machine') this._render();
                 });
             }
             // 真实章节执行的状态变化也刷新状态机页
             if (typeof ExecutionControl !== 'undefined' && ExecutionControl.setListener) {
                 ExecutionControl.setListener(() => {
-                    if (this.root && this.tab === 'machine') this._render();
+                    if ((this.root || this.host) && this.tab === 'machine') this._render();
                 });
             }
 
             this.toast = '';
             this._toastTimer = null;
             this._bound = false;
+            this._boundHost = null;
             this._rebuildDeployments();
 
             // 键盘：Esc 关闭面板（输入焦点时不劫持）
@@ -111,7 +114,51 @@
 
         // ==================== 生命周期 ====================
 
+        /**
+         * 嵌入主面板：把工作室内容挂到已有面板的视图容器里，
+         * 复用主面板的头部/标签/底部，不再单独弹一个覆盖层。
+         */
+        mount(host, tab) {
+            if (!host) return this;
+            this.host = host;
+            this.embedded = true;
+            this.profiles = FormatSystem.loadProfiles();
+            this._rebuildDeployments();
+            if (tab) this.tab = tab;
+            if (!WORKFLOW_STATE.activeFormat) WORKFLOW_STATE.activeFormat = this.format;
+
+            if (!host.querySelector('.nc-studio--embedded')) {
+                host.innerHTML = `
+                    <div class="nc-studio nc-studio--embedded">
+                        <div class="nc-studio-body" id="nc-studio-body"></div>
+                        <div class="nc-studio-foot">
+                            <span class="nc-studio-toast" id="nc-studio-toast"></span>
+                            <span class="nc-studio-foot-hint">设置只存本机 localStorage，不写入项目文件</span>
+                        </div>
+                    </div>
+                `;
+            }
+            if (this._boundHost !== host) {
+                host.addEventListener('click', (event) => this._onClick(event));
+                host.addEventListener('input', (event) => this._onInput(event));
+                host.addEventListener('change', (event) => this._onChange(event));
+                this._boundHost = host;
+            }
+            this._render();
+            return this;
+        }
+
+        unmount() {
+            if (this.host) this.host.innerHTML = '';
+            this.host = null;
+            this._boundHost = null;
+            this.embedded = false;
+            return this;
+        }
+
         open() {
+            this.embedded = false;
+            this.host = null;
             if (this.root && document.body.contains(this.root)) {
                 this._render();
                 return this;
@@ -170,6 +217,10 @@
         }
 
         close() {
+            if (this.embedded) {
+                if (typeof UI !== 'undefined' && UI.switchView) UI.switchView('workbench');
+                return;
+            }
             if (this.root && this.root.parentNode) this.root.parentNode.removeChild(this.root);
             this.root = null;
             if (this._toastTimer) clearTimeout(this._toastTimer);
@@ -182,10 +233,11 @@
         }
 
         _render() {
-            if (!this.root) return;
-            const scrollPosition = this.root.querySelector('#nc-studio-body').scrollTop;
-            const body = this.root.querySelector('#nc-studio-body');
+            const scope = this.host || this.root;
+            if (!scope) return;
+            const body = scope.querySelector('#nc-studio-body') || scope;
             if (!body) return;
+            const scrollPosition = body.scrollTop;
             if (this.tab === 'formats') body.innerHTML = this._renderFormats();
             else if (this.tab === 'elements') body.innerHTML = this._renderElements();
             else if (this.tab === 'cards') body.innerHTML = this._renderCards();
@@ -197,26 +249,29 @@
             else if (this.tab === 'workflow') body.innerHTML = this._renderWorkflow();
             else if (this.tab === 'machine') body.innerHTML = this._renderMachine();
             else body.innerHTML = this._renderHealth();
-            const tabs = this.root.querySelectorAll('.nc-studio-tab');
-            for (const tab of tabs) {
-                tab.classList.toggle('active', tab.getAttribute('data-tab') === this.tab);
+            if (this.root) {
+                const tabs = this.root.querySelectorAll('.nc-studio-tab');
+                for (const tab of tabs) {
+                    tab.classList.toggle('active', tab.getAttribute('data-tab') === this.tab);
+                }
             }
-            const toast = this.root.querySelector('#nc-studio-toast');
+            const toast = scope.querySelector('#nc-studio-toast');
             if (toast) toast.textContent = this.toast;
             body.scrollTop = scrollPosition;
         }
 
         _notify(message, tone) {
             this.toast = message;
-            const toast = this.root ? this.root.querySelector('#nc-studio-toast') : null;
+            const scope = this.host || this.root;
+            const toast = scope ? scope.querySelector('#nc-studio-toast') : null;
             if (toast) {
                 toast.textContent = message;
                 toast.className = `nc-studio-toast nc-studio-toast--${tone || 'ok'}`;
             }
             if (this._toastTimer) clearTimeout(this._toastTimer);
             this._toastTimer = setTimeout(() => {
-                if (this.root) {
-                    const el = this.root.querySelector('#nc-studio-toast');
+                if (scope) {
+                    const el = scope.querySelector('#nc-studio-toast');
                     if (el) el.textContent = '';
                 }
             }, 5000);
@@ -815,7 +870,7 @@
                     voices,
                     concurrency: 2,
                     onEvent: () => {
-                        if (this.root && this.tab === 'runtime') this._render();
+                        if ((this.root || this.host) && this.tab === 'runtime') this._render();
                     },
                 });
                 this.voiceGen = summary;
@@ -870,7 +925,7 @@
                     params,
                     concurrency: 1,
                     onEvent: () => {
-                        if (this.root && this.tab === 'runtime') this._render();
+                        if ((this.root || this.host) && this.tab === 'runtime') this._render();
                     },
                 });
                 this.videoGen.summary = summary;
@@ -1368,7 +1423,7 @@
             this.machine.subscribe((snapshot, meta) => {
                 this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
                 if (this.machineEvents.length > 60) this.machineEvents.shift();
-                if (this.root && this.tab === 'machine') this._render();
+                if ((this.root || this.host) && this.tab === 'machine') this._render();
             });
         }
 
@@ -1783,8 +1838,25 @@
             return `章节 ${artifact.chapters || 0} · 媒体 ${artifact.assets || 0}`;
         }
 
-        _renderHealth() {
-            const checks = this._healthChecks();
+        _renderMigrationReport() {
+            const report = (typeof CONFIG !== 'undefined' && CONFIG.configMigrationReport) ? CONFIG.configMigrationReport : null;
+            if (!report) return '<div class="nc-studio-empty">尚未加载配置文件，或本次加载无需迁移。</div>';
+            const fixed = Array.isArray(report.fixed) ? report.fixed : [];
+            const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+            const skipped = Array.isArray(report.skipped) ? report.skipped : [];
+            const block = (items, level, label) => items.length === 0 ? '' : `
+                <div class="nc-studio-findings">
+                    ${items.map(item => `<div class="nc-studio-finding nc-studio-finding--${level}"><b>${label}</b><span>${this._esc(item)}</span></div>`).join('')}
+                </div>`;
+            return `
+                <div class="nc-studio-hint">已修复 ${fixed.length} 项 · 提醒 ${warnings.length} 项 · 隔离 ${skipped.length} 项</div>
+                ${block(fixed, 'info', '修复')}
+                ${block(warnings, 'warn', '提醒')}
+                ${block(skipped, 'error', '隔离')}
+            `;
+        }
+
+        _renderHealth() {            const checks = this._healthChecks();
             const failed = checks.filter((check) => check.status === 'fail').length;
             const warned = checks.filter((check) => check.status === 'warn').length;
             const overall = failed > 0 ? 'fail' : warned > 0 ? 'warn' : 'pass';
@@ -1816,6 +1888,10 @@
                                     </div>
                                 `).join('')}
                             </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">配置兼容层 <span class="nc-studio-hint">不合法条目会被修复或隔离</span></div>
+                            ${this._renderMigrationReport()}
                         </div>
                     </div>
                     <div class="nc-studio-col">
@@ -1876,7 +1952,7 @@
             }
             this.workflowRunner = WorkflowRunner.create(parsed, {
                 onEvent: () => {
-                    if (this.root && this.tab === 'workflow') this._render();
+                    if ((this.root || this.host) && this.tab === 'workflow') this._render();
                 },
             });
             this.workflowRun = null;
@@ -1924,7 +2000,8 @@
         }
 
         _parseWorkflow() {
-            const element = this.root ? this.root.querySelector('#nc-workflow-text') : null;
+            const scope = this.host || this.root;
+            const element = scope ? scope.querySelector('#nc-workflow-text') : null;
             if (element) this.workflowText = element.value;
             try {
                 return JSON.parse(this.workflowText);
@@ -2354,7 +2431,7 @@
                 } else if (el.type === 'number' || el.type === 'range') {
                     this.profiles[this.format].values[key] = Number(el.value);
                 }
-                if (this.root && this.tab === 'formats') this._render();
+                if ((this.root || this.host) && this.tab === 'formats') this._render();
                 return;
             }
             if (el.hasAttribute('data-gate-status')) {
@@ -2429,7 +2506,7 @@
                 return;
             }
             if (el.id === 'nc-add-kind') {
-                const providerSelect = this.root.querySelector('#nc-add-provider');
+                const providerSelect = (this.host || this.root).querySelector('#nc-add-provider');
                 if (providerSelect) {
                     const presets = ResourceHub.catalog()[el.value] || [];
                     providerSelect.innerHTML = presets.map((preset) =>
@@ -2440,12 +2517,12 @@
                 return;
             }
             if (el.id === 'nc-add-provider') {
-                const kind = this.root.querySelector('#nc-add-kind').value;
+                const kind = (this.host || this.root).querySelector('#nc-add-kind').value;
                 const preset = ResourceHub.presetById(kind, el.value);
                 if (preset) {
-                    const base = this.root.querySelector('#nc-add-base');
-                    const model = this.root.querySelector('#nc-add-model');
-                    const id = this.root.querySelector('#nc-add-id');
+                    const base = (this.host || this.root).querySelector('#nc-add-base');
+                    const model = (this.host || this.root).querySelector('#nc-add-model');
+                    const id = (this.host || this.root).querySelector('#nc-add-id');
                     if (base && !base.value) base.value = preset.baseUrl || '';
                     if (model && !model.value) model.value = preset.models[0] || '';
                     if (id && !id.value) id.value = `${preset.id}-main`;
@@ -2524,7 +2601,7 @@
 
         _addDeployment() {
             const read = (id) => {
-                const el = this.root.querySelector(id);
+                const el = (this.host || this.root).querySelector(id);
                 return el ? String(el.value || '').trim() : '';
             };
             const kind = read('#nc-add-kind') || 'text';
@@ -2583,7 +2660,7 @@
         }
 
         async _routerTest() {
-            const input = this.root.querySelector('#nc-studio-route-input');
+            const input = (this.host || this.root).querySelector('#nc-studio-route-input');
             const message = input && input.value.trim() ? input.value.trim() : '用一句话介绍这座城市。';
             if (typeof fetch !== 'function') {
                 this._notify('当前环境没有 fetch', 'bad');

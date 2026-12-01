@@ -153,6 +153,51 @@
             overflow: hidden;
         }
 
+        /* 一级视图导航（创作台 + 原工作室各页） */
+        .nc-panel-nav {
+            display: flex;
+            gap: 6px;
+            padding: 4px;
+            margin-bottom: 12px;
+            background: rgba(0,0,0,.22);
+            border-radius: 10px;
+            overflow-x: auto;
+            flex-shrink: 0;
+            scrollbar-width: thin;
+        }
+        .nc-panel-nav::-webkit-scrollbar { height: 5px; }
+        .nc-panel-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 3px; }
+        .nc-panel-nav-btn {
+            flex: 0 0 auto;
+            padding: 7px 13px;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: #9aa3b8;
+            font-size: 12px;
+            cursor: pointer;
+            transition: .15s;
+            white-space: nowrap;
+        }
+        .nc-panel-nav-btn:hover { color: #fff; background: rgba(255,255,255,.07); }
+        .nc-panel-nav-btn.active {
+            color: #fff;
+            background: linear-gradient(135deg,#667eea,#764ba2);
+            box-shadow: 0 2px 10px rgba(102,126,234,.35);
+        }
+        .nc-panel-body--studio { display: flex; flex-direction: column; overflow: hidden; }
+        .nc-studio--embedded {
+            width: 100%;
+            flex: 1;
+            min-height: 0;
+            max-height: none;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+        .nc-studio--embedded .nc-studio-body { padding: 2px 2px 10px; }
+
         /* 面板底部 */
         .nc-panel-footer {
             display: flex;

@@ -54,6 +54,19 @@ test('CRC32 与 ZIP 结构正确', () => {
     assert.equal(Buffer.from(zip.entries['dir/b.txt']).toString('utf8'), 'world');
 });
 
+test('createZip 兼容 JSZip 的 file/folder/generateAsync 写法', async () => {
+    const zip = B.createZip();
+    zip.file('a.txt', '你好');
+    zip.folder('images').file('1.bin', new Uint8Array([1, 2, 3]));
+    zip.folder('deep/nested').file('b.txt', new Blob(['blob']));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    assert.equal(blob.type, 'application/zip');
+    const parsed = readZip(new Uint8Array(await blob.arrayBuffer()));
+    assert.deepEqual(parsed.order, ['a.txt', 'images/1.bin', 'deep/nested/b.txt']);
+    assert.equal(Buffer.from(parsed.entries['images/1.bin']).length, 3);
+    assert.equal(Buffer.from(parsed.entries['deep/nested/b.txt']).toString('utf8'), 'blob');
+});
+
 test('TXT 导出去掉标签并保留章节标题', () => {
     const text = B.toText(chapters, { title: '测试书', author: '某人' });
     assert.ok(text.includes('测试书'));

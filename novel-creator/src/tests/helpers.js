@@ -30,6 +30,9 @@ function loadModules(files, extra) {
         clearTimeout,
         setImmediate,
         localStorage: createStorage(),
+        Blob: typeof Blob !== 'undefined' ? Blob : undefined,
+        TextEncoder: typeof TextEncoder !== 'undefined' ? TextEncoder : undefined,
+        TextDecoder: typeof TextDecoder !== 'undefined' ? TextDecoder : undefined,
         fetch: () => { throw new Error('测试必须显式注入 fetchImpl'); },
     }, extra || {});
     const context = vm.createContext(sandbox);
@@ -37,6 +40,8 @@ function loadModules(files, extra) {
         ${source}
         ;globalThis.__modules = {
             FormatSystem: typeof FormatSystem !== 'undefined' ? FormatSystem : null,
+            ConfigCompat: typeof ConfigCompat !== 'undefined' ? ConfigCompat : null,
+            ConfigParser: typeof ConfigParser !== 'undefined' ? ConfigParser : null,
             FormatMediaBridge: typeof FormatMediaBridge !== 'undefined' ? FormatMediaBridge : null,
             FormElements: typeof FormElements !== 'undefined' ? FormElements : null,
             ContextBudget: typeof ContextBudget !== 'undefined' ? ContextBudget : null,

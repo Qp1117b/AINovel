@@ -255,6 +255,7 @@
             activeChapterNum: { default: undefined, group: 'ui' },
             currentBranchStart: { default: undefined, group: 'ui' },
             currentBranchLatest: { default: undefined, group: 'ui' },
+            activeFormat: { default: 'text', group: 'ui' },
             galProject: { default: null, group: 'ui' },
             galProjectId: { default: null, group: 'ui' },
 
@@ -776,9 +777,11 @@
         // ---------- 2. 校验 apiConfigs ----------
         let imageConfigCount = 0;
         let hasValidApiConfigs = true;
-        const audioModes = ['music-generation', 'voice-cloning', 'audio-editing'];
+        const audioModes = ['tts', 'music-generation', 'voice-cloning', 'audio-editing', 'music', 'voice', 'audio'];
+        const videoModes = ['text2video', 'image2video', 'reference2video', 'video'];
         const imageModes = new Set();          // 记录已出现的图像 mode
         const audioModeSet = new Set();        // 记录已出现的音频 mode，用于唯一性校验
+        const videoModeSet = new Set();        // 记录已出现的视频 mode
 
         (function validateApiConfigBase() {
 
@@ -801,8 +804,8 @@
                     continue;
                 }
 
-                if (!config.type || !['text', 'image', 'audio'].includes(config.type)) {
-                    addError(`apiConfigs.${id} 缺少 type 字段或 type 无效（必须为 "text"、"image" 或 "audio"）`);
+                if (!config.type || !['text', 'image', 'audio', 'video'].includes(config.type)) {
+                    addError(`apiConfigs.${id} 缺少 type 字段或 type 无效（必须为 "text"、"image"、"audio" 或 "video"）`);
                     continue;
                 }
 
@@ -856,6 +859,19 @@
                         addError(`apiConfigs 中 mode 为 "${config.mode}" 的 audio 配置只能有一个`);
                     } else {
                         audioModeSet.add(config.mode);
+                    }
+                }
+
+                // 视频类型：mode 有效且同类唯一
+                if (config.type === 'video') {
+                    if (!config.mode) {
+                        addError(`apiConfigs.${id} 缺少必填字段 mode（当 type 为 video 时）`);
+                    } else if (!videoModes.includes(config.mode)) {
+                        addError(`apiConfigs.${id} mode 必须是 "${videoModes.join('", "')}" 之一`);
+                    } else if (videoModeSet.has(config.mode)) {
+                        addError(`apiConfigs.${id} mode 为 "${config.mode}" 的 video 配置只能有一个`);
+                    } else {
+                        videoModeSet.add(config.mode);
                     }
                 }
 
@@ -1100,21 +1116,16 @@
                     }
                 }
 
-                // 检查 inputs 中的重复必然相同内容源
+                // 检查 inputs 中的重复项：仅提示，不阻断。
+                // W1 / W1.last / W1.raw 是不同内容源，不能按前缀合并。
                 if (agent.inputs && Array.isArray(agent.inputs)) {
                     const seen = new Set();
                     for (const src of agent.inputs) {
-                        if (src === 'auto' || src === 'user' || src.startsWith('read.') || src.startsWith('save.')) {
-                            continue;
+                        if (src === 'auto' || src === 'user') continue;
+                        if (seen.has(src)) {
+                            console.warn(`[validateConfig] Agent ${key} 的 inputs 中 "${src}" 重复出现，将按原样执行`);
                         }
-                        let core = src;
-                        if (src.endsWith('.last')) core = src.slice(0, -5);
-                        else if (src.endsWith('.raw')) core = src.slice(0, -4);
-                        if (seen.has(core)) {
-                            addError(`Agent ${key} 的 inputs 中包含重复的必然内容源 "${core}"（源自 "${src}"），每个源最多出现一次`);
-                        } else {
-                            seen.add(core);
-                        }
+                        seen.add(src);
                     }
                 }
 
@@ -1197,8 +1208,18 @@
 
     // ==================== 从 JSON 加载配置 ====================
 
-    function loadConfigFromJson(json, fileName, fileSize) {
-        const validation = validateConfig(json);
+    function loadConfigFromJson(json, fileName, fileSize, options) {
+        const opts = options || {};
+        let source = json;
+        if (opts.strict !== true && typeof ConfigCompat !== 'undefined' && ConfigCompat.normalize) {
+            const migrated = ConfigCompat.normalize(json, opts);
+            source = migrated.config;
+            CONFIG.configMigrationReport = migrated.report;
+            if (migrated.report.fixed.length > 0 || migrated.report.skipped.length > 0) {
+                console.warn('[ConfigCompat]', ConfigCompat.describe(migrated.report), migrated.report);
+            }
+        }
+        const validation = validateConfig(source);
         if (!validation.valid) {
             console.error('[validateConfig] 配置校验失败:', validation.errors);
             const errorMessage = validation.errors.map(err => `• ${err}`).join('\n');
@@ -1206,22 +1227,22 @@
             return false;
         }
 
-        // 保存原始配置值
-        CONFIG.MAX_STATE_BOOKS = Number(json.maxStateBooks);
-        CONFIG.STATE_TYPE_LIMIT = Number(json.stateTypeLimit);
-        CONFIG.MAX_CONSECUTIVE_REFLOWS = Number(json.maxConsecutiveReflows);
-        CONFIG.MAX_REFLOOP_DEPTH = Number(json.maxReflowDepth);
-        CONFIG.MAX_IMAGES_PER_BOOK = json.maxImagesPerBook !== undefined ? Number(json.maxImagesPerBook) : CONFIG.STATE_TYPE_LIMIT;
-        CONFIG.MAX_AUDIOS_PER_BOOK = json.maxAudiosPerBook !== undefined ? Number(json.maxAudiosPerBook) : CONFIG.MAX_IMAGES_PER_BOOK;
+        // 保存原始配置值（使用归一化后的 source，而不是原始 json）
+        CONFIG.MAX_STATE_BOOKS = Number(source.maxStateBooks);
+        CONFIG.STATE_TYPE_LIMIT = Number(source.stateTypeLimit);
+        CONFIG.MAX_CONSECUTIVE_REFLOWS = Number(source.maxConsecutiveReflows);
+        CONFIG.MAX_REFLOOP_DEPTH = Number(source.maxReflowDepth);
+        CONFIG.MAX_IMAGES_PER_BOOK = source.maxImagesPerBook !== undefined ? Number(source.maxImagesPerBook) : CONFIG.STATE_TYPE_LIMIT;
+        CONFIG.MAX_AUDIOS_PER_BOOK = source.maxAudiosPerBook !== undefined ? Number(source.maxAudiosPerBook) : CONFIG.MAX_IMAGES_PER_BOOK;
 
         // 解析 apiConfigs
-        CONFIG.apiConfigs = json.apiConfigs || {};
+        CONFIG.apiConfigs = source.apiConfigs || {};
 
         CONFIG.stages = []; // 设为空数组，避免旧代码报错，但后续不应使用
 
-        if (json.agents) {
+        if (source.agents) {
             const newAgents = {};
-            for (const [key, agent] of Object.entries(json.agents)) {
+            for (const [key, agent] of Object.entries(source.agents)) {
                 // 处理 inputMode
                 let inputMode = agent.inputMode || [];
                 if (!Array.isArray(inputMode)) inputMode = [inputMode];
@@ -1274,8 +1295,8 @@
             CONFIG.AGENTS = newAgents;
         }
 
-        if (json.workflowStages && Array.isArray(json.workflowStages)) {
-            CONFIG.WORKFLOW_STAGES = json.workflowStages.map(stage => ({
+        if (source.workflowStages && Array.isArray(source.workflowStages)) {
+            CONFIG.WORKFLOW_STAGES = source.workflowStages.map(stage => ({
                 stage: stage.stage,
                 name: stage.name,
                 agents: stage.agents,
@@ -1286,11 +1307,11 @@
             }));
         }
 
-        if (json.categories) {
-            CONFIG.categories = json.categories;
+        if (source.categories) {
+            CONFIG.categories = source.categories;
         }
-        if (json.categoryGroups && Array.isArray(json.categoryGroups)) {
-            CONFIG.categoryGroups = json.categoryGroups;
+        if (source.categoryGroups && Array.isArray(source.categoryGroups)) {
+            CONFIG.categoryGroups = source.categoryGroups;
         }
 
         WORKFLOW_STATE.currentConfigFile = { name: fileName, size: fileSize };
@@ -1304,7 +1325,7 @@
         }
 
 
-        const enforceUniqueBranches = json.enforceUniqueBranches === true; // 默认为 false
+        const enforceUniqueBranches = source.enforceUniqueBranches === true; // 默认为 false
 
         // 重置全部状态，然后写入本次配置相关的字段
         // （使用 StateStore.reset 避免对 const Proxy 整体重赋值）
@@ -1313,9 +1334,9 @@
         StateStore.set('currentConfigFile', _savedConfigFile);            // 恢复刚写入的文件信息
         StateStore.set('selectionState', newSelection);
         StateStore.set('enforceUniqueBranches', enforceUniqueBranches);
-        StateStore.set('configVersion', json.version || CONFIG.VERSION);
-        StateStore.set('configDescription', json.description || '');
-        StateStore.set('configMode', json.mode || 'normal');
+        StateStore.set('configVersion', source.version || CONFIG.VERSION);
+        StateStore.set('configDescription', source.description || '');
+        StateStore.set('configMode', source.mode || 'normal');
 
         Storage.saveSelectionState(newSelection);
         AgentStateManager.init();
@@ -1328,6 +1349,216 @@
 
 
     // ╔══════════════════════════════════════════════════════════════════╗
+
+
+    // ║  模块 47：配置兼容层                                              ║
+    // ║  ConfigCompat — 迁移 / 补全 / 隔离坏配置，避免一份文件全盘失败        ║
+    // ╚══════════════════════════════════════════════════════════════════╝
+
+    /**
+     * @module ConfigCompat
+     *
+     * 设计目标：配置系统应该“尽量可用，明确报告”，而不是“一处不合法，整份不能用”。
+     *
+     * - 推断缺失的 type / mode（sd-webui → image/txt2img，minimax-speech → audio/tts ...）
+     * - 用 ResourceHub 供应商目录补全 apiUrl / model
+     * - 提示 Agent inputs 里完全相同的重复项（W1 与 W1.last 属于不同内容源，保留原样）
+     * - 隔离无法识别的 apiConfig 条目，记录到报告而不是抛错
+     *
+     * normalize() 不修改传入对象，返回 { config, report }。
+     */
+
+    const ConfigCompat = (() => {
+
+        const KNOWN_MODES = {
+            text: ['txt-txt'],
+            image: ['txt2img', 'img2img', 'fusion'],
+            audio: ['tts', 'music-generation', 'voice-cloning', 'audio-editing', 'music', 'voice', 'audio'],
+            video: ['text2video', 'image2video', 'reference2video', 'video'],
+        };
+
+        const TYPE_HINTS = [
+            [/minimax-speech|speech|tts|cosyvoice|海螺语音/i, 'audio'],
+            [/minimax-video|minimax-h3|ark-video|seedance|kling|可灵|video|视频/i, 'video'],
+            [/sd-webui|stable-diffusion|comfy|image|imagegen|绘图|生图/i, 'image'],
+        ];
+
+        function record(value) {
+            return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        }
+
+        function str(value, fallback) {
+            return typeof value === 'string' && value.trim() ? value.trim() : (fallback === undefined ? '' : fallback);
+        }
+
+        function clone(value) {
+            try { return JSON.parse(JSON.stringify(value || {})); } catch (_) { return {}; }
+        }
+
+        function inferType(id, config) {
+            if (['text', 'image', 'audio', 'video'].includes(config.type)) return config.type;
+            const haystack = `${id} ${config.source || ''} ${config.model || ''} ${config.apiUrl || ''}`;
+            for (const [pattern, type] of TYPE_HINTS) {
+                if (pattern.test(haystack)) return type;
+            }
+            return 'text';
+        }
+
+        function presetFor(config, type) {
+            if (typeof ResourceHub === 'undefined' || !ResourceHub.catalog) return {};
+            const catalog = ResourceHub.catalog() || {};
+            const groups = [type, 'text', 'image', 'audio', 'video'];
+            const source = str(config.source).toLowerCase();
+            for (const group of groups) {
+                const list = catalog[group] || [];
+                const found = list.find(item => {
+                    const id = str(item && item.id).toLowerCase();
+                    const name = str(item && item.name).toLowerCase();
+                    return source && (id === source || name === source || id.includes(source) || source.includes(id));
+                });
+                if (found) return found;
+            }
+            return {};
+        }
+
+        function inferMode(type, config, used) {
+            const desired = str(config.mode);
+            if (KNOWN_MODES[type].includes(desired) && !used.has(desired)) return desired;
+            for (const mode of KNOWN_MODES[type]) {
+                if (!used.has(mode)) return mode;
+            }
+            return '';
+        }
+
+        function normalize(raw, options) {
+            const opts = options || {};
+            const source = clone(raw);
+            const config = source;
+            const report = {
+                fixed: [],
+                warnings: [],
+                skipped: [],
+                errors: [],
+                apiConfigs: {},
+            };
+
+            // ---------- apiConfigs ----------
+            const rawApis = config.apiConfigs;
+            if (!rawApis || typeof rawApis !== 'object' || Array.isArray(rawApis)) {
+                config.apiConfigs = {};
+                report.fixed.push('缺少 apiConfigs，已创建空对象');
+            } else {
+                const usedModes = { text: new Set(), image: new Set(), audio: new Set(), video: new Set() };
+                const normalizedApis = {};
+                for (const [id, rawConfig] of Object.entries(rawApis)) {
+                    const key = str(id);
+                    if (!key || !rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+                        report.skipped.push(`apiConfigs.${id || '(空ID)'} 不是有效配置对象`);
+                        continue;
+                    }
+                    const item = clone(rawConfig);
+                    const oldType = item.type;
+                    const type = inferType(key, item);
+                    if (type !== oldType) {
+                        report.fixed.push(`apiConfigs.${key}: type ${str(oldType, '缺失')} → ${type}`);
+                    }
+                    item.type = type;
+
+                    const preset = presetFor(item, type);
+                    if (!str(item.apiUrl) && str(preset.baseUrl || preset.apiUrl)) {
+                        item.apiUrl = str(preset.baseUrl || preset.apiUrl);
+                        report.fixed.push(`apiConfigs.${key}: 用供应商目录补全 apiUrl`);
+                    }
+                    if (!str(item.model) && str(preset.models && preset.models[0])) {
+                        item.model = preset.models[0];
+                        report.fixed.push(`apiConfigs.${key}: 用供应商目录补全 model`);
+                    }
+                    if (!str(item.source) && str(preset.id)) {
+                        item.source = preset.id;
+                    }
+
+                    const mode = inferMode(type, item, usedModes[type]);
+                    if (!mode) {
+                        report.skipped.push(`apiConfigs.${key}: 同类 mode 已用尽，跳过该配置`);
+                        continue;
+                    }
+                    if (mode !== item.mode) {
+                        if (item.mode) report.fixed.push(`apiConfigs.${key}: mode ${item.mode} → ${mode}`);
+                        else report.fixed.push(`apiConfigs.${key}: 补充 mode=${mode}`);
+                    }
+                    item.mode = mode;
+                    usedModes[type].add(mode);
+                    if (item.enabled === undefined) item.enabled = true;
+
+                    if (!str(item.key)) {
+                        report.warnings.push(`apiConfigs.${key}: 未配置 key，连通性测试会失败`);
+                    }
+                    normalizedApis[key] = item;
+                    report.apiConfigs[key] = { type, mode, source: str(item.source), hasKey: Boolean(str(item.key)) };
+                }
+                config.apiConfigs = normalizedApis;
+            }
+
+            // ---------- agents ----------
+            if (config.agents && typeof config.agents === 'object' && !Array.isArray(config.agents)) {
+                for (const [agentKey, rawAgent] of Object.entries(config.agents)) {
+                    if (!rawAgent || typeof rawAgent !== 'object') continue;
+                    const agent = rawAgent;
+                    if (!Array.isArray(agent.inputs)) {
+                        agent.inputs = [];
+                        report.fixed.push(`Agent ${agentKey}: inputs 不是数组，已置空`);
+                    } else {
+                        // 注意：W1 与 W1.last / W1.raw 是不同的内容（本章 vs 上一章 vs 原始输出），
+                        // 不能按“同源”去重，否则会破坏 inputMode/autoConfig/inputPrompts 的平行数组
+                        // 以及 inputTemplate 的占位符数量。这里只提示完全相同的重复项，保持数据原样。
+                        const seen = new Set();
+                        for (const input of agent.inputs) {
+                            if (seen.has(input) && input !== 'auto' && input !== 'user') {
+                                report.warnings.push(`Agent ${agentKey}: inputs 中 "${input}" 重复出现，已保留原样`);
+                            }
+                            seen.add(input);
+                        }
+                    }
+                    if (agent.apiConfigId && !config.apiConfigs[agent.apiConfigId]) {
+                        report.warnings.push(`Agent ${agentKey}: 引用的 apiConfigId ${agent.apiConfigId} 不存在，已清空`);
+                        agent.apiConfigId = '';
+                    }
+                }
+            }
+
+            // ---------- 数值字段兜底 ----------
+            const numericDefaults = {
+                maxStateBooks: 5,
+                stateTypeLimit: 20,
+                maxConsecutiveReflows: 3,
+                maxReflowDepth: 100,
+            };
+            for (const [key, fallback] of Object.entries(numericDefaults)) {
+                const value = Number(config[key]);
+                if (!Number.isFinite(value) || value <= 0) {
+                    config[key] = fallback;
+                    report.fixed.push(`${key}: 使用默认值 ${fallback}`);
+                }
+            }
+
+            if (opts.strict) {
+                report.errors = [...report.skipped];
+            }
+            return { config, report };
+        }
+
+        /** 给 UI 用的一行摘要 */
+        function describe(report) {
+            if (!report) return '';
+            const parts = [];
+            if (report.fixed.length) parts.push(`已修复 ${report.fixed.length} 项`);
+            if (report.skipped.length) parts.push(`跳过 ${report.skipped.length} 项`);
+            if (report.warnings.length) parts.push(`提醒 ${report.warnings.length} 项`);
+            return parts.join(' · ') || '无需迁移';
+        }
+
+        return { normalize, describe, KNOWN_MODES };
+    })();
 
 
     // ║  模块 06：数据库层 (IndexedDB)                                   ║
@@ -7411,6 +7642,54 @@ ${Object.keys(files).map(name => `- \`${name}\``).join('\n')}
             return output;
         }
 
+        /** 把 string / Blob / ArrayBuffer / TypedArray 统一成 Uint8Array */
+        async function entryBytes(data) {
+            if (data == null) return new Uint8Array(0);
+            if (typeof data === 'string') return utf8Encode(data);
+            if (data instanceof Uint8Array) return data;
+            if (typeof Blob !== 'undefined' && data instanceof Blob) {
+                return new Uint8Array(await data.arrayBuffer());
+            }
+            if (typeof ArrayBuffer !== 'undefined' && data instanceof ArrayBuffer) {
+                return new Uint8Array(data);
+            }
+            if (ArrayBuffer.isView(data)) {
+                return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            }
+            if (Array.isArray(data)) return new Uint8Array(data);
+            return utf8Encode(String(data));
+        }
+
+        /**
+         * 迷你 ZIP 写入器，兼容旧代码里的 JSZip 调用方式：
+         *   const zip = BookExport.createZip();
+         *   zip.file('a.json', text);
+         *   zip.folder('images').file('1.png', blob);
+         *   const blob = await zip.generateAsync({ type: 'blob' });
+         * 只做 store（不压缩），足以应付导出备份与 Galgame 工程包。
+         */
+        function createZip(prefix, sharedEntries) {
+            const base = prefix || '';
+            const entries = sharedEntries || [];
+            return {
+                file(name, data) {
+                    entries.push({ name: `${base}${str(name)}`, data });
+                    return this;
+                },
+                folder(name) {
+                    const clean = str(name).replace(/^\/+|\/+$/g, '');
+                    return createZip(clean ? `${base}${clean}/` : base, entries);
+                },
+                async generateAsync() {
+                    const list = [];
+                    for (const entry of entries) {
+                        list.push({ name: entry.name, data: await entryBytes(entry.data) });
+                    }
+                    return new Blob([zipStore(list)], { type: 'application/zip' });
+                },
+            };
+        }
+
         // ==================== 内容清洗 ====================
 
         function attrOf(attrs, name) {
@@ -7953,6 +8232,7 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
             utf8Encode,
             crc32,
             zipStore,
+            createZip,
             sanitizeHtml,
             stripHtml,
             normalizeChapters,
@@ -11801,7 +12081,7 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
                 };
             }
 
-            // 只要存在任何一个API配置不可用，allPassed 即为 false
+            // API 连通性只是警告：单个供应商不可用不应该让整个面板打不开
             let apiAllOk = true;
             if (results.apiStatus) {
                 for (const [id, status] of Object.entries(results.apiStatus)) {
@@ -11811,8 +12091,11 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
                     }
                 }
             }
+            results.apiAllOk = apiAllOk;
 
-            results.allPassed = configLoaded && results.agents?.allExist === true && apiAllOk;
+            // Agent 角色卡缺失也只是警告；真正的必选检查在 executeOneChapter 里做。
+            // 这里只要求“配置已加载”，否则用户连修复配置的面板都打不开。
+            results.allPassed = configLoaded;
             return results;
         },
 
@@ -11999,10 +12282,8 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
                 }
             }
 
-            // 最终判断：只要有任何失败，就返回错误信息
-            if (results.configLoaded && results.agents?.allExist === true && (!results.apiStatus || Object.values(results.apiStatus).every(s => s.ok))) {
-                return null;
-            }
+            // 配置已加载即可打开面板；API / Agent 角色卡问题在正文里作为提醒展示
+            if (results.configLoaded) return null;
 
             return errors.join('\n');
         }
@@ -13206,6 +13487,51 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
             min-height: 0;
             overflow: hidden;
         }
+
+        /* 一级视图导航（创作台 + 原工作室各页） */
+        .nc-panel-nav {
+            display: flex;
+            gap: 6px;
+            padding: 4px;
+            margin-bottom: 12px;
+            background: rgba(0,0,0,.22);
+            border-radius: 10px;
+            overflow-x: auto;
+            flex-shrink: 0;
+            scrollbar-width: thin;
+        }
+        .nc-panel-nav::-webkit-scrollbar { height: 5px; }
+        .nc-panel-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 3px; }
+        .nc-panel-nav-btn {
+            flex: 0 0 auto;
+            padding: 7px 13px;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: #9aa3b8;
+            font-size: 12px;
+            cursor: pointer;
+            transition: .15s;
+            white-space: nowrap;
+        }
+        .nc-panel-nav-btn:hover { color: #fff; background: rgba(255,255,255,.07); }
+        .nc-panel-nav-btn.active {
+            color: #fff;
+            background: linear-gradient(135deg,#667eea,#764ba2);
+            box-shadow: 0 2px 10px rgba(102,126,234,.35);
+        }
+        .nc-panel-body--studio { display: flex; flex-direction: column; overflow: hidden; }
+        .nc-studio--embedded {
+            width: 100%;
+            flex: 1;
+            min-height: 0;
+            max-height: none;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+        .nc-studio--embedded .nc-studio-body { padding: 2px 2px 10px; }
 
         /* 面板底部 */
         .nc-panel-footer {
@@ -15499,6 +15825,25 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
         _lastAgentKey: null,
 
         /**
+         * 面板统一视图（原「专业工作室」不再单独开覆盖层，
+         * 而是作为主面板的一级标签与创作台并列）。
+         */
+        VIEWS: [
+            { id: 'workbench', label: '🖋 创作台', hint: '预选 / Agent / 工作流 / 输入' },
+            { id: 'formats', label: '🎬 六形态', hint: '形态规格、质量档位与发布门禁' },
+            { id: 'elements', label: '🧩 形态要素', hint: '六形态构成要素对齐与补齐' },
+            { id: 'cards', label: '🧑 角色卡', hint: '角色卡、自定义函数与接口契约' },
+            { id: 'resources', label: '🔌 资源与路由', hint: '统一供应商、部署优先级与连通性' },
+            { id: 'canvas', label: '🎮 画布', hint: 'Galgame 画布与专业工具' },
+            { id: 'runtime', label: '🎞 演出预演', hint: '演出阶段与镜头预演' },
+            { id: 'play', label: '🕹 互动试玩', hint: '互动分支试玩与存档' },
+            { id: 'export', label: '📦 成书导出', hint: 'TXT / MD / HTML / EPUB3' },
+            { id: 'workflow', label: '🔁 工作流', hint: '串行 / 并行 / 复用模板的 DAG' },
+            { id: 'machine', label: '⚙️ 状态机', hint: '脱离酒馆的轻量流程机' },
+            { id: 'health', label: '🩺 体检', hint: '配置、API、存储与门禁诊断' },
+        ],
+
+        /**
          * 加载自定义配色样式CSS文件
          * 弹出文件选择器，读取CSS内容并创建 <style> 标签覆盖默认样式
          */
@@ -16008,6 +16353,15 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
                 this._renderAPIStatus(panel);
             });
 
+            // 恢复上次打开的一级视图；没有记录时停在创作台
+            let savedView = 'workbench';
+            try { savedView = sessionStorage.getItem('nc-panel-view') || 'workbench'; } catch (_) { }
+            if (savedView !== 'workbench' && UI.VIEWS.some(view => view.id === savedView)) {
+                UI.switchView(savedView);
+            } else {
+                UI.switchView('workbench');
+            }
+
             // 渲染完成后，检查是否处于等待输入状态，并更新按钮
             if (WORKFLOW_STATE.awaitingInput) {
                 const mode = WORKFLOW_STATE.pendingInputMode || 'txt';
@@ -16099,8 +16453,13 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
             </div>
         </div>
 
+        <!-- 一级视图导航：创作台 + 原专业工作室各页 -->
+        <nav class="nc-panel-nav" id="nc-panel-nav">
+            ${this.VIEWS.map(view => `<button class="nc-panel-nav-btn" data-view="${view.id}" title="${escapeHtml(view.hint)}">${view.label}</button>`).join('')}
+        </nav>
+
         <!-- 面板主体 - 四栏布局，占2/3高度 -->
-        <div class="nc-panel-body nc-flex-item--grow2">
+        <div class="nc-panel-body nc-flex-item--grow2" data-view="workbench">
             <!-- 左侧：层次树形预选菜单 -->
             <div class="nc-card nc-card--accent">
                 <div class="nc-card-title">🎯 预选配置</div>
@@ -16161,6 +16520,9 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
                 </div>
             </div>
         </div>
+
+        <!-- 工作室视图容器：由 StudioPanel.mount() 按标签渲染 -->
+        <div class="nc-panel-body nc-panel-body--studio nc-hidden" data-view="studio"></div>
 
         <div class="nc-panel-footer nc-flex--row-10-middle">
             <div class="nc-flex-item--footer-left">
@@ -16354,6 +16716,11 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
         // ==================== 绑定面板事件 ====================
 
         _bindPanelEvents(panel) {
+            // 一级视图导航（创作台 / 六形态 / 角色卡 / …）
+            panel.querySelectorAll('.nc-panel-nav-btn').forEach(btn => {
+                btn.addEventListener('click', () => this.switchView(btn.getAttribute('data-view')));
+            });
+
             // 基本按钮事件
             panel.querySelector('#nc-start-btn').addEventListener('click', () => {
                 console.time('start-btn-click');
@@ -16776,31 +17143,15 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
                 UI.closeAll();
                 UI.showGalgameEditor();
             });
-            // 找到放置的位置，例如在 `#nc-interactive-player-btn` 旁边
-            const studioBtn = document.createElement('button');
-            studioBtn.id = 'nc-studio-btn';
-            studioBtn.className = 'nc-btn nc-btn-primary nc-btn-sm';
-            studioBtn.textContent = '🧪 专业工作室';
-            studioBtn.title = '六形态规格 / 质量门禁 / 统一资源路由 / 体检';
-            studioBtn.addEventListener('click', () => {
-                if (typeof StudioPanel === 'undefined') {
-                    Notify.error('专业工作室模块未加载');
-                    return;
-                }
-                if (!window.NCStudio) window.NCStudio = new StudioPanel();
-                window.NCStudio.open();
-            });
 
             const toolbarCenter = panel.querySelector('.nc-panel-footer > div:nth-child(2)'); // 中间按钮组
             if (toolbarCenter) {
                 toolbarCenter.appendChild(galBtn);
-                toolbarCenter.appendChild(studioBtn);
             } else {
                 // 降级：直接添加到尾部
                 const footer = panel.querySelector('.nc-panel-footer');
                 if (footer) {
                     footer.appendChild(galBtn);
-                    footer.appendChild(studioBtn);
                 }
             }
         },
@@ -18078,6 +18429,7 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
          * >1023px 时移除选项卡栏，恢复 grid 布局
          */
         _initTabBar(panel) {
+            if (UI.currentView && UI.currentView !== 'workbench') return;
             const BREAKPOINT = 1023;
             const body = panel.querySelector('.nc-panel-body');
             if (!body) return;
@@ -18145,6 +18497,47 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
             try { sessionStorage.setItem('nc-active-tab', tabIdx); } catch (_) { }
         },
 
+        /**
+         * 切换主面板一级视图。
+         * workbench → 原有四栏创作台；其余 id → 内嵌 StudioPanel 对应页。
+         */
+        switchView(viewId) {
+            const panel = document.getElementById(CONFIG.UI.panelId);
+            const id = viewId || 'workbench';
+            if (!panel) return;
+            UI.currentView = id;
+
+            const isStudio = id !== 'workbench';
+            const workbench = panel.querySelector('.nc-panel-body[data-view="workbench"]');
+            const studioHost = panel.querySelector('.nc-panel-body[data-view="studio"]');
+            if (!workbench || !studioHost) return;
+
+            panel.querySelectorAll('.nc-panel-nav-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.getAttribute('data-view') === id);
+            });
+
+            workbench.classList.toggle('nc-hidden', isStudio);
+            studioHost.classList.toggle('nc-hidden', !isStudio);
+
+            // 移动端的工作台卡片选项卡栏只在创作台显示
+            const mobileBar = panel.querySelector('.nc-tab-bar');
+            if (mobileBar) mobileBar.style.display = isStudio ? 'none' : '';
+
+            if (isStudio) {
+                if (typeof StudioPanel === 'undefined') {
+                    studioHost.innerHTML = '<div class="nc-studio-empty">专业工作室模块未加载</div>';
+                    return;
+                }
+                if (!UI._studioPanel) UI._studioPanel = new StudioPanel();
+                if (!window.NCStudio) window.NCStudio = UI._studioPanel;
+                UI._studioPanel.mount(studioHost, id);
+            } else {
+                UI._initTabBar(panel);
+            }
+
+            try { sessionStorage.setItem('nc-panel-view', id); } catch (_) { }
+        },
+
 
         /**
          * 导出数据（章节、世界书、工作流输出等）为 ZIP 压缩包
@@ -18155,7 +18548,7 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
 
 
             try {
-                const zip = new JSZip();
+                const zip = BookExport.createZip();
                 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
                 // ========== 1. 章节备份 ==========
@@ -21193,7 +21586,7 @@ ${list.map((chapter, index) => `  <navPoint id="nav${index + 1}" playOrder="${in
 
         _exportGalgameProject: async function (projectName, nodes) {
 
-            const zip = new JSZip();
+            const zip = BookExport.createZip();
 
             // 收集所有引用的章节
             const chapters = Storage.loadChapters();
@@ -31483,7 +31876,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                 }
 
                 // 创建ZIP
-                const zip = new JSZip();
+                const zip = BookExport.createZip();
                 zip.file('chapters.json', JSON.stringify(chapterBackup, null, 2));
 
 
@@ -43639,6 +44032,8 @@ ${JSON.stringify(structuredInput, null, 2)}
     class StudioPanel {
         constructor() {
             this.root = null;
+            this.host = null;
+            this.embedded = false;
             this.tab = 'formats';
             this.format = 'text';
             this.chapterNum = '';
@@ -43704,19 +44099,20 @@ ${JSON.stringify(structuredInput, null, 2)}
                 this.machine.subscribe((snapshot, meta) => {
                     this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
                     if (this.machineEvents.length > 60) this.machineEvents.shift();
-                    if (this.root && this.tab === 'machine') this._render();
+                    if ((this.root || this.host) && this.tab === 'machine') this._render();
                 });
             }
             // 真实章节执行的状态变化也刷新状态机页
             if (typeof ExecutionControl !== 'undefined' && ExecutionControl.setListener) {
                 ExecutionControl.setListener(() => {
-                    if (this.root && this.tab === 'machine') this._render();
+                    if ((this.root || this.host) && this.tab === 'machine') this._render();
                 });
             }
 
             this.toast = '';
             this._toastTimer = null;
             this._bound = false;
+            this._boundHost = null;
             this._rebuildDeployments();
 
             // 键盘：Esc 关闭面板（输入焦点时不劫持）
@@ -43730,7 +44126,51 @@ ${JSON.stringify(structuredInput, null, 2)}
 
         // ==================== 生命周期 ====================
 
+        /**
+         * 嵌入主面板：把工作室内容挂到已有面板的视图容器里，
+         * 复用主面板的头部/标签/底部，不再单独弹一个覆盖层。
+         */
+        mount(host, tab) {
+            if (!host) return this;
+            this.host = host;
+            this.embedded = true;
+            this.profiles = FormatSystem.loadProfiles();
+            this._rebuildDeployments();
+            if (tab) this.tab = tab;
+            if (!WORKFLOW_STATE.activeFormat) WORKFLOW_STATE.activeFormat = this.format;
+
+            if (!host.querySelector('.nc-studio--embedded')) {
+                host.innerHTML = `
+                    <div class="nc-studio nc-studio--embedded">
+                        <div class="nc-studio-body" id="nc-studio-body"></div>
+                        <div class="nc-studio-foot">
+                            <span class="nc-studio-toast" id="nc-studio-toast"></span>
+                            <span class="nc-studio-foot-hint">设置只存本机 localStorage，不写入项目文件</span>
+                        </div>
+                    </div>
+                `;
+            }
+            if (this._boundHost !== host) {
+                host.addEventListener('click', (event) => this._onClick(event));
+                host.addEventListener('input', (event) => this._onInput(event));
+                host.addEventListener('change', (event) => this._onChange(event));
+                this._boundHost = host;
+            }
+            this._render();
+            return this;
+        }
+
+        unmount() {
+            if (this.host) this.host.innerHTML = '';
+            this.host = null;
+            this._boundHost = null;
+            this.embedded = false;
+            return this;
+        }
+
         open() {
+            this.embedded = false;
+            this.host = null;
             if (this.root && document.body.contains(this.root)) {
                 this._render();
                 return this;
@@ -43789,6 +44229,10 @@ ${JSON.stringify(structuredInput, null, 2)}
         }
 
         close() {
+            if (this.embedded) {
+                if (typeof UI !== 'undefined' && UI.switchView) UI.switchView('workbench');
+                return;
+            }
             if (this.root && this.root.parentNode) this.root.parentNode.removeChild(this.root);
             this.root = null;
             if (this._toastTimer) clearTimeout(this._toastTimer);
@@ -43801,10 +44245,11 @@ ${JSON.stringify(structuredInput, null, 2)}
         }
 
         _render() {
-            if (!this.root) return;
-            const scrollPosition = this.root.querySelector('#nc-studio-body').scrollTop;
-            const body = this.root.querySelector('#nc-studio-body');
+            const scope = this.host || this.root;
+            if (!scope) return;
+            const body = scope.querySelector('#nc-studio-body') || scope;
             if (!body) return;
+            const scrollPosition = body.scrollTop;
             if (this.tab === 'formats') body.innerHTML = this._renderFormats();
             else if (this.tab === 'elements') body.innerHTML = this._renderElements();
             else if (this.tab === 'cards') body.innerHTML = this._renderCards();
@@ -43816,26 +44261,29 @@ ${JSON.stringify(structuredInput, null, 2)}
             else if (this.tab === 'workflow') body.innerHTML = this._renderWorkflow();
             else if (this.tab === 'machine') body.innerHTML = this._renderMachine();
             else body.innerHTML = this._renderHealth();
-            const tabs = this.root.querySelectorAll('.nc-studio-tab');
-            for (const tab of tabs) {
-                tab.classList.toggle('active', tab.getAttribute('data-tab') === this.tab);
+            if (this.root) {
+                const tabs = this.root.querySelectorAll('.nc-studio-tab');
+                for (const tab of tabs) {
+                    tab.classList.toggle('active', tab.getAttribute('data-tab') === this.tab);
+                }
             }
-            const toast = this.root.querySelector('#nc-studio-toast');
+            const toast = scope.querySelector('#nc-studio-toast');
             if (toast) toast.textContent = this.toast;
             body.scrollTop = scrollPosition;
         }
 
         _notify(message, tone) {
             this.toast = message;
-            const toast = this.root ? this.root.querySelector('#nc-studio-toast') : null;
+            const scope = this.host || this.root;
+            const toast = scope ? scope.querySelector('#nc-studio-toast') : null;
             if (toast) {
                 toast.textContent = message;
                 toast.className = `nc-studio-toast nc-studio-toast--${tone || 'ok'}`;
             }
             if (this._toastTimer) clearTimeout(this._toastTimer);
             this._toastTimer = setTimeout(() => {
-                if (this.root) {
-                    const el = this.root.querySelector('#nc-studio-toast');
+                if (scope) {
+                    const el = scope.querySelector('#nc-studio-toast');
                     if (el) el.textContent = '';
                 }
             }, 5000);
@@ -44434,7 +44882,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     voices,
                     concurrency: 2,
                     onEvent: () => {
-                        if (this.root && this.tab === 'runtime') this._render();
+                        if ((this.root || this.host) && this.tab === 'runtime') this._render();
                     },
                 });
                 this.voiceGen = summary;
@@ -44489,7 +44937,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                     params,
                     concurrency: 1,
                     onEvent: () => {
-                        if (this.root && this.tab === 'runtime') this._render();
+                        if ((this.root || this.host) && this.tab === 'runtime') this._render();
                     },
                 });
                 this.videoGen.summary = summary;
@@ -44987,7 +45435,7 @@ ${JSON.stringify(structuredInput, null, 2)}
             this.machine.subscribe((snapshot, meta) => {
                 this.machineEvents.push(`[${snapshot.value}] ${meta && meta.event ? meta.event.type : '状态'} · ${snapshot.status}`);
                 if (this.machineEvents.length > 60) this.machineEvents.shift();
-                if (this.root && this.tab === 'machine') this._render();
+                if ((this.root || this.host) && this.tab === 'machine') this._render();
             });
         }
 
@@ -45402,8 +45850,25 @@ ${JSON.stringify(structuredInput, null, 2)}
             return `章节 ${artifact.chapters || 0} · 媒体 ${artifact.assets || 0}`;
         }
 
-        _renderHealth() {
-            const checks = this._healthChecks();
+        _renderMigrationReport() {
+            const report = (typeof CONFIG !== 'undefined' && CONFIG.configMigrationReport) ? CONFIG.configMigrationReport : null;
+            if (!report) return '<div class="nc-studio-empty">尚未加载配置文件，或本次加载无需迁移。</div>';
+            const fixed = Array.isArray(report.fixed) ? report.fixed : [];
+            const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+            const skipped = Array.isArray(report.skipped) ? report.skipped : [];
+            const block = (items, level, label) => items.length === 0 ? '' : `
+                <div class="nc-studio-findings">
+                    ${items.map(item => `<div class="nc-studio-finding nc-studio-finding--${level}"><b>${label}</b><span>${this._esc(item)}</span></div>`).join('')}
+                </div>`;
+            return `
+                <div class="nc-studio-hint">已修复 ${fixed.length} 项 · 提醒 ${warnings.length} 项 · 隔离 ${skipped.length} 项</div>
+                ${block(fixed, 'info', '修复')}
+                ${block(warnings, 'warn', '提醒')}
+                ${block(skipped, 'error', '隔离')}
+            `;
+        }
+
+        _renderHealth() {            const checks = this._healthChecks();
             const failed = checks.filter((check) => check.status === 'fail').length;
             const warned = checks.filter((check) => check.status === 'warn').length;
             const overall = failed > 0 ? 'fail' : warned > 0 ? 'warn' : 'pass';
@@ -45435,6 +45900,10 @@ ${JSON.stringify(structuredInput, null, 2)}
                                     </div>
                                 `).join('')}
                             </div>
+                        </div>
+                        <div class="nc-studio-card">
+                            <div class="nc-studio-card-title">配置兼容层 <span class="nc-studio-hint">不合法条目会被修复或隔离</span></div>
+                            ${this._renderMigrationReport()}
                         </div>
                     </div>
                     <div class="nc-studio-col">
@@ -45495,7 +45964,7 @@ ${JSON.stringify(structuredInput, null, 2)}
             }
             this.workflowRunner = WorkflowRunner.create(parsed, {
                 onEvent: () => {
-                    if (this.root && this.tab === 'workflow') this._render();
+                    if ((this.root || this.host) && this.tab === 'workflow') this._render();
                 },
             });
             this.workflowRun = null;
@@ -45543,7 +46012,8 @@ ${JSON.stringify(structuredInput, null, 2)}
         }
 
         _parseWorkflow() {
-            const element = this.root ? this.root.querySelector('#nc-workflow-text') : null;
+            const scope = this.host || this.root;
+            const element = scope ? scope.querySelector('#nc-workflow-text') : null;
             if (element) this.workflowText = element.value;
             try {
                 return JSON.parse(this.workflowText);
@@ -45973,7 +46443,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                 } else if (el.type === 'number' || el.type === 'range') {
                     this.profiles[this.format].values[key] = Number(el.value);
                 }
-                if (this.root && this.tab === 'formats') this._render();
+                if ((this.root || this.host) && this.tab === 'formats') this._render();
                 return;
             }
             if (el.hasAttribute('data-gate-status')) {
@@ -46048,7 +46518,7 @@ ${JSON.stringify(structuredInput, null, 2)}
                 return;
             }
             if (el.id === 'nc-add-kind') {
-                const providerSelect = this.root.querySelector('#nc-add-provider');
+                const providerSelect = (this.host || this.root).querySelector('#nc-add-provider');
                 if (providerSelect) {
                     const presets = ResourceHub.catalog()[el.value] || [];
                     providerSelect.innerHTML = presets.map((preset) =>
@@ -46059,12 +46529,12 @@ ${JSON.stringify(structuredInput, null, 2)}
                 return;
             }
             if (el.id === 'nc-add-provider') {
-                const kind = this.root.querySelector('#nc-add-kind').value;
+                const kind = (this.host || this.root).querySelector('#nc-add-kind').value;
                 const preset = ResourceHub.presetById(kind, el.value);
                 if (preset) {
-                    const base = this.root.querySelector('#nc-add-base');
-                    const model = this.root.querySelector('#nc-add-model');
-                    const id = this.root.querySelector('#nc-add-id');
+                    const base = (this.host || this.root).querySelector('#nc-add-base');
+                    const model = (this.host || this.root).querySelector('#nc-add-model');
+                    const id = (this.host || this.root).querySelector('#nc-add-id');
                     if (base && !base.value) base.value = preset.baseUrl || '';
                     if (model && !model.value) model.value = preset.models[0] || '';
                     if (id && !id.value) id.value = `${preset.id}-main`;
@@ -46143,7 +46613,7 @@ ${JSON.stringify(structuredInput, null, 2)}
 
         _addDeployment() {
             const read = (id) => {
-                const el = this.root.querySelector(id);
+                const el = (this.host || this.root).querySelector(id);
                 return el ? String(el.value || '').trim() : '';
             };
             const kind = read('#nc-add-kind') || 'text';
@@ -46202,7 +46672,7 @@ ${JSON.stringify(structuredInput, null, 2)}
         }
 
         async _routerTest() {
-            const input = this.root.querySelector('#nc-studio-route-input');
+            const input = (this.host || this.root).querySelector('#nc-studio-route-input');
             const message = input && input.value.trim() ? input.value.trim() : '用一句话介绍这座城市。';
             if (typeof fetch !== 'function') {
                 this._notify('当前环境没有 fetch', 'bad');
@@ -46249,6 +46719,19 @@ ${JSON.stringify(structuredInput, null, 2)}
 
     window.NovelCreator = {
         version: CONFIG.VERSION,
+
+        /** 主面板 UI 对象（切换视图、打开面板等） */
+        ui: (typeof UI !== 'undefined') ? UI : null,
+
+        /** 从控制台载入配置对象；返回是否成功 */
+        loadConfig: (json, fileName, fileSize) => loadConfigFromJson(json, fileName || 'console.json', fileSize || 0),
+
+        /** 打开主面板（默认强制重新检测，不会被上次失败状态挡住） */
+        openPanel: (force = true) => openPanelWithCheck(force),
+
+        /** 运行时配置（只读查看用，修改请走 loadConfig） */
+        config: (typeof CONFIG !== 'undefined') ? CONFIG : null,
+
         // Agent 工坊入口
         openAgentWorkshop: () => {
             if (typeof AgentWorkshop !== 'undefined') {
@@ -46261,14 +46744,24 @@ ${JSON.stringify(structuredInput, null, 2)}
         },
 
         // ===== 专业工作室 =====
-        openStudio: () => {
+        openStudio: (view) => {
             if (typeof StudioPanel === 'undefined') {
                 Notify.error('专业工作室模块未加载');
                 return null;
             }
+            const target = typeof view === 'string' ? view : 'formats';
+            const panel = document.getElementById(CONFIG.UI.panelId);
+            if (panel && typeof UI !== 'undefined' && UI.switchView) {
+                UI.switchView(target);
+                return UI._studioPanel || window.NCStudio || null;
+            }
             if (!window.NCStudio) window.NCStudio = new StudioPanel();
+            window.NCStudio.tab = target;
             return window.NCStudio.open();
         },
+
+        /** 配置兼容层：迁移报告与归一化 */
+        configCompat: (typeof ConfigCompat !== 'undefined') ? ConfigCompat : null,
 
         /** 六形态底层能力：规格 / 质量 / 审计 / 门禁，可在控制台直接调用 */
         formats: (typeof FormatSystem !== 'undefined') ? FormatSystem : null,
